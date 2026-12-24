@@ -7,6 +7,7 @@ internal fun td(type: String, vararg fields: Pair<String, Any>) = JSONObject().a
     put("@type", type)
     for ((key, value) in fields) put(key, value)
 }
+internal val CACHE_LIMITS = listOf(5, 10, 15, 0)
 internal val JSONObject.type get() = optString("@type")
 
 /** Single-threaded state machine. Requests carry only an opaque sequence number. */
@@ -138,9 +139,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private var limitBytes = 0L
     private var nextTrim = 0L
     private var trimming = false
-    fun cacheLimit(account: Int, mib: Int) {
-        if (account != screen.account || mib !in listOf(0, 256, 512, 1024, 2048, 5120, 10240)) return
-        limitBytes = mib * 1024L * 1024L
+    var otherCache: () -> Long = { 0L }
+    fun cacheLimit(gib: Int) {
+        if (gib !in CACHE_LIMITS) return
+        limitBytes = gib * 1024L * 1024 * 1024
         nextTrim = 0L
     }
     fun trimCache() {
@@ -149,23 +151,24 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (nextTrim != 0L && now - nextTrim < 0L) return
         nextTrim = now + 900_000_000_000L
         trimming = true
-        request(optimize(limitBytes)) { result ->
+        val other = otherCache()
+        request(optimize((limitBytes - other).coerceAtLeast(0L))) { result ->
             trimming = false
-            if (inSettings() && result.type == "storageStatistics") screen = screen.copy(cacheBytes = result.optLong("size"))
+            if (inSettings() && result.type == "storageStatistics") screen = screen.copy(cacheBytes = other + result.optLong("size"))
         }
     }
-    private fun optimize(bytes: Long) = td("optimizeStorage",
-        "size" to bytes, "ttl" to Int.MAX_VALUE, "count" to Int.MAX_VALUE, "immunity_delay" to if (bytes == 0L) 0 else 300,
+    private fun optimize(bytes: Long, clear: Boolean = false) = td("optimizeStorage",
+        "size" to bytes, "ttl" to Int.MAX_VALUE, "count" to Int.MAX_VALUE, "immunity_delay" to if (clear) 0 else 300,
         "file_types" to JSONArray(listOf("Photo", "Video", "Document", "VoiceNote", "Audio", "Animation")
             .map { td("fileType$it") }), "return_deleted_file_statistics" to false, "chat_limit" to 0)
 
     fun storage(clear: Boolean) {
         if (screen.auth != Auth.READY || screen.panel != Panel.SETTINGS) return
         val page = generation
-        val query = if (!clear) td("getStorageStatistics", "chat_limit" to 0) else optimize(0L)
+        val query = if (!clear) td("getStorageStatistics", "chat_limit" to 0) else optimize(0L, clear = true)
         request(query) { result ->
             if (generation != page) return@request
-            screen = screen.copy(cacheBytes = if (result.type == "storageStatistics") result.optLong("size") else null,
+            screen = screen.copy(cacheBytes = if (result.type == "storageStatistics") otherCache() + result.optLong("size") else null,
                 error = result.errorMessage())
         }
     }

@@ -13,8 +13,15 @@ internal fun JSONObject?.portrait(): Portrait? {
 }
 
 data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false,
-    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0)
+    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L)
 data class FavoriteSticker(val fileId: Int, val emoji: String, val width: Int, val height: Int)
+
+internal fun JSONObject.audioLabel(): String {
+    val title = optString("title").ifBlank { optString("file_name") }
+    return listOf(optString("performer"), title).filter { it.isNotBlank() }.joinToString(" — ")
+}
+internal fun JSONObject.audioDocument() = optString("mime_type").startsWith("audio/", true) ||
+    optString("file_name").substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "amr", "aiff", "wma")
 
 internal fun JSONObject.attachment(): Attachment? {
     if (optBoolean("is_secret")) return null
@@ -46,10 +53,13 @@ internal fun JSONObject.attachment(): Attachment? {
             (options.firstOrNull { maxOf(it.optInt("width"), it.optInt("height")) >= 320 } ?: options.lastOrNull())
                 ?.getJSONObject("photo")?.optInt("id") ?: 0
         }
+        MediaKind.AUDIO -> media.optJSONObject("album_cover_thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
         MediaKind.VIDEO -> media.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
         else -> 0
     }
-    return Attachment(id, kind, media.optString("file_name", media.optString("emoji")),
+    val actual = if (kind == MediaKind.DOCUMENT && media.audioDocument()) MediaKind.AUDIO else kind
+    val name = if (actual == MediaKind.AUDIO) media.audioLabel() else media.optString("file_name", media.optString("emoji"))
+    return Attachment(id, actual, name, bytes = maxOf(file.optLong("size"), file.optLong("expected_size")),
         previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration")).updated(file)
 }
 

@@ -111,10 +111,12 @@ internal class Timeline {
     private fun JSONObject.preview() = optJSONObject("last_message")?.optJSONObject("content")?.body().orEmpty()
     private fun JSONObject.body(): String = when (type) {
         "messageText" -> optJSONObject("text")?.optString("text").orEmpty()
-        "messageDocument" -> "[文件] " + optJSONObject("document")?.optString("file_name").orEmpty()
+        "messageDocument" -> optJSONObject("document")?.let {
+            (if (it.audioDocument()) "[音频] " else "[文件] ") + it.optString("file_name")
+        } ?: "[文件]"
         "messagePhoto" -> "[图片]"
         "messageVideo" -> "[视频]"
-        "messageAudio" -> "[音频] " + optJSONObject("audio")?.optString("title").orEmpty()
+        "messageAudio" -> "[音频] " + optJSONObject("audio")?.audioLabel().orEmpty()
         "messageVoiceNote" -> "[语音]"
         "messageSticker" -> "[贴纸]"
         else -> "[暂不支持此消息]"

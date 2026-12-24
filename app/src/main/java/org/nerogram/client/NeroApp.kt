@@ -28,7 +28,7 @@ class NeroApp : Application() {
             }
             edit.putBoolean("accountIndex", true).apply()
         }
-        client = TdClient(prefs, notices, network) { account ->
+        client = TdClient(prefs, notices, network, filesDir) { account ->
             val suffix = if (account == 1) "" else "-$account"
             td("setTdlibParameters",
                 "database_directory" to noBackupFilesDir.resolve("td$suffix").absolutePath,
@@ -44,7 +44,7 @@ class NeroApp : Application() {
 }
 
 // One owner for TDLib's process-wide receive queue. All session mutations are serialized here.
-private class TdClient(private val prefs: android.content.SharedPreferences, private val notices: Notices, private val network: NetworkMonitor, parameters: (Int) -> JSONObject) : Client {
+private class TdClient(private val prefs: android.content.SharedPreferences, private val notices: Notices, private val network: NetworkMonitor, private val filesDir: java.io.File, parameters: (Int) -> JSONObject) : Client {
     private val screens = MutableStateFlow(Screen())
     override val state = screens.asStateFlow()
     private val actions = ConcurrentLinkedQueue<Session.() -> Unit>()
@@ -58,7 +58,14 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     val id = JsonClient.createClientId()
                     val session = Session({ parameters(account) }) { JsonClient.send(id, it.toString()) }
                     session.configure(account)
-                    session.cacheLimit(account, prefs.getInt("cacheLimit-$account", 0))
+                    session.otherCache = {
+                        (1..3).filter { it != account }.sumOf { slot ->
+                            val dir = filesDir.resolve(if (slot == 1) "media" else "media-$slot")
+                            dir.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                                .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() }
+                        }
+                    }
+                    session.cacheLimit(prefs.getInt("appCacheLimitGiB", 0))
                     session.identity = { info ->
                         val key = "identity-$account"
                         val value = info.encode()
@@ -167,7 +174,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun changeUsername(name: String) { actions.add { changeUsername(name) } }
     override fun changeAvatar(path: String) { actions.add { changeAvatar(path) } }
     override fun changeBio(bio: String) { actions.add { changeBio(bio) } }
-    override fun cacheLimit(account: Int, mib: Int) { actions.add { cacheLimit(account, mib) } }
+    override fun cacheLimit(gib: Int) { actions.add { cacheLimit(gib) } }
     override fun storage(clear: Boolean) { actions.add { storage(clear) } }
     override fun logout() {
         actions.add {

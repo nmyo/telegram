@@ -96,7 +96,7 @@ interface Client {
     fun changeUsername(name: String)
     fun changeAvatar(path: String)
     fun changeBio(bio: String)
-    fun cacheLimit(account: Int, mib: Int)
+    fun cacheLimit(gib: Int)
     fun storage(clear: Boolean)
     fun logout()
 }

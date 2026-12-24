@@ -901,14 +901,10 @@ class MainActivity : Activity() {
         category(R.drawable.ic_menu_save, "数据与存储") { client.storage(false) }
         localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
         divider()
-        val limits = listOf(0, 256, 512, 1024, 2048, 5120, 10240)
-        val limitLabels = limits.map { when {
-            it == 0 -> ui("不限制")
-            it < 1024 -> "$it MiB"
-            else -> "${it / 1024} GiB"
-        } }.toTypedArray()
-        val key = "cacheLimit-$account"
-        var currentLimit = limits.indexOf(accountPrefs.getInt(key, 0)).coerceAtLeast(0)
+        val limits = CACHE_LIMITS
+        val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }.toTypedArray()
+        val key = "appCacheLimitGiB"
+        var currentLimit = limits.indexOf(accountPrefs.getInt(key, 0)).let { if (it < 0) limits.lastIndex else it }
         val limitValue = value(limitLabels[currentLimit])
         row(R.drawable.ic_menu_save, "缓存上限", limitValue) {
             dialog = MaterialAlertDialogBuilder(this).setTitle(ui("缓存上限"))
@@ -918,16 +914,16 @@ class MainActivity : Activity() {
                         currentLimit = index
                         limitValue.text = limitLabels[index]
                         accountPrefs.edit().putInt(key, limits[index]).apply()
-                        client.cacheLimit(account, limits[index])
+                        client.cacheLimit(limits[index])
                     }
-                    if (index == 0) applyLimit()
+                    if (limits[index] == 0) applyLimit()
                     else if (index != currentLimit) confirm(ui("缓存上限"),
-                        ui("超出上限时自动清理较旧的下载缓存，不删除聊天记录。最近使用的文件可能暂时保留。"), ui("确认")) { applyLimit() }
+                        ui("所有账号共用此上限。超出时清理当前账号较旧的下载缓存，其他账号切换后清理。不删除聊天记录。"), ui("确认")) { applyLimit() }
                 }.setNegativeButton(ui("取消"), null).show()
         }
         divider()
         val cache = value()
-        row(R.drawable.ic_popup_sync, "刷新缓存用量", cache) { client.storage(false) }
+        row(R.drawable.ic_popup_sync, "全部账号缓存", cache) { client.storage(false) }
         divider()
         row(R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
             confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
@@ -1785,6 +1781,7 @@ class MainActivity : Activity() {
                 sender.setOnClickListener { mention() }
             }
             media.visibility = if (m.attachment == null) View.GONE else View.VISIBLE
+            media.tag = m.attachment?.fileId
             media.setOnClickListener(null)
             val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
             preview.visibility = if (thumb > 0) View.VISIBLE else View.GONE
@@ -1794,7 +1791,7 @@ class MainActivity : Activity() {
             m.attachment?.let { a ->
                 val state = when {
                     a.kind == MediaKind.PHOTO -> ui("查看大图")
-                    a.kind == MediaKind.VIDEO && !a.downloading -> ui("播放")
+                    a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) && !a.downloading -> ui("播放")
                     a.path.isNotBlank() && a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) -> ui("播放")
                     a.path.isNotBlank() -> ui("打开")
                     a.downloading -> ui("下载中…")
@@ -1808,11 +1805,36 @@ class MainActivity : Activity() {
                     else -> ui("附件")
                 }
                 val duration = if (a.duration > 0) " %d:%02d".format(a.duration / 60, a.duration % 60) else ""
-                media.text = "${a.name.ifBlank { description }}$duration · $state"
+                media.text = if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
+                    val size = if (a.bytes > 0) Formatter.formatFileSize(context, a.bytes) else ""
+                    val detail = listOf(duration.trim(), size, state).filter { it.isNotBlank() }.joinToString(" · ")
+                    "$description  ${a.name}\n$detail"
+                } else "${a.name.ifBlank { description }}$duration · $state"
                 media.setOnClickListener {
                     if (a.kind == MediaKind.PHOTO) viewImage(a.fileId, ui("图片"))
                     else if (a.kind == MediaKind.VIDEO) collection?.let {
                         playVideo(this@MainActivity, client, it, chatId, m)
+                    }
+                    else if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
+                        val account = client.state.value.account
+                        val owner = collection ?: return@setOnClickListener
+                        val original = media.text
+                        media.text = a.name.ifBlank { description } + " · " + ui("下载中…")
+                        CoroutineScope(owner + Dispatchers.IO).launch {
+                            val path = try {
+                                MediaProvider.localFile(this@MainActivity, a.path, account)?.path
+                                    ?: client.resolve(account, a.fileId, 24)
+                            } catch (_: Exception) { null }
+                            runOnUiThread {
+                                val now = client.state.value
+                                if (owner.isActive && now.account == account && now.selected?.id == chatId &&
+                                    now.messages.any { it.id == m.id && it.attachment?.fileId == a.fileId }) {
+                                    if (media.tag == a.fileId) media.text = original
+                                    if (path != null) openAttachment(this@MainActivity, a.copy(path = path))
+                                    else Toast.makeText(this@MainActivity, ui("下载失败"), Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
                     else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
                     else if (!a.downloading) client.download(a.fileId)

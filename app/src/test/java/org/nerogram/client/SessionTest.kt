@@ -18,20 +18,37 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
-    @Test fun cacheLimitIsOptInScopedAndThrottled() {
+    @Test fun audioDocumentsAndMusicAreVisible() {
+        val audio = td("messageAudio", "audio" to td("audio", "title" to "Song", "performer" to "Artist",
+            "album_cover_thumbnail" to td("thumbnail", "file" to td("file", "id" to 18)),
+            "audio" to td("file", "id" to 19, "size" to 12345)))
+        assertEquals("Artist — Song", audio.attachment()?.name)
+        assertEquals(18, audio.attachment()?.previewId)
+        assertEquals(12345L, audio.attachment()?.bytes)
+        for (name in listOf("song.MP3", "a.flac", "b.m4a")) {
+            val doc = td("messageDocument", "document" to td("document", "file_name" to name,
+                "document" to td("file", "id" to 88)))
+            val result = Timeline().message(msg(2).put("content", doc).put("can_be_saved", true))
+            assertEquals(MediaKind.AUDIO, result.attachment?.kind)
+            assertEquals("[音频] $name", result.text)
+        }
+    }
+
+    @Test fun cacheLimitIsGlobalOptInAndThrottled() {
         client.configure(2)
         auth("Ready")
-        client.cacheLimit(1, 256)
+        assertEquals(listOf(5, 10, 15, 0), CACHE_LIMITS)
+        client.otherCache = { 3L shl 30 }
         client.trimCache()
         assertFalse(wire.any { it.type == "optimizeStorage" })
-        client.cacheLimit(2, 5120)
+        client.cacheLimit(10)
         client.trimCache()
         val query = wire.single { it.type == "optimizeStorage" }
-        assertEquals(5120L * 1024 * 1024, query.getLong("size"))
+        assertEquals(7L shl 30, query.getLong("size"))
         assertEquals(300, query.getInt("immunity_delay"))
         reply(query, td("storageStatistics", "size" to 1024))
         client.trimCache()
-        client.cacheLimit(2, 0)
+        client.cacheLimit(0)
         client.trimCache()
         assertEquals(1, wire.count { it.type == "optimizeStorage" })
     }
