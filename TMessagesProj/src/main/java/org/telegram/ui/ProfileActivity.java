@@ -176,7 +176,6 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_bots;
 import org.telegram.tgnet.tl.TL_fragment;
-import org.telegram.tgnet.tl.TL_iv;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -5567,7 +5566,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             emptyView.setVisibility(View.GONE);
             frameLayout.addView(emptyView);
 
-            searchAdapter.loadFaqWebPage();
         }
 
         if (banFromGroup != 0) {
@@ -11688,25 +11686,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 devicesRow = rowCount++;
                 languageRow = rowCount++;
                 devicesSectionRow = rowCount++;
-                if (getMessagesController().starsPurchaseAvailable()) {
-                    starsRow = rowCount++;
-                }
+
                 StarsController.getInstance(currentAccount, true).getBalance();
                 if (ApplicationLoader.isBetaBuild() || ApplicationLoader.isStandaloneBuild() || ApplicationLoader.isHuaweiStoreBuild() || (StarsController.getInstance(currentAccount, true).balanceAvailable() && (StarsController.getInstance(currentAccount, true).hasTransactions() || StarsController.getInstance(currentAccount, true).getBalance().positive()))) {
                     tonRow = rowCount++;
                 }
-                if (!getMessagesController().premiumPurchaseBlocked()) {
-                    premiumGiftingRow = rowCount++;
-                }
-                if (premiumRow >= 0 || starsRow >= 0 || tonRow >= 0 || businessRow >= 0 || premiumGiftingRow >= 0) {
+                if (tonRow >= 0) {
                     premiumSectionsRow = rowCount++;
                 }
-                helpHeaderRow = rowCount++;
-                questionRow = rowCount++;
-                faqRow = rowCount++;
-                policyRow = rowCount++;
                 if (BuildVars.LOGS_ENABLED || BuildVars.DEBUG_PRIVATE_VERSION) {
-                    helpSectionCell = rowCount++;
                     debugHeaderRow = rowCount++;
                 }
                 if (BuildVars.LOGS_ENABLED) {
@@ -15298,7 +15286,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         private Runnable searchRunnable;
         private String lastSearchString;
         public TLRPC.WebPage faqWebPage;
-        private boolean loadingFaqPage;
 
         public SearchAdapter(BaseFragment fragment, Context context) {
             this.fragment = fragment;
@@ -15323,21 +15310,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         SerializedData data = new SerializedData(Utilities.hexToBytes(value));
                         int num = data.readInt32(false);
                         int type = data.readInt32(false);
-                        if (type == 0) {
-                            String title = data.readString(false);
-                            int count = data.readInt32(false);
-                            String[] path = null;
-                            if (count > 0) {
-                                path = new String[count];
-                                for (int a = 0; a < count; a++) {
-                                    path[a] = data.readString(false);
-                                }
-                            }
-                            String url = data.readString(false);
-                            MessagesController.FaqSearchResult result = new MessagesController.FaqSearchResult(title, path, url);
-                            result.num = num;
-                            recentSearches.add(result);
-                        } else if (type == 1) {
+                        if (type == 1) {
                             SearchResult result = resultHashMap.get(data.readInt32(false));
                             if (result != null && isSearchResultAvailable(currentAccount, result.guid)) {
                                 result.num = num;
@@ -15620,9 +15593,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(405, getString(R.string.ShowTranslateButton), getString(R.string.Language), R.drawable.msg2_language, () -> f.presentFragment(new LanguageSelectActivity())).withLink("tg://settings/language/show-button"),
                     MessagesController.getInstance(currentAccount).getTranslateController().isContextTranslateEnabled() ? new SearchResult(406, getString(R.string.DoNotTranslate), getString(R.string.Language), R.drawable.msg2_language, () -> f.presentFragment(new LanguageSelectActivity())).withLink("tg://settings/language/do-not-translate") : null,
 
-                    new SearchResult(402, getString(R.string.AskAQuestion), getString(R.string.SettingsHelp), R.drawable.msg2_help, () -> f.showDialog(AlertsCreator.createSupportAlert(f, null))).withLink("tg://settings/ask-question"),
-                    new SearchResult(403, getString(R.string.TelegramFAQ), getString(R.string.SettingsHelp), R.drawable.msg2_help, () -> Browser.openUrl(f.getParentActivity(), getString(R.string.TelegramFaqUrl))).withLink("tg://settings/faq"),
-                    new SearchResult(404, getString(R.string.PrivacyPolicy), getString(R.string.SettingsHelp), R.drawable.msg2_help, () -> Browser.openUrl(f.getParentActivity(), getString(R.string.PrivacyPolicyUrl))).withLink("tg://settings/privacy-policy"),
             };
         }
 
@@ -15639,77 +15609,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
 
-        public void loadFaqWebPage() {
-            faqWebPage = MessagesController.getInstance(currentAccount).faqWebPage;
-            if (faqWebPage != null) {
-                faqSearchArray.addAll(MessagesController.getInstance(currentAccount).faqSearchArray);
-            }
-            if (faqWebPage != null || loadingFaqPage) {
-                return;
-            }
-            loadingFaqPage = true;
-            final TLRPC.TL_messages_getWebPage req2 = new TLRPC.TL_messages_getWebPage();
-            req2.url = LocaleController.getString(R.string.TelegramFaqUrl);
-            req2.hash = 0;
-            ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (response2, error2) -> {
-                if (response2 instanceof TLRPC.TL_messages_webPage) {
-                    TLRPC.TL_messages_webPage res = (TLRPC.TL_messages_webPage) response2;
-                    MessagesController.getInstance(currentAccount).putUsers(res.users, false);
-                    MessagesController.getInstance(currentAccount).putChats(res.chats, false);
-                    response2 = res.webpage;
-                }
-                if (response2 instanceof TLRPC.WebPage) {
-                    ArrayList<MessagesController.FaqSearchResult> arrayList = new ArrayList<>();
-                    TLRPC.WebPage page = (TLRPC.WebPage) response2;
-                    if (page.cached_page != null) {
-                        for (int a = 0, N = page.cached_page.blocks.size(); a < N; a++) {
-                            TL_iv.PageBlock block = page.cached_page.blocks.get(a);
-                            if (block instanceof TL_iv.pageBlockList) {
-                                String paragraph = null;
-                                if (a != 0) {
-                                    TL_iv.PageBlock prevBlock = page.cached_page.blocks.get(a - 1);
-                                    if (prevBlock instanceof TL_iv.pageBlockParagraph) {
-                                        TL_iv.pageBlockParagraph pageBlockParagraph = (TL_iv.pageBlockParagraph) prevBlock;
-                                        paragraph = ArticleViewer.getPlainText(pageBlockParagraph.text).toString();
-                                    }
-                                }
-                                TL_iv.pageBlockList list = (TL_iv.pageBlockList) block;
-                                for (int b = 0, N2 = list.items.size(); b < N2; b++) {
-                                    TL_iv.PageListItem item = list.items.get(b);
-                                    if (item instanceof TL_iv.TL_pageListItemText) {
-                                        TL_iv.TL_pageListItemText itemText = (TL_iv.TL_pageListItemText) item;
-                                        String url = ArticleViewer.getUrl(itemText.text);
-                                        String text = ArticleViewer.getPlainText(itemText.text).toString();
-                                        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(text)) {
-                                            continue;
-                                        }
-                                        String[] path;
-                                        if (paragraph != null) {
-                                            path = new String[]{LocaleController.getString(R.string.SettingsSearchFaq), paragraph};
-                                        } else {
-                                            path = new String[]{LocaleController.getString(R.string.SettingsSearchFaq)};
-                                        }
-                                        arrayList.add(new MessagesController.FaqSearchResult(text, path, url));
-                                    }
-                                }
-                            } else if (block instanceof TL_iv.pageBlockAnchor) {
-                                break;
-                            }
-                        }
-                        faqWebPage = page;
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        faqSearchArray.addAll(arrayList);
-                        MessagesController.getInstance(currentAccount).faqSearchArray = arrayList;
-                        MessagesController.getInstance(currentAccount).faqWebPage = faqWebPage;
-                        if (!searchWas) {
-                            notifyDataSetChanged();
-                        }
-                    });
-                }
-                loadingFaqPage = false;
-            });
-        }
 
         @Override
         public int getItemCount() {
