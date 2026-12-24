@@ -1,6 +1,5 @@
 package org.nerogram.client
 
-import android.Manifest
 import android.app.Activity
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -10,7 +9,6 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.textview.MaterialTextView
 import org.telegram.ui.Components.NeroStyle
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -89,7 +87,6 @@ class MainActivity : Activity() {
 
     private data class Pending(val id: Long, val count: Long, val text: String)
     private class Memory(val account: Int) {
-        var requestingNotifications = false
         val drafts = mutableMapOf<Long, String>()
         var pending: Pending? = null
         var listAnchor: Pair<Long, Int>? = null
@@ -125,11 +122,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private val calls by lazy { CallWindow(this, client) }
 
     override fun onStart() {
         super.onStart()
-        (application as NeroApp).notices.apply { foreground = true; clear() }
+        (application as NeroApp).notices.start()
         collection = CoroutineScope(Dispatchers.Default).launch {
             val job = coroutineContext.job
             client.state.collect {
@@ -140,10 +136,9 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         if (copying != null) cancelPick()
-        calls.stop()
         collection?.cancel()
         collection = null
-        (application as NeroApp).notices.foreground = false
+        (application as NeroApp).notices.stop()
         super.onStop()
     }
 
@@ -171,7 +166,6 @@ class MainActivity : Activity() {
     }
 
     private fun render(s: Screen) {
-        calls.render(s.call)
         val id = s.selected?.id.takeIf { s.auth == Auth.READY }
         val key = Page(s.account, s.auth, s.panel, id)
         if (memory.account != s.account) memory = Memory(s.account)
@@ -338,7 +332,7 @@ class MainActivity : Activity() {
 
     private fun contacts() {
         panelBar("联系人")
-        root.addView(label("长按联系人可通话或开启秘密聊天", 14, muted).apply { pad(16, 8) }, fill, wrap)
+        root.addView(label("长按联系人可开启秘密聊天", 14, muted).apply { pad(16, 8) })
         val rows = Rows<Person>({ it.id }) { person, recycled ->
             val row = recycled as? ChatRow ?: ChatRow()
             row.bind(person.id, person.name.ifBlank { "未命名联系人" }, person.handle(), 0)
@@ -350,13 +344,9 @@ class MainActivity : Activity() {
         }
         list.setOnItemLongClickListener { _, _, position, _ ->
             val person = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
-            dialog = MaterialAlertDialogBuilder(this).setTitle(person.name)
-                .setItems(arrayOf("语音通话", "视频通话", "开启秘密聊天")) { _, index ->
-                    if (index < 2) calls.dial(person, index == 1)
-                    else dialog = MaterialAlertDialogBuilder(this).setTitle("开启秘密聊天？")
-                        .setMessage("仅本机可用，不同步到其他设备。目前只支持文字，不支持阅后即焚。")
-                        .setNegativeButton("取消", null).setPositiveButton("开启") { _, _ -> client.startSecret(person) }.show()
-                }.show()
+            dialog = MaterialAlertDialogBuilder(this).setTitle("与 "+person.name+" 开启秘密聊天？")
+                .setMessage("仅本机可用，不同步到其他设备。目前只支持文字，不支持阅后即焚。")
+                .setNegativeButton("取消", null).setPositiveButton("开启") { _, _ -> client.startSecret(person) }.show()
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
@@ -367,23 +357,6 @@ class MainActivity : Activity() {
             empty.text = if (s.searching) "正在获取联系人…" else "暂无联系人"
             if (rows.items != s.people) rows.replace(s.people)
         }
-    }
-
-    private val notificationRequest = 701
-
-    private fun notificationPermissionGranted() = Build.VERSION.SDK_INT < 33 ||
-        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (calls.permissions(requestCode)) return
-        if (requestCode != notificationRequest || !memory.requestingNotifications) return
-        memory.requestingNotifications = false
-        val s = client.state.value
-        if (s.account != memory.account || s.auth != Auth.READY) return
-        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && notificationPermissionGranted()
-        client.notifications(granted)
-        if (!granted) Toast.makeText(this, "未获得通知权限，后台通知未开启", Toast.LENGTH_SHORT).show()
     }
 
     private fun editProfile(editName: Boolean) {
@@ -475,21 +448,6 @@ class MainActivity : Activity() {
         }
         previews.setOnCheckedChangeListener(save)
         timestamps.setOnCheckedChangeListener(save)
-        section("通知")
-        val notifications = toggle("后台消息通知")
-        body.addView(label(if (PushProvider.configured) "已配置 Firebase 推送，仅通知当前账号，不显示消息正文。"
-            else "此构建未配置 Firebase，仅在应用进程存活且处于后台时通知。", 14, muted))
-        notifications.setOnCheckedChangeListener { button, enabled ->
-            if (!binding && client.state.value.account == account) {
-                if (enabled && Build.VERSION.SDK_INT >= 33 && !notificationPermissionGranted()) {
-                    binding = true
-                    button.isChecked = false
-                    binding = false
-                    memory.requestingNotifications = true
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
-                } else client.notifications(enabled)
-            }
-        }
         section("数据与存储")
         val cache = label("", 16, ink, true).apply { pad(0, 16) }
         body.addView(cache)
@@ -546,7 +504,6 @@ class MainActivity : Activity() {
             binding = true
             previews.isChecked = s.previews
             timestamps.isChecked = s.timestamps
-            notifications.isChecked = s.notifications && notificationPermissionGranted()
             binding = false
             val usage = s.cacheBytes?.let { Formatter.formatFileSize(this, it) } ?: "未知"
             cache.text = "TDLib 媒体下载缓存：$usage"

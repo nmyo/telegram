@@ -14,7 +14,6 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "")
 data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long)
 data class Screen(
-    val call: PhoneCall? = null,
     val devices: List<Device>? = null,
     val loadingDevices: Boolean = false,
     val savingProfile: Boolean = false,
@@ -22,7 +21,6 @@ data class Screen(
     val lastName: String = "",
     val bioLoaded: Boolean = false,
     val account: Int = 1,
-    val notifications: Boolean = false,
     val cacheBytes: Long? = null,
     val auth: Auth = Auth.STARTING,
     val hint: String = "",
@@ -71,12 +69,6 @@ interface Client {
     fun edit(chatId: Long, messageId: Long, text: String)
     fun delete(chatId: Long, messageId: Long)
     fun switchAccount(account: Int)
-    fun notifications(enabled: Boolean)
-    fun dial(userId: Long, video: Boolean, versions: List<String>, maxLayer: Int)
-    fun accept(id: Int, versions: List<String>, maxLayer: Int)
-    fun hangup(id: Int, duration: Int, relay: Long, failed: Boolean)
-    fun signal(id: Int, data: ByteArray)
-    fun consumeSignals(id: Int, through: Long)
     fun devices()
     fun terminate(device: Device)
     fun changeName(first: String, last: String)

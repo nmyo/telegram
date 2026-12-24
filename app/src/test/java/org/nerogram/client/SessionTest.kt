@@ -18,36 +18,28 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
-    private fun phone(phase: String, outgoing: Boolean = false, id: Int = 9) = client.receive(td("updateCall",
-        "call" to td("call", "user_id" to 8, "id" to id, "is_video" to true, "is_outgoing" to outgoing,
-            "state" to td("callState$phase"))))
-
-    @Test fun incomingRequiresAcceptanceAndConsumesSignalsOnce() {
-        auth("Ready"); phone("Pending"); phone("Ready")
-        assertFalse(client.screen.call!!.accepted); assertNull(client.screen.call!!.ready)
-        client.calls.accept(9, listOf("v"), 92)
-        assertEquals("acceptCall", wire.last().type)
-        phone("Ready"); assertNotNull(client.screen.call!!.ready)
-        for (id in listOf(7, 9, 9)) client.receive(td("updateNewCallSignalingData", "call_id" to id, "data" to "AQI="))
-        val data = client.screen.call!!.signals
-        assertEquals(2, data.size); client.calls.consume(9, data.first().sequence)
-        assertEquals(data.last(), client.screen.call!!.signals.single())
-        client.calls.signal(9, data.first().data); assertEquals("AQI=", wire.last().getString("data"))
-        client.switchAccount(2); assertNull(client.nextAccount)
-        client.calls.hangup(9, 3, Long.MAX_VALUE, false)
-        assertEquals(Long.MAX_VALUE.toString(), wire.last().getString("connection_id"))
-        phone("Ready"); assertNull(client.screen.call)
+    @Test fun reconnectTracksRouteNotJustType() {
+        val wifi = Link(1L, "WiFi")
+        assertNotEquals(wifi, Link(2L, "WiFi"))
+        assertEquals("networkTypeNone", Link(null, "None").query().getJSONObject("type").type)
+        assertEquals("networkTypeWiFi", wifi.query().getJSONObject("type").type)
     }
 
-    @Test fun outgoingRequiresLocalIntentAndMatchingCallId() {
-        auth("Ready"); phone("Pending", true); assertNull(client.screen.call)
-        client.receive(td("updateUser", "user" to td("user", "id" to 8, "first_name" to "Ada")))
-        client.showPanel(Panel.CONTACTS); reply(wire.last(), td("users", "user_ids" to JSONArray().put(8)))
-        client.calls.dial(8, true, listOf("v"), 92)
-        assertEquals("createCall", wire.last().type); reply(wire.last(), td("callId", "id" to 9))
-        phone("Pending", true, 10); assertNull(client.screen.call)
-        phone("Pending", true); assertTrue(client.screen.call!!.accepted)
-        phone("Discarded", true); assertFalse(client.calls.busy)
+    @Test fun foregroundReminderSkipsOpenChatAndSilentUpdates() {
+        val event = td("updateNotificationGroup", "chat_id" to 9L, "added_notifications" to
+            JSONArray().put(td("notification", "type" to td("notificationTypeNewMessage"))))
+        assertTrue(event.shouldRemind(null))
+        assertFalse(event.shouldRemind(9L))
+        assertFalse(event.put("notification_settings_chat_id", 0).put("notification_sound_id", 0).shouldRemind(null))
+        assertFalse(td("updateCall").shouldRemind(null))
+    }
+
+    @Test fun inboxCounterFollowsServer() {
+        auth("Ready"); chat(1, "1")
+        for (count in listOf(3, 0)) {
+            client.receive(td("updateChatReadInbox", "chat_id" to 1L, "unread_count" to count))
+            assertEquals(count, client.screen.chats.single().unread)
+        }
     }
 
     @Test fun mediaUsesNestedInputsAndPreservesTextDraft() {
@@ -120,8 +112,8 @@ class SessionTest {
     }
 
     @Test fun slotSwitchClosesWithoutLogoutAndDiscardsPendingData() {
-        client.configure(2, true); auth("Ready"); chat(1, "1")
-        assertEquals(2, client.screen.account); assertTrue(client.screen.notifications)
+        client.configure(2); auth("Ready"); chat(1, "1")
+        assertEquals(2, client.screen.account)
         client.showPanel(Panel.SETTINGS); val pending = wire.last()
         client.switchAccount(4); assertNull(client.nextAccount)
         client.switchAccount(3); assertEquals("close", wire.last().type)
@@ -131,15 +123,13 @@ class SessionTest {
     }
 
     @Test fun storageStatisticsAreReadOnlyUntilConfirmed() {
-        auth("Ready"); client.notifications(true)
-        assertEquals(10, wire.last().getJSONObject("value").getInt("value"))
+        auth("Ready")
         client.showPanel(Panel.SETTINGS); client.storage(false)
         assertEquals("getStorageStatistics", wire.last().type)
         reply(wire.last(), td("storageStatistics", "size" to 5000000000L))
         assertEquals(5000000000L, client.screen.cacheBytes)
         client.storage(true); assertEquals("optimizeStorage", wire.last().type)
         assertEquals(6, wire.last().getJSONArray("file_types").length())
-        client.notifications(false); assertFalse(client.screen.notifications)
     }
 
     @Test fun incrementalIndexMatchesFullSortAndSkipsInvisibleChanges() {

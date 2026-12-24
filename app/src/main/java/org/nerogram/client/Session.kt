@@ -19,7 +19,6 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private var generation = 0L
     private val pending = mutableMapOf<Long, (JSONObject) -> Unit>()
     private val store = Timeline()
-    val calls = Calls({ screen }, { screen = it }, store::person, ::request, write)
 
     private fun request(query: JSONObject, reply: (JSONObject) -> Unit) {
         pending[++sequence] = reply
@@ -29,34 +28,17 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     var nextAccount: Int? = null
         private set
 
-    var push: Push? = null
-        private set
-
-    fun setupPush(allowed: () -> Boolean, fetch: ((String) -> Unit) -> Unit) {
-        push = Push(::request, allowed, fetch)
-    }
-
-    fun configure(account: Int, enabled: Boolean) {
-        screen = screen.copy(account = account, notifications = enabled)
+    fun configure(account: Int) {
+        screen = screen.copy(account = account)
     }
 
     fun switchAccount(account: Int) {
         if (account !in 1..3 || account == screen.account || nextAccount != null || loggingOut) return
-        if (calls.busy) return
-        push?.disable(screen.auth == Auth.READY && screen.notifications)
         nextAccount = account
         generation++
         pending.clear()
         screen = Screen(account = screen.account)
         write(td("close"))
-    }
-
-    fun notifications(enabled: Boolean) {
-        if (screen.auth != Auth.READY || loggingOut || nextAccount != null) return
-        if (enabled) push?.enable() else push?.disable(screen.notifications)
-        screen = screen.copy(notifications = enabled)
-        write(td("setOption", "name" to "notification_group_count_max",
-            "value" to td("optionValueInteger", "value" to if (enabled) 10 else 0)))
     }
 
     private fun inSettings() = screen.auth == Auth.READY && screen.panel == Panel.SETTINGS && screen.selected == null
@@ -141,7 +123,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (event.type == "updateAuthorizationState") {
             authorization(event.getJSONObject("authorization_state"))
         } else if (screen.auth == Auth.READY) {
-            if (!calls.receive(event)) screen = store.update(screen, event)
+            screen = store.update(screen, event)
         }
     }
 
@@ -166,14 +148,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             Auth.UNSUPPORTED -> "当前版本暂不支持该验证步骤或新账号注册"
             else -> ""
         }
-        if (auth != Auth.READY && state.type != "authorizationStateWaitTdlibParameters") push?.disable(false)
         pending.clear()
-        calls.reset()
         screen = Screen(auth = auth, hint = hint, previews = screen.previews, timestamps = screen.timestamps,
-            account = screen.account, notifications = screen.notifications)
+            account = screen.account)
         if (state.type == "authorizationStateWaitTdlibParameters") authRequest(parameters())
         if (auth == Auth.READY) {
-            notifications(screen.notifications)
+            write(td("setOption", "name" to "notification_group_count_max",
+                "value" to td("optionValueInteger", "value" to 10)))
             loadChats()
         }
     }
@@ -199,9 +180,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun logout() {
-        if (calls.busy) return
         if (screen.auth == Auth.READY || screen.auth == Auth.UNSUPPORTED) {
-            if (screen.notifications) notifications(false)
             authRequest(td("logOut"))
         }
     }

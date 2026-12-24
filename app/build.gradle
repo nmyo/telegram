@@ -7,23 +7,6 @@ if (!(apiId ==~ /[0-9]{1,10}/) || apiId.toLong() > Integer.MAX_VALUE ||
     throw new GradleException('Invalid Telegram application credentials')
 }
 
-// Optional client configuration only; never bundle a service account or server key.
-def config = providers.environmentVariable('GOOGLE_SERVICES_JSON_BASE64').getOrElse('').trim()
-def firebase = [:]
-if (config) {
-    try {
-        def json = new groovy.json.JsonSlurper().parse(config.decodeBase64())
-        def client = json.client.find { it.client_info.android_client_info.package_name == 'org.personal.telegram.web' }
-        firebase = [google_app_id: client.client_info.mobilesdk_app_id,
-                    google_api_key: client.api_key[0].current_key,
-                    project_id: json.project_info.project_id,
-                    gcm_defaultSenderId: json.project_info.project_number]
-        if (!firebase.values().every { it instanceof String && it ==~ /[A-Za-z0-9:_-]+/ }) throw new IllegalArgumentException()
-    } catch (Exception ignored) {
-        throw new GradleException('Invalid Firebase Android client configuration')
-    }
-}
-
 def td = file(providers.environmentVariable('TD_SOURCE').getOrElse('../TMessagesProj/jni/td'))
 def bindings = tasks.register('prepareJsonClient', Copy) {
     from(new File(td, 'example/java/org/drinkless/tdlib/JsonClient.java'))
@@ -37,20 +20,13 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        firebase.each { key, value -> resValue 'string', key, value }
         versionCode 200000
         versionName '2.0.0-dev'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'
     }
-    buildFeatures { buildConfig true; resValues true }
-    sourceSets.main.kotlin.srcDir(firebase ? 'src/fcm/java' : 'src/noFcm/java')
-    if (firebase) {
-        sourceSets.main.res.srcDir 'src/fcm/res'
-        sourceSets.debug.manifest.srcFile 'src/fcm/AndroidManifest.xml'
-        sourceSets.release.manifest.srcFile 'src/fcm/AndroidManifest.xml'
-    }
+    buildFeatures { buildConfig true }
     buildTypes {
         release {
             minifyEnabled true
@@ -76,8 +52,6 @@ tasks.configureEach { task ->
     }
 }
 dependencies {
-    implementation files('libs/tgcalls-android.aar')
-    if (firebase) implementation 'com.google.firebase:firebase-messaging:24.1.2'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0'
     testImplementation 'junit:junit:4.13.2'

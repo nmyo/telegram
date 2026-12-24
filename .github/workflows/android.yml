@@ -23,7 +23,6 @@ jobs:
       - name: Prepare pinned dependencies
         run: |
           git submodule update --init --depth 1 -- TMessagesProj/jni/td TMessagesProj/jni/third_party/boringssl
-          bash tools/prepare-calls.sh
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ninja-build gperf
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
@@ -48,10 +47,6 @@ jobs:
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
       - name: Compile Android client and test session handling without credentials
         run: ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:processDebugResources
-      - name: Test optional FCM integration with synthetic client configuration
-        run: |
-          export GOOGLE_SERVICES_JSON_BASE64=$(printf '%s' '{"project_info":{"project_number":"123456","project_id":"test-project"},"client":[{"client_info":{"android_client_info":{"package_name":"org.personal.telegram.web"},"mobilesdk_app_id":"1:123456:android:abcdef"},"api_key":[{"current_key":"test-only"}]}]}' | base64 -w0)
-          timeout 600 ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:processDebugResources
       - name: Identify pinned native inputs
         id: inputs
         run: |
@@ -70,7 +65,6 @@ jobs:
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
           apk=app/build/outputs/apk/debug/app-debug.apk
@@ -79,14 +73,12 @@ jobs:
           "$tools/apksigner" verify "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
           "$tools/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtgcallsjni.so'
           sha256sum "$apk"
           stat -c '%s bytes' "$apk"
       - name: Verify shrinker and report unsigned release size (not distributed)
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           ./gradlew --no-daemon --max-workers=2 :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
