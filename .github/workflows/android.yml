@@ -1,0 +1,11 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-apk:
+    uses: nmyo/telegram/.github/workflows/android.yml@android-personal-baseline
