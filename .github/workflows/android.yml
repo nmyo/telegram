@@ -30,11 +30,12 @@ jobs:
         shell: bash
         run: |
           base=$(awk -F= '$1 == "APP_VERSION_CODE" {print $2}' gradle.properties)
-          upstream=$(awk -F= '$1 == "APP_VERSION_NAME" {print $2}' gradle.properties)
-          [[ $base =~ ^[1-9][0-9]*$ && $upstream =~ ^[0-9]+(\.[0-9]+)*$ ]]
+          # Run 13 starts nerogram's independent 1.0 series.
+          first_run=13
+          [[ $base =~ ^[1-9][0-9]*$ && $GITHUB_RUN_NUMBER -ge $first_run ]]
           code=$((base + GITHUB_RUN_NUMBER))
           (( code * 10 + 9 <= 2100000000 ))
-          version="$upstream.$GITHUB_RUN_NUMBER"
+          version="1.0.$((GITHUB_RUN_NUMBER - first_run))"
           echo "RELEASE_CODE=$code" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           echo "name=$version" >> "$GITHUB_OUTPUT"
