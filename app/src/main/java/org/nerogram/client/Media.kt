@@ -1,9 +1,19 @@
 package org.nerogram.client
 
 import org.json.JSONObject
+import java.io.File
 
-enum class MediaKind { PHOTO, VIDEO, VOICE, DOCUMENT, STICKER }
-data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false)
+enum class MediaKind { PHOTO, VIDEO, AUDIO, VOICE, DOCUMENT, STICKER }
+data class Portrait(val small: Int, val big: Int)
+internal fun JSONObject?.portrait(): Portrait? {
+    val small = this?.optJSONObject("small")?.optInt("id") ?: 0
+    val big = this?.optJSONObject("big")?.optInt("id") ?: 0
+    if (small <= 0 && big <= 0) return null
+    return Portrait(if (small > 0) small else big, if (big > 0) big else small)
+}
+
+data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false,
+    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0)
 data class FavoriteSticker(val fileId: Int, val emoji: String, val width: Int, val height: Int)
 
 internal fun JSONObject.attachment(): Attachment? {
@@ -11,6 +21,7 @@ internal fun JSONObject.attachment(): Attachment? {
     val (kind, key) = when (type) {
         "messagePhoto" -> MediaKind.PHOTO to "photo"
         "messageVideo" -> MediaKind.VIDEO to "video"
+        "messageAudio" -> MediaKind.AUDIO to "audio"
         "messageDocument" -> MediaKind.DOCUMENT to "document"
         "messageVoiceNote" -> MediaKind.VOICE to "voice_note"
         "messageSticker" -> MediaKind.STICKER to "sticker"
@@ -27,7 +38,19 @@ internal fun JSONObject.attachment(): Attachment? {
         else -> media.optJSONObject(key)
     } ?: return null
     val id = file.optInt("id").takeIf { it > 0 } ?: return null
-    return Attachment(id, kind, media.optString("file_name", media.optString("emoji"))).updated(file)
+    val preview = when (kind) {
+        MediaKind.PHOTO -> media.getJSONArray("sizes").let { sizes ->
+            val options = (0 until sizes.length()).mapNotNull { sizes.optJSONObject(it) }
+                .filter { (it.optJSONObject("photo")?.optInt("id") ?: 0) > 0 }
+                .sortedBy { maxOf(it.optInt("width"), it.optInt("height")) }
+            (options.firstOrNull { maxOf(it.optInt("width"), it.optInt("height")) >= 320 } ?: options.lastOrNull())
+                ?.getJSONObject("photo")?.optInt("id") ?: 0
+        }
+        MediaKind.VIDEO -> media.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
+        else -> 0
+    }
+    return Attachment(id, kind, media.optString("file_name", media.optString("emoji")),
+        previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration")).updated(file)
 }
 
 private fun Attachment.updated(file: JSONObject): Attachment {
@@ -51,6 +74,8 @@ internal fun MediaKind.content(path: String, width: Int, height: Int, duration: 
             "width" to width, "height" to height))
         MediaKind.VIDEO -> td("inputMessageVideo", "video" to td("inputVideo", "video" to file,
             "width" to width, "height" to height, "duration" to duration))
+        MediaKind.AUDIO -> td("inputMessageAudio", "audio" to td("inputAudio",
+            "audio" to file, "duration" to duration, "title" to File(path).name, "performer" to ""))
         MediaKind.DOCUMENT -> td("inputMessageDocument", "document" to td("inputDocument",
             "document" to file, "disable_content_type_detection" to true))
         MediaKind.VOICE -> td("inputMessageVoiceNote", "voice_note" to td("inputVoiceNote",

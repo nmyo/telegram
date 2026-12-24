@@ -50,6 +50,18 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun inSettings() = screen.auth == Auth.READY && screen.panel == Panel.SETTINGS && screen.selected == null
 
+    fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
+        if (!inSettings() || screen.account != account || query.type !in setOf(
+                "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
+                "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder")) return
+        val page = generation
+        request(query) { result ->
+            if (page != generation) return@request
+            if (result.type == "error") screen = screen.copy(error = result.errorMessage())
+            else done(result)
+        }
+    }
+
     fun devices() {
         if (!inSettings() || screen.loadingDevices) return
         val page = generation
@@ -85,6 +97,25 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (given.isEmpty() || given.codePointCount(0, given.length) > 64 || family.codePointCount(0, family.length) > 64) return
         saveProfile(td("setName", "first_name" to given, "last_name" to family)) { s ->
             s.copy(firstName = given, lastName = family, profile = s.profile?.copy(name = "$given $family".trim()))
+        }
+    }
+
+    fun changeUsername(name: String) {
+        if (!name.matches(Regex("[A-Za-z][A-Za-z0-9_]{4,31}"))) return
+        saveProfile(td("setUsername", "username" to name)) { s -> s.copy(profile = s.profile?.copy(username = name)) }
+    }
+
+    fun changeAvatar(path: String) {
+        saveProfile(td("setProfilePhoto", "photo" to td("inputChatPhotoStatic",
+            "photo" to td("inputFileLocal", "path" to path)), "is_public" to false)) { s ->
+            val page = generation
+            request(td("getMe")) { user ->
+                if (page == generation && user.type == "user") {
+                    remember(user)
+                    screen = screen.copy(profile = screen.profile?.copy(avatar = store.readUser(user).avatar))
+                }
+            }
+            s
         }
     }
 
@@ -132,8 +163,23 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (event.type == "updateAuthorizationState") {
             authorization(event.getJSONObject("authorization_state"))
         } else if (screen.auth == Auth.READY) {
+            if (event.type == "updateChatFolders") {
+                val items = event.optJSONArray("chat_folders") ?: return
+                val folders = (0 until items.length()).map { i ->
+                    val item = items.getJSONObject(i)
+                    val name = item.optJSONObject("name")?.optJSONObject("text")?.optString("text").orEmpty()
+                    ChatFolder(item.getInt("id"), name.ifBlank { "分组" })
+                }.toMutableList()
+                folders.add(event.optInt("main_chat_list_position").coerceIn(0, folders.size), ChatFolder(0, "全部"))
+                screen = screen.copy(folders = folders)
+                if (folders.none { it.id == screen.folder }) selectFolder(0)
+                return
+            }
             if (event.type == "updateUser" && ownId != 0L) {
-                event.optJSONObject("user")?.takeIf { it.optLong("id") == ownId }?.let(::remember)
+                event.optJSONObject("user")?.takeIf { it.optLong("id") == ownId }?.let { user ->
+                    remember(user)
+                    screen.profile?.let { screen = screen.copy(profile = it.copy(avatar = user.optJSONObject("profile_photo").portrait())) }
+                }
             }
             screen = store.update(screen, event, deferChats)
         }
@@ -189,6 +235,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             Auth.UNSUPPORTED -> "当前版本暂不支持该验证步骤或新账号注册"
             else -> ""
         }
+        resolving.values.forEach { waiters -> waiters.forEach { it.complete(null) } }
+        resolving.clear()
         pending.clear()
         screen = Screen(auth = auth, hint = hint, phone = phone, loginCode = code,
             editingPhone = keepEditing && auth.canEditPhone,
@@ -257,12 +305,26 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    private var listVersion = 0L
+    private fun chatList() = if (screen.folder == 0) td("chatListMain")
+        else td("chatListFolder", "chat_folder_id" to screen.folder)
+
+    fun selectFolder(id: Int) {
+        if (screen.auth != Auth.READY || id == screen.folder || screen.folders.none { it.id == id }) return
+        listVersion++
+        screen = store.select(screen, id).copy(busy = false, hasMoreChats = true, error = null)
+        loadChats()
+    }
+
     fun loadChats() {
-        if (screen.auth != Auth.READY || screen.busy) return
+        if (screen.auth != Auth.READY || screen.busy || !screen.hasMoreChats) return
+        val version = listVersion
         screen = screen.copy(busy = true)
-        request(td("loadChats", "chat_list" to td("chatListMain"), "limit" to 50)) {
+        request(td("loadChats", "chat_list" to chatList(), "limit" to 50)) {
+            if (version != listVersion) return@request
             // TDLib uses 404 for an exhausted list; chats arrive separately via updates.
-            screen = screen.copy(busy = false, error = if (it.optInt("code") == 404) null else it.errorMessage())
+            val end = it.optInt("code") == 404
+            screen = screen.copy(busy = false, hasMoreChats = !end, error = if (end) null else it.errorMessage())
         }
     }
 
@@ -319,7 +381,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 request(td("getUserFullInfo", "user_id" to person.id)) detail@{ info ->
                     if (generation != page) return@detail
                     val bio = info.optJSONObject("bio")?.optString("text").orEmpty()
-                    screen = screen.copy(profile = person.copy(bio = bio), bioLoaded = info.type == "userFullInfo",
+                    screen = screen.copy(profile = screen.profile?.copy(bio = bio), bioLoaded = info.type == "userFullInfo",
                         searching = false, error = info.errorMessage())
                 }
             }
@@ -428,7 +490,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun pin(chatId: Long, pinned: Boolean) {
         if (screen.chats.none { it.id == chatId }) return
-        action(td("toggleChatIsPinned", "chat_id" to chatId, "chat_list" to td("chatListMain"), "is_pinned" to pinned))
+        action(td("toggleChatIsPinned", "chat_id" to chatId, "chat_list" to chatList(), "is_pinned" to pinned))
     }
 
     private fun permitted(chatId: Long, messageId: Long, permission: String, query: JSONObject) {
@@ -505,6 +567,22 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         val input = td("inputSticker", "sticker" to td("inputFileId", "id" to sticker.fileId),
             "width" to sticker.width, "height" to sticker.height)
         sendContent(chatId, td("inputMessageSticker", "sticker" to input, "emoji" to sticker.emoji))
+    }
+
+    private val resolving = mutableMapOf<Int, MutableList<kotlinx.coroutines.CompletableDeferred<String?>>>()
+    fun resolve(account: Int, fileId: Int, priority: Int, result: kotlinx.coroutines.CompletableDeferred<String?>) {
+        if (screen.account != account || screen.auth != Auth.READY || fileId <= 0 || !result.isActive) {
+            result.complete(null)
+            return
+        }
+        resolving[fileId]?.let { it.add(result); return }
+        resolving[fileId] = mutableListOf(result)
+        request(td("downloadFile", "file_id" to fileId, "priority" to priority, "offset" to 0,
+            "limit" to 0, "synchronous" to true)) { response ->
+            val path = response.optJSONObject("local")?.takeIf { it.optBoolean("is_downloading_completed") }
+                ?.optString("path")?.takeIf { it.isNotBlank() }
+            resolving.remove(fileId)?.forEach { it.complete(path) }
+        }
     }
 
     fun download(fileId: Int) {

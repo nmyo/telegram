@@ -151,6 +151,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         cancelPick()
+        pictures.clear()
         unregisterBack?.invoke()
         dialog?.dismiss()
         searchJob?.cancel()
@@ -177,6 +178,36 @@ class MainActivity : Activity() {
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(root.windowToken, 0)
     }
 
+    private val easing = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+    private fun View.enter(x: Int = 0, y: Int = 0) {
+        animate().cancel()
+        val motion = motionEnabled()
+        translationX = if (motion) dp(x).toFloat() else 0f
+        translationY = if (motion) dp(y).toFloat() else 0f
+        alpha = if (motion) 0.55f else 1f
+        if (motion) animate().alpha(1f).translationX(0f).translationY(0f)
+            .setInterpolator(easing).setDuration(195).start()
+    }
+
+    private fun View.floatVisible(show: Boolean) {
+        if (tag == show) return
+        tag = show
+        animate().cancel()
+        if (!motionEnabled()) {
+            visibility = if (show) View.VISIBLE else View.GONE
+            translationY = 0f
+            alpha = 1f
+            return
+        }
+        if (show) {
+            visibility = View.VISIBLE
+            enter(y = 8)
+        } else if (visibility == View.VISIBLE) {
+            animate().alpha(0f).translationY(dp(6).toFloat()).setDuration(130)
+                .withEndAction { if (tag == false) visibility = View.GONE }.start()
+        }
+    }
+
     private fun render(s: Screen) {
         val id = s.selected?.id.takeIf { s.auth == Auth.READY }
         val key = Page(s.account, s.loginPage, s.panel, id)
@@ -185,7 +216,10 @@ class MainActivity : Activity() {
         // A global list update alone does not change the open conversation or settings.
         if (previous != null && page == key && s.auth == Auth.READY && (id != null || s.panel != Panel.CHATS) &&
             s.chats !== previous.chats && s.copy(chats = previous.chats) == previous) return
-        if (memory.account != s.account) memory = Memory(s.account)
+        if (memory.account != s.account || (previous?.auth == Auth.READY && s.auth != Auth.READY)) {
+            pictures.clear()
+            memory = Memory(s.account)
+        }
         if (page != key) {
             searchJob?.cancel()
             cancelPick()
@@ -201,6 +235,7 @@ class MainActivity : Activity() {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
                 unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
             }
+            val from = page
             page = key
             root.removeAllViews()
             root.setBackgroundColor(if (s.auth == Auth.READY) sky else white)
@@ -222,9 +257,20 @@ class MainActivity : Activity() {
                 Panel.SETTINGS -> settings(s.account)
             }
             if (s.auth == Auth.READY && id == null && s.panel != Panel.SEARCH) navigation(s.panel)
+            if (from?.auth == Auth.READY && s.auth == Auth.READY && from.account == s.account) {
+                val direction = when {
+                    from.chat != null || from.panel == Panel.SEARCH && id == null -> -1
+                    id != null || s.panel == Panel.SEARCH -> 1
+                    else -> s.panel.ordinal.compareTo(from.panel.ordinal)
+                }
+                for (i in 1 until root.childCount) {
+                    val child = root.getChildAt(i)
+                    if (child !is BottomNavigationView) child.enter(x = direction * 22)
+                }
+            }
         }
         error.visibility = if (s.error.isNullOrBlank()) View.GONE else View.VISIBLE
-        error.text = s.error.orEmpty() + "　·　点此关闭"
+        error.text = s.error.orEmpty() + ui("　·　点此关闭")
         memory.pending?.let { p ->
             if (s.sentCount > p.count) {
                 if (memory.drafts[p.id] == p.text) memory.drafts.remove(p.id)
@@ -246,8 +292,8 @@ class MainActivity : Activity() {
     private fun accountMenu(current: Int, accounts: List<AccountInfo>) = column().apply {
         fun switch(slot: Int, title: String) {
             dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(title)
-                .setMessage("当前账号会暂时离线，未发送的本地草稿会清除。")
-                .setNegativeButton("取消", null).setPositiveButton("继续") { _, _ ->
+                .setMessage(ui("当前账号会暂时离线，未发送的本地草稿会清除。"))
+                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("继续")) { _, _ ->
                     val now = client.state.value
                     if (now.account == current && now.auth == Auth.READY) {
                         accountPrefs.edit().putInt("previousAccount", current).apply()
@@ -276,12 +322,12 @@ class MainActivity : Activity() {
                 addView(label(info.title, 16, ink, true).line())
                 if (info.phone.isNotEmpty() && info.phone != info.title) addView(label(info.phone, 14, muted))
             }, flex())
-            if (info.slot == current) item.addView(label("当前", 14, blue))
+            if (info.slot == current) item.addView(label(ui("当前"), 14, blue))
             else item.setOnClickListener { switch(info.slot, "切换到 "+info.title+"？") }
             addView(item, fill, wrap)
         }
         accounts.freeAccount(current)?.let { slot ->
-            addView(action("＋ 添加账号") { switch(slot, "添加账号？") }, fill, wrap)
+            addView(action(ui("＋ 添加账号")) { switch(slot, ui("添加账号？")) }, fill, wrap)
         }
     }
 
@@ -297,7 +343,7 @@ class MainActivity : Activity() {
             Auth.CLOSED -> "连接已关闭" to "请等待重新登录，若未恢复请重启应用。"
             Auth.READY -> return
         }
-        if (auth.canEditPhone || returnAccount() != null) bar().addView(action(if (auth.canEditPhone) "‹ 修改号码" else "‹ 返回") { goBack() })
+        if (auth.canEditPhone || returnAccount() != null) bar().addView(action(if (auth.canEditPhone) ui("‹ 修改号码") else ui("‹ 返回")) { goBack() })
         val frame = FrameLayout(this)
         root.addView(frame, weight())
         val body = column().apply {
@@ -333,10 +379,10 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
         val field = input(when (auth) {
-            Auth.PHONE -> "手机号码"
-            Auth.EMAIL -> "邮箱地址"
-            Auth.PASSWORD -> "云密码"
-            else -> "验证码"
+            Auth.PHONE -> ui("手机号码")
+            Auth.EMAIL -> ui("邮箱地址")
+            Auth.PASSWORD -> ui("云密码")
+            else -> ui("验证码")
         }).apply {
             setSingleLine()
             inputType = type
@@ -371,7 +417,7 @@ class MainActivity : Activity() {
             }
             val country = label("", 16, ink).apply { gravity = Gravity.CENTER_VERTICAL; line() }
             val code = input("区号").apply {
-                contentDescription = "国家或地区区号"
+                contentDescription = ui("国家或地区区号")
                 background = null
                 setSingleLine()
                 inputType = InputType.TYPE_CLASS_NUMBER
@@ -384,7 +430,7 @@ class MainActivity : Activity() {
             fun display(c: DialCountry?) {
                 prefix = c?.code.orEmpty()
                 country.text = c?.name ?: "请选择国家或地区"
-                field.hint = c?.pattern?.takeIf { it.isNotBlank() } ?: "手机号码"
+                field.hint = c?.pattern?.takeIf { it.isNotBlank() } ?: ui("手机号码")
             }
             fun choose(c: DialCountry) {
                 preferred = c.iso
@@ -418,7 +464,7 @@ class MainActivity : Activity() {
                 content.addView(search, fill, wrap)
                 content.addView(list, weight())
                 val picker = MaterialAlertDialogBuilder(this).setTitle("选择国家或地区")
-                    .setView(content).setNegativeButton("取消", null).show()
+                    .setView(content).setNegativeButton(ui("取消"), null).show()
                 dialog = picker
                 fun filter(q: String) {
                     val choices = countries.filter { it.matches(q.trim()) }
@@ -439,7 +485,7 @@ class MainActivity : Activity() {
                 addView(country, flex())
                 addView(label("›", 24, muted).apply { gravity = Gravity.CENTER }, dp(24), wrap)
             }
-            region.onFocusChangeListener = outlined("国家或地区", region, 15)
+            region.onFocusChangeListener = outlined(ui("国家或地区"), region, 15)
             row.orientation = LinearLayout.HORIZONTAL
             row.pad(16, 0)
             row.addView(label("+", 16, ink))
@@ -448,7 +494,7 @@ class MainActivity : Activity() {
             row.addView(code, dp(46), dp(48))
             row.addView(View(this).apply { setBackgroundColor(border) },
                 LinearLayout.LayoutParams(dp(1), dp(20)).apply { leftMargin = dp(4); rightMargin = dp(12) })
-            val focus = outlined("手机号码", row, 13)
+            val focus = outlined(ui("手机号码"), row, 13)
             code.onFocusChangeListener = focus
             field.onFocusChangeListener = focus
             code.setOnEditorActionListener { _, action, _ ->
@@ -456,7 +502,7 @@ class MainActivity : Activity() {
             }
             field.pad(0, 0)
             field.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            field.contentDescription = "手机号码，不含区号"
+            field.contentDescription = ui("手机号码，不含区号")
         }
         row.addView(field, flex())
         if (auth != Auth.PHONE) body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
@@ -467,16 +513,16 @@ class MainActivity : Activity() {
         val next = action("→", true) {
             val raw = field.text.toString()
             val value = if (auth == Auth.PASSWORD) raw else raw.trim()
-            if (value.isEmpty()) field.error = "请先填写此项"
+            if (value.isEmpty()) field.error = ui("请先填写此项")
             else if (auth == Auth.PHONE) {
                 val number = if (prefix.isEmpty() || value.startsWith('+')) null else phoneNumber(prefix, value)
-                if (number == null) field.error = if (prefix.isEmpty()) "请检查国家或地区区号" else "请检查手机号码"
-                else dialog = MaterialAlertDialogBuilder(this).setTitle("手机号码正确吗？")
-                    .setMessage(number).setNegativeButton("编辑", null)
-                    .setPositiveButton("确认") { _, _ -> submit(number) }.show()
+                if (number == null) field.error = if (prefix.isEmpty()) ui("请检查国家或地区区号") else ui("请检查手机号码")
+                else dialog = MaterialAlertDialogBuilder(this).setTitle(ui("手机号码正确吗？"))
+                    .setMessage(number).setNegativeButton(ui("编辑"), null)
+                    .setPositiveButton(ui("确认")) { _, _ -> submit(number) }.show()
             } else submit(value)
         }.apply {
-            contentDescription = "下一步"; textSize = 26f; pad(0, 0)
+            contentDescription = ui("下一步"); textSize = 26f; pad(0, 0)
             insetTop = 0; insetBottom = 0; cornerRadius = dp(28)
         }
         frame.addView(next, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
@@ -486,7 +532,7 @@ class MainActivity : Activity() {
             if (code == EditorInfo.IME_ACTION_DONE) { next.performClick(); true } else false
         }
         val resend = if (auth == Auth.CODE || auth == Auth.EMAIL_CODE) {
-            action("重新获取验证码") { client.resendCode() }.also { body.addView(it, fill, wrap) }
+            action(ui("重新获取验证码")) { client.resendCode() }.also { body.addView(it, fill, wrap) }
         } else null
         var lastCode: LoginCode? = null
         val tick = object : Runnable {
@@ -497,7 +543,7 @@ class MainActivity : Activity() {
                 val left = code.secondsLeft()
                 resend.available(!state.busy && left == 0L && code.next.isNotEmpty())
                 resend.text = when {
-                    code.next.isEmpty() -> "Telegram 暂未提供重发方式"
+                    code.next.isEmpty() -> ui("Telegram 暂未提供重发方式")
                     left > 0 -> "${left} 秒后可重新获取"
                     else -> "重新获取（${code.next}）"
                 }
@@ -505,14 +551,14 @@ class MainActivity : Activity() {
             }
         }
         update = {
-            hint.text = if (it.editingPhone) "确认原号码可继续验证，也可修改号码。" else it.hint
+            hint.text = if (it.editingPhone) ui("确认原号码可继续验证，也可修改号码。") else it.hint
             if (resend != null) {
                 val code = it.loginCode
                 if (code != null && code != lastCode) {
                     if (lastCode != null && !it.busy && it.error == null) field.text.clear()
                     lastCode = code
                     field.inputType = if (code.numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
-                    field.hint = if (code.length > 0) "${code.length} 位验证码" else "验证码"
+                    field.hint = if (code.length > 0) "${code.length} 位验证码" else ui("验证码")
                 }
                 resend.removeCallbacks(tick)
                 tick.run()
@@ -526,9 +572,9 @@ class MainActivity : Activity() {
     private fun navigation(current: Panel) {
         val nav = BottomNavigationView(this)
         val panels = listOf(Panel.CHATS, Panel.CONTACTS, Panel.SETTINGS)
-        nav.menu.add(0, 1, 0, "消息").setIcon(R.drawable.ic_chats)
-        nav.menu.add(0, 2, 1, "联系人").setIcon(R.drawable.ic_people)
-        nav.menu.add(0, 3, 2, "设置").setIcon(R.drawable.ic_settings)
+        nav.menu.add(0, 1, 0, ui("消息")).setIcon(R.drawable.ic_chats)
+        nav.menu.add(0, 2, 1, ui("联系人")).setIcon(R.drawable.ic_people)
+        nav.menu.add(0, 3, 2, ui("设置")).setIcon(R.drawable.ic_settings)
         nav.setBackgroundColor(white)
         nav.minimumHeight = dp(56)
         nav.isItemActiveIndicatorEnabled = false
@@ -552,7 +598,7 @@ class MainActivity : Activity() {
         setBackgroundColor(toolbarColor)
         pad(4, 0)
         root.addView(this, fill, dp(56))
-        if (back) addView(tool(android.R.drawable.ic_menu_revert, "返回") { goBack() })
+        if (back) addView(tool(android.R.drawable.ic_menu_revert, ui("返回")) { goBack() })
     }
 
     private fun tool(icon: Int, description: String, click: () -> Unit) = ImageButton(this).apply {
@@ -572,11 +618,11 @@ class MainActivity : Activity() {
     private fun Person.handle() = if (username.isBlank()) "" else "@" + username.removePrefix("@")
 
     private fun contacts() {
-        panelBar("联系人")
-        root.addView(label("按状态排序 · 长按开启秘密聊天", 13, subtle).apply { pad(16, 8) })
+        panelBar(ui("联系人"))
+        root.addView(label(ui("按状态排序 · 长按开启秘密聊天"), 13, subtle).apply { pad(16, 8) })
         val rows = Rows<Person>({ it.id }) { person, recycled ->
             val row = recycled as? ChatRow ?: ChatRow()
-            row.bind(person.id, person.name.ifBlank { "未命名联系人" }, person.handle(), 0)
+            row.bind(person.id, person.name.ifBlank { ui("未命名联系人") }, person.handle(), 0, portrait = person.avatar)
             row
         }
         val list = listView().apply { adapter = rows }
@@ -586,8 +632,8 @@ class MainActivity : Activity() {
         list.setOnItemLongClickListener { _, _, position, _ ->
             val person = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
             dialog = MaterialAlertDialogBuilder(this).setTitle("与 "+person.name+" 开启秘密聊天？")
-                .setMessage("仅本机可用，不同步到其他设备。目前只支持文字，不支持阅后即焚。")
-                .setNegativeButton("取消", null).setPositiveButton("开启") { _, _ -> client.startSecret(person) }.show()
+                .setMessage(ui("仅本机可用，不同步到其他设备。目前只支持文字，不支持阅后即焚。"))
+                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("开启")) { _, _ -> client.startSecret(person) }.show()
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
@@ -595,7 +641,7 @@ class MainActivity : Activity() {
         root.addView(list, weight())
         list.emptyView = empty
         update = { s ->
-            empty.text = if (s.searching) "正在获取联系人…" else "暂无联系人"
+            empty.text = if (s.searching) ui("正在获取联系人…") else ui("暂无联系人")
             if (rows.items != s.people) rows.replace(s.people)
         }
     }
@@ -609,10 +655,10 @@ class MainActivity : Activity() {
             setText(value)
             fields.addView(this, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(8) })
         }
-        val first = if (editName) field("名字", s.firstName) else field("个人简介", me.bio)
-        val last = if (editName) field("姓氏（可选）", s.lastName) else null
-        val editor = MaterialAlertDialogBuilder(this).setTitle(if (editName) "编辑姓名" else "编辑简介")
-            .setView(fields).setNegativeButton("取消", null).setPositiveButton("保存", null).show()
+        val first = if (editName) field(ui("名字"), s.firstName) else field(ui("个人简介"), me.bio)
+        val last = if (editName) field(ui("姓氏（可选）"), s.lastName) else null
+        val editor = MaterialAlertDialogBuilder(this).setTitle(if (editName) ui("编辑姓名") else ui("编辑简介"))
+            .setView(fields).setNegativeButton(ui("取消"), null).setPositiveButton(ui("保存"), null).show()
         dialog = editor
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val value = first.text.toString().trim()
@@ -620,9 +666,9 @@ class MainActivity : Activity() {
             val now = client.state.value
             when {
                 now.account != s.account || now.profile?.id != me.id -> editor.dismiss()
-                editName && (value.isBlank() || value.codePointCount(0, value.length) > 64) -> first.error = "请输入 1 至 64 个字符"
-                editName && family.codePointCount(0, family.length) > 64 -> last?.error = "姓氏最多 64 个字符"
-                !editName && ('\n' in value || '\r' in value) -> first.error = "简介不能换行"
+                editName && (value.isBlank() || value.codePointCount(0, value.length) > 64) -> first.error = ui("请输入 1 至 64 个字符")
+                editName && family.codePointCount(0, family.length) > 64 -> last?.error = ui("姓氏最多 64 个字符")
+                !editName && ('\n' in value || '\r' in value) -> first.error = ui("简介不能换行")
                 else -> {
                     if (editName) client.changeName(value, family) else client.changeBio(value)
                     editor.dismiss()
@@ -632,7 +678,7 @@ class MainActivity : Activity() {
     }
 
     private fun settings(account: Int) {
-        panelBar("设置")
+        panelBar(ui("设置"))
         val headerColor = toolbarColor
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
         val body = column()
@@ -641,10 +687,7 @@ class MainActivity : Activity() {
             addView(body, fill, wrap)
         }, weight())
 
-        val avatar = FrameLayout(this).apply {
-            background = round(0xff3972a4.toInt(), 34)
-            clipToOutline = true
-        }
+        val avatar = Avatar(28)
         val name = label("", 20, Color.WHITE, true).line()
         val identity = label("", 14, 0xffe1f2ff.toInt()).line().apply { setPadding(0, dp(4), 0, 0) }
         body.addView(LinearLayout(this).apply {
@@ -660,16 +703,17 @@ class MainActivity : Activity() {
         }, fill, wrap)
 
         fun section(title: String) {
-            body.addView(label(title, 15, blue, true).apply {
+            body.addView(label(ui(title), 15, blue, true).apply {
                 setBackgroundColor(white)
                 setPadding(dp(16), dp(13), dp(16), dp(4))
             }, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(9) })
         }
+        var container = body
         fun divider() {
             val strip = FrameLayout(this).apply { setBackgroundColor(white) }
             strip.addView(View(this).apply { setBackgroundColor(if (dark) 0xff333a42.toInt() else 0xffe9e9e9.toInt()) },
                 FrameLayout.LayoutParams(fill, 1).apply { marginStart = dp(64) })
-            body.addView(strip, fill, wrap)
+            container.addView(strip, fill, wrap)
         }
         fun row(icon: Int, title: String, end: View? = null, destructive: Boolean = false,
                 click: () -> Unit): LinearLayout {
@@ -687,13 +731,13 @@ class MainActivity : Activity() {
                     setColorFilter(if (destructive) danger else muted)
                     alpha = if (destructive) 1f else 0.78f
                 }, dp(24), dp(24))
-                addView(label(title, 16, if (destructive) danger else ink).apply {
+                addView(label(ui(title), 16, if (destructive) danger else ink).apply {
                     setPadding(dp(24), 0, dp(8), 0)
                 }, flex())
                 if (end != null) addView(end, wrap, wrap)
                 setOnClickListener { click() }
             }
-            body.addView(item, fill, wrap)
+            container.addView(item, fill, wrap)
             return item
         }
         fun value(text: String = "") = label(text, 15, blue).line().apply {
@@ -702,13 +746,33 @@ class MainActivity : Activity() {
         }
         fun confirm(title: String, message: String, positive: String, run: () -> Unit) {
             dialog = MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message)
-                .setNegativeButton("取消", null).setPositiveButton(positive) { _, _ ->
+                .setNegativeButton(ui("取消"), null).setPositiveButton(positive) { _, _ ->
                     val now = client.state.value
                     if (now.account == account && now.auth == Auth.READY && now.panel == Panel.SETTINGS && now.selected == null) run()
                 }.show()
         }
 
         section("个人资料")
+        val changePhoto = row(android.R.drawable.ic_menu_camera, "更换头像") {
+            if (pick == null) chooseFile(0L, MediaKind.PHOTO)
+        }
+        divider()
+        val username = value()
+        val editUsername = row(android.R.drawable.ic_menu_myplaces, "用户名", username) {
+            val field = input("5–32 位字母、数字或下划线").apply {
+                setSingleLine()
+                setText(client.state.value.profile?.username.orEmpty())
+            }
+            val editor = MaterialAlertDialogBuilder(this).setTitle(ui("设置公开用户名")).setView(field)
+                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("保存"), null).show()
+            dialog = editor
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val text = field.text.toString().trim().removePrefix("@")
+                if (!text.matches(Regex("[A-Za-z][A-Za-z0-9_]{4,31}"))) field.error = ui("以字母开头，5–32 位字母、数字或下划线")
+                else { client.changeUsername(text); editor.dismiss() }
+            }
+        }
+        divider()
         val displayName = value()
         val rename = row(android.R.drawable.ic_menu_edit, "编辑姓名", displayName) { editProfile(true) }
         divider()
@@ -716,7 +780,7 @@ class MainActivity : Activity() {
         val editBio = row(android.R.drawable.ic_menu_info_details, "个人简介", bio) { editProfile(false) }
         divider()
         val accountList = column().apply { visibility = View.GONE; setBackgroundColor(white) }
-        val accountValue = value("展开")
+        val accountValue = value(ui("展开"))
         var shownAccounts: List<AccountInfo>? = null
         fun showAccounts() {
             accountList.removeAllViews()
@@ -725,21 +789,38 @@ class MainActivity : Activity() {
         row(android.R.drawable.ic_menu_myplaces, "切换或添加账号", accountValue) {
             if (accountList.visibility == View.VISIBLE) {
                 accountList.visibility = View.GONE
-                accountValue.text = "展开"
+                accountValue.text = ui("展开")
             } else {
                 showAccounts()
                 accountList.visibility = View.VISIBLE
-                accountValue.text = "收起"
+                accountValue.text = ui("收起")
             }
         }
         body.addView(accountList, fill, wrap)
 
-        section("聊天外观")
+        val accountSettings = AccountSettings(this, client, account) { dialog = it }
+        section("设置")
+        fun category(icon: Int, title: String) {
+            container = body
+            val group = column().apply { visibility = View.GONE }
+            val arrow = value("›")
+            row(icon, title, arrow) {
+                val expand = group.visibility != View.VISIBLE
+                if (motionEnabled()) android.transition.TransitionManager.beginDelayedTransition(body,
+                    android.transition.AutoTransition().apply { duration = 75; interpolator = easing })
+                group.visibility = if (expand) View.VISIBLE else View.GONE
+                arrow.animate().rotation(if (expand) 90f else 0f).setDuration(if (motionEnabled()) 160L else 0L).start()
+            }
+            body.addView(group, fill, wrap)
+            container = group
+        }
+        category(android.R.drawable.ic_dialog_email, "聊天")
         fun choice(icon: Int, key: String, title: String, items: Array<String>) {
             val index = if (key == "size") fontIndex else appearance.getInt(key, 0).coerceIn(items.indices)
-            row(icon, title, value(items[index])) {
-                dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(title)
-                    .setSingleChoiceItems(items, index) { picker, selected ->
+            val labels = items.map { ui(it) }.toTypedArray()
+            row(icon, title, value(labels[index])) {
+                dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(ui(title))
+                    .setSingleChoiceItems(labels, index) { picker, selected ->
                         picker.dismiss()
                         if (selected != index) {
                             appearance.edit().putInt(key, selected).apply()
@@ -781,15 +862,34 @@ class MainActivity : Activity() {
         previews.setOnCheckedChangeListener(save)
         timestamps.setOnCheckedChangeListener(save)
 
-        section("数据与存储")
+        fun localToggle(icon: Int, title: String, key: String) {
+            toggle(icon, title).apply {
+                isChecked = appearance.getBoolean(key, true)
+                setOnCheckedChangeListener { _, checked -> appearance.edit().putBoolean(key, checked).apply() }
+            }
+        }
+        container = body
+        divider()
+        row(android.R.drawable.ic_lock_lock, "隐私与安全", value("›")) { accountSettings.privacy() }
+        divider()
+        category(android.R.drawable.ic_dialog_info, "通知")
+        row(android.R.drawable.ic_menu_manage, "私聊、群组和频道", value("›")) { accountSettings.notifications() }
+        divider()
+        localToggle(android.R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
+        category(android.R.drawable.ic_menu_save, "数据与存储")
+        localToggle(android.R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
+        divider()
         val cache = value()
         row(android.R.drawable.ic_popup_sync, "刷新缓存用量", cache) { client.storage(false) }
         divider()
         row(android.R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
-            confirm("清理当前账号的媒体缓存？", "仅清理 TDLib 下载缓存，不删除原文件或发送副本。", "清理") { client.storage(true) }
+            confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
         }
 
-        section("账号安全")
+        container = body
+        divider()
+        row(android.R.drawable.ic_menu_agenda, "聊天文件夹", value("›")) { accountSettings.folders() }
+        divider()
         val deviceValue = value()
         val devices = column()
         val deviceStatus = label("", 14, muted).apply { pad(16, 8) }
@@ -798,11 +898,11 @@ class MainActivity : Activity() {
             addView(deviceStatus, fill, wrap)
             addView(devices, fill, wrap)
         }
-        val refresh = row(android.R.drawable.ic_menu_manage, "登录设备", deviceValue) {
+        val refresh = row(android.R.drawable.ic_menu_manage, "设备", deviceValue) {
             (deviceContent.parent as? ViewGroup)?.removeView(deviceContent)
             val scroll = ScrollView(this).apply { addView(deviceContent, fill, wrap) }
-            val sheet = MaterialAlertDialogBuilder(this).setTitle("登录设备").setView(scroll)
-                .setNegativeButton("关闭", null).setNeutralButton("刷新", null).show()
+            val sheet = MaterialAlertDialogBuilder(this).setTitle(ui("登录设备")).setView(scroll)
+                .setNegativeButton(ui("关闭"), null).setNeutralButton(ui("刷新"), null).show()
             dialog = sheet
             deviceDialog = sheet
             sheet.setOnDismissListener {
@@ -816,8 +916,17 @@ class MainActivity : Activity() {
         var displayed: List<Device>? = null
         val exits = mutableListOf<View>()
         divider()
+        val power = toggle(android.R.drawable.ic_lock_idle_low_battery, "省电")
+        power.isChecked = appearance.getBoolean("power", false)
+        power.setOnCheckedChangeListener { _, enabled ->
+            appearance.edit().putBoolean("power", enabled).apply()
+            (application as NeroApp).notices.powerSaving = enabled
+        }
+        divider()
+        choice(android.R.drawable.ic_menu_sort_alphabetically, "language", "语言", arrayOf("简体中文", "English", "跟随系统"))
+        section("账号")
         row(android.R.drawable.ic_lock_power_off, "注销", destructive = true) {
-            confirm("注销登录？", "将退出当前账号并清除本机未发送的草稿。", "注销") { client.logout() }
+            confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
         }
         body.addView(Space(this), fill, dp(16))
 
@@ -828,50 +937,38 @@ class MainActivity : Activity() {
             }
             val current = accounts.firstOrNull { it.slot == account }
             val title = me?.name?.ifBlank { "未设置姓名" } ?: current?.title
-            if (accounts != shownAccounts || avatar.tag != title) {
+            if (accounts != shownAccounts) {
                 shownAccounts = accounts
                 if (accountList.visibility == View.VISIBLE) showAccounts()
-                val bitmap = current?.avatar?.takeIf { it.isNotEmpty() }?.let { encoded ->
-                    runCatching {
-                        val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
-                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    }.getOrNull()
-                }
-                avatar.tag = title
-                avatar.removeAllViews()
-                val icon = if (bitmap != null) ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    setImageBitmap(bitmap)
-                } else {
-                    val initial = title?.takeIf { it.isNotBlank() }?.let { it.substring(0, it.offsetByCodePoints(0, 1)) } ?: "…"
-                    label(initial, 28, Color.WHITE, true).apply { gravity = Gravity.CENTER }
-                }
-                avatar.addView(icon, fill, fill)
             }
-            name.text = title ?: "正在获取个人资料…"
+            avatar.bind(me?.id ?: 0L, title ?: "…", me?.avatar)
+            name.text = title ?: ui("正在获取个人资料…")
             identity.text = listOfNotNull(current?.phone, me?.handle()).filter { it.isNotBlank() }
                 .joinToString("  ·  ").ifBlank { if (me == null) "" else "未设置用户名" }
             displayName.text = title.orEmpty()
-            bio.text = me?.bio?.ifBlank { "暂无简介" }
+            bio.text = me?.bio?.ifBlank { ui("暂无简介") }
             val editable = me != null && !s.searching && !s.savingProfile
+            username.text = me?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ui("未设置")
+            changePhoto.available(editable && pick == null)
+            editUsername.available(editable)
             rename.available(editable)
             editBio.available(editable && s.bioLoaded)
             binding = true
             previews.isChecked = s.previews
             timestamps.isChecked = s.timestamps
             binding = false
-            cache.text = s.cacheBytes?.let { Formatter.formatFileSize(this, it) } ?: "未知"
+            cache.text = s.cacheBytes?.let { Formatter.formatFileSize(this, it) } ?: ui("未知")
             refresh.available(!s.loadingDevices)
             deviceValue.text = when {
                 s.loadingDevices -> "正在处理…"
-                s.devices == null -> "查看"
+                s.devices == null -> ui("查看")
                 else -> "${s.devices.size} 台"
             }
             deviceDialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.available(!s.loadingDevices)
             deviceStatus.text = when {
                 s.loadingDevices -> "正在处理…"
                 !s.error.isNullOrBlank() -> s.error
-                s.devices.isNullOrEmpty() -> "暂无设备信息"
+                s.devices.isNullOrEmpty() -> ui("暂无设备信息")
                 else -> ""
             }
             deviceStatus.visibility = if (deviceStatus.text.isEmpty()) View.GONE else View.VISIBLE
@@ -880,17 +977,17 @@ class MainActivity : Activity() {
                 devices.removeAllViews()
                 exits.clear()
                 for (device in s.devices.orEmpty()) {
-                    val model = device.name.ifBlank { "未知设备" }
+                    val model = device.name.ifBlank { ui("未知设备") }
                     val date = DateFormat.format("yyyy-MM-dd HH:mm", device.active * 1000L)
                     val details = column().apply {
                         pad(16, 10)
-                        addView(label(model + if (device.current) " · 当前设备" else "", 16, ink, true))
+                        addView(label(model + if (device.current) ui(" · 当前设备") else "", 16, ink, true))
                         addView(label("${device.app} · 最近活跃 $date", 14, muted))
                     }
                     if (!device.current) {
-                        val exit = action("退出此设备") {
+                        val exit = action(ui("退出此设备")) {
                             deviceDialog?.dismiss()
-                            confirm("退出 $model？", "该设备需要重新登录。不会退出当前设备。", "退出") { client.terminate(device) }
+                            confirm("退出 $model？", ui("该设备需要重新登录。不会退出当前设备。"), ui("退出")) { client.terminate(device) }
                         }
                         exits.add(exit)
                         details.addView(exit)
@@ -941,30 +1038,68 @@ class MainActivity : Activity() {
 
     private fun Chat.prefix() = (if (pinned) "[置顶] " else "") + when (kind) {
         ChatKind.PRIVATE -> ""
-        ChatKind.SECRET -> "[秘密聊天] "
-        ChatKind.GROUP -> "[群组] "
-        ChatKind.CHANNEL -> "[频道] "
+        ChatKind.SECRET -> ui("[秘密聊天] ")
+        ChatKind.GROUP -> ui("[群组] ")
+        ChatKind.CHANNEL -> ui("[频道] ")
     }
 
-    private fun Chat.displayTitle() = prefix() + title.ifBlank { "未命名会话" }
+    private fun Chat.displayTitle() = prefix() + title.ifBlank { ui("未命名会话") }
+
+    private fun ListView.nearEdge(history: Boolean, scroll: (Int, Int, Int) -> Unit = { _, _, _ -> }, request: () -> Unit) {
+        setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, state: Int) = Unit
+            override fun onScroll(view: AbsListView, first: Int, count: Int, total: Int) {
+                if (!view.isAttachedToWindow || count == 0 || total == 0) return
+                scroll(first, count, total)
+                if (if (history) first <= 4 else first + count >= total - 5) request()
+            }
+        })
+    }
 
     private fun chats(query: String? = null) {
         val search = query != null
         if (query != null) searchBar(query) else {
             val header = toolbar(false)
-            header.addView(label("消息", 20, Color.WHITE, true).apply { pad(16, 0) }, flex())
-            header.addView(tool(android.R.drawable.ic_menu_search, "搜索") { client.showPanel(Panel.SEARCH) })
+            header.addView(label(ui("消息"), 20, Color.WHITE, true).apply { pad(16, 0) }, flex())
+            header.addView(tool(android.R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
         }
         var previews = false
         val rows = Rows<Chat>({ it.id }) { chat, recycled ->
             val row = recycled as? ChatRow ?: ChatRow()
-            val detail = if (previews) chat.preview.ifBlank { "暂无消息" } else ""
-            row.bind(chat.id, chat.title.ifBlank { "未命名会话" }, detail, chat.unread, chat)
+            val detail = if (previews) chat.preview.ifBlank { ui("暂无消息") } else ""
+            row.bind(chat.id, chat.title.ifBlank { ui("未命名会话") }, detail, chat.unread, chat)
             row
         }
         val list = listView()
-        val more = label("加载更多会话", 15, blue).apply { gravity = Gravity.CENTER; pad(8, 16); setOnClickListener { client.loadChats() } }
-        if (!search) list.addFooterView(more, null, false)
+        val tabs = LinearLayout(this)
+        val strip = HorizontalScrollView(this).apply {
+            setBackgroundColor(toolbarColor)
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(tabs)
+        }
+        var folders = emptyList<ChatFolder>()
+        var folder = -1
+        var composeButton: View? = null
+        var priorFirst = 0
+        var composeHidden = false
+        if (!search) {
+            root.addView(strip, fill, wrap)
+            list.nearEdge(false, { first, _, _ ->
+                if (first != priorFirst) {
+                    val hide = first > priorFirst
+                    if (hide != composeHidden) {
+                        composeHidden = hide
+                        composeButton?.animate()?.translationY(if (hide) dp(82).toFloat() else 0f)
+                            ?.setInterpolator(easing)?.setDuration(if (motionEnabled()) 185L else 0L)?.start()
+                    }
+                    priorFirst = first
+                }
+            }) {
+                val state = client.state.value
+                if (state.folder == folder && state.hasMoreChats && !state.busy && state.error == null) client.loadChats()
+            }
+        }
         list.adapter = rows
         list.setOnItemClickListener { _, _, position, _ ->
             rows.items.getOrNull(position)?.let { chat ->
@@ -976,10 +1111,10 @@ class MainActivity : Activity() {
         }
         list.setOnItemLongClickListener { _, _, position, _ ->
             val chat = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
-            val option = if (chat.pinned) "取消置顶" else "置顶"
+            val option = if (chat.pinned) ui("取消置顶") else ui("置顶")
             dialog = MaterialAlertDialogBuilder(this).setTitle(chat.displayTitle())
                 .setItems(arrayOf(option)) { _, _ -> client.pin(chat.id, !chat.pinned) }
-                .setNegativeButton("取消", null).show()
+                .setNegativeButton(ui("取消"), null).show()
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
@@ -988,7 +1123,8 @@ class MainActivity : Activity() {
             val layer = FrameLayout(this)
             layer.addView(list, fill, fill)
             list.setPadding(0, 0, 0, dp(76))
-            val compose = tool(android.R.drawable.ic_menu_edit, "发起聊天") { client.showPanel(Panel.CONTACTS) }
+            val compose = tool(android.R.drawable.ic_menu_edit, ui("发起聊天")) { client.showPanel(Panel.CONTACTS) }
+            composeButton = compose
             compose.background = round(toolbarColor, 28)
             compose.elevation = dp(4).toFloat()
             layer.addView(compose, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END or Gravity.BOTTOM).apply {
@@ -1000,15 +1136,38 @@ class MainActivity : Activity() {
             val data = if (search) s.results else s.chats
             empty.visibility = if (data.isEmpty() || (search && s.searching)) View.VISIBLE else View.GONE
             empty.text = when {
-                search && s.query.isBlank() -> "输入名称或用户名，搜索本地和公开聊天"
-                search && s.searching -> "正在搜索…"
-                search -> "没有找到相关聊天"
-                s.busy -> "正在获取会话…"
-                else -> "暂无消息，点右下角开始聊天"
+                search && s.query.isBlank() -> ui("输入名称或用户名，搜索本地和公开聊天")
+                search && s.searching -> ui("正在搜索…")
+                search -> ui("没有找到相关聊天")
+                s.busy -> ui("正在获取会话…")
+                else -> ui("暂无消息，点右下角开始聊天")
             }
             if (!search) {
-                more.text = when { s.busy -> "加载中…"; data.isEmpty() -> "刷新会话"; else -> "加载更多会话" }
-                more.available(!s.busy)
+                val switched = folder != s.folder
+                if (switched && folder != -1) {
+                    memory.listAnchor = null
+                    val forward = folders.indexOfFirst { it.id == s.folder } > folders.indexOfFirst { it.id == folder }
+                    list.enter(x = if (forward) 32 else -32)
+                    list.setSelection(0)
+                }
+                if (switched || folders != s.folders) {
+                    folder = s.folder
+                    folders = s.folders
+                    strip.visibility = if (folders.size > 1) View.VISIBLE else View.GONE
+                    tabs.removeAllViews()
+                    for (item in folders) {
+                        val active = item.id == folder
+                        val tab = label(if (item.id == 0) ui("全部") else item.title, 15, Color.WHITE, active).apply {
+                            pad(16, 10)
+                            isSelected = active
+                            alpha = if (active) 1f else 0.72f
+                            if (active) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                            setOnClickListener { if (active) list.setSelection(0) else client.selectFolder(item.id) }
+                        }
+                        tabs.addView(tab)
+                        if (active) tab.post { strip.smoothScrollTo(tab.left - (strip.width - tab.width) / 2, 0) }
+                    }
+                }
             }
             if (rows.items != data || previews != s.previews) {
                 previews = s.previews
@@ -1024,16 +1183,39 @@ class MainActivity : Activity() {
 
     private val avatarColors = intArrayOf(0xffc65754.toInt(), 0xffbf762f.toInt(), 0xff8768ca.toInt(),
         0xff43966d.toInt(), 0xff31939e.toInt(), 0xff4789c4.toInt(), 0xffc35589.toInt())
-    private fun TextView.initial(id: Long, name: String) {
-        if (tag != id) {
-            tag = id
-            background = round(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()], 40)
+    private val pictures by lazy { Pictures(client) }
+    private fun viewImage(file: Int, title: String) {
+        val image = pictures.Picture(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(image, fill, resources.displayMetrics.heightPixels * 2 / 3)
         }
-        val value = name.trim().ifEmpty { "?" }
-        text = value.substring(0, value.offsetByCodePoints(0, 1))
+        image.bind(file, 2048) { Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show() }
+        dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(frame)
+            .setNegativeButton(ui("关闭"), null).show()
+    }
+
+    private inner class Avatar(size: Int) : FrameLayout(this@MainActivity) {
+        private val initial = label("", size, Color.WHITE, true).apply { gravity = Gravity.CENTER }
+        private val photo = pictures.Picture(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        init {
+            clipToOutline = true
+            addView(initial, fill, fill)
+            addView(photo, fill, fill)
+        }
+        fun bind(id: Long, name: String, portrait: Portrait?) {
+            background = round(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()], 40)
+            val value = name.ifBlank { "?" }
+            initial.text = value.substring(0, value.offsetByCodePoints(0, 1))
+            photo.bind(portrait?.small ?: 0, 256)
+            contentDescription = "$value 的头像"
+            setOnClickListener(null)
+            isClickable = portrait != null
+            if (portrait != null) setOnClickListener { viewImage(portrait.big, value) }
+        }
     }
     private inner class ChatRow : LinearLayout(this@MainActivity) {
-        private val avatar = label("", 20, Color.WHITE, true).apply { gravity = Gravity.CENTER }
+        private val avatar = Avatar(20)
         private val title = label("", 17, ink, true).line()
         private val preview = label("", 15, subtle).line()
         private val date = label("", 12, subtle).line()
@@ -1041,6 +1223,7 @@ class MainActivity : Activity() {
         init {
             gravity = Gravity.CENTER_VERTICAL
             pad(12, if (compact) 6 else 9)
+            descendantFocusability = FOCUS_BLOCK_DESCENDANTS
             val side = dp(if (compact) 44 else 54)
             addView(avatar, side, side)
             addView(column().apply {
@@ -1054,8 +1237,8 @@ class MainActivity : Activity() {
                 addView(badge, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(4) })
             })
         }
-        fun bind(id: Long, titleText: String, detail: String, unread: Int, chat: Chat? = null) {
-            avatar.initial(id, titleText)
+        fun bind(id: Long, titleText: String, detail: String, unread: Int, chat: Chat? = null, portrait: Portrait? = chat?.avatar) {
+            avatar.bind(id, titleText, portrait)
             title.text = if (chat?.kind == ChatKind.SECRET) "🔒 $titleText" else titleText
             val kind = when (chat?.kind) { ChatKind.GROUP -> "群组"; ChatKind.CHANNEL -> "频道"; else -> "" }
             preview.text = listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · ")
@@ -1064,7 +1247,7 @@ class MainActivity : Activity() {
             date.text = if (time == 0L) "" else DateFormat.format(if (android.text.format.DateUtils.isToday(time)) "HH:mm" else "MM/dd", time)
             date.visibility = if (time == 0L) View.GONE else View.VISIBLE
             badge.visibility = if (unread > 0 || chat?.pinned == true) View.VISIBLE else View.GONE
-            badge.text = when { unread > 99 -> "99+"; unread > 0 -> unread.toString(); else -> "置顶" }
+            badge.text = when { unread > 99 -> "99+"; unread > 0 -> unread.toString(); else -> ui("置顶") }
         }
     }
 
@@ -1084,42 +1267,46 @@ class MainActivity : Activity() {
     private fun attachments(id: Long) {
         if (!canSend(id) || pick != null) return
         hideKeyboard()
-        val kinds = listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.VOICE, MediaKind.DOCUMENT, MediaKind.STICKER)
+        val kinds = listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE, MediaKind.DOCUMENT, MediaKind.STICKER)
         dialog = MaterialAlertDialogBuilder(this).setTitle("发送附件（最多 ${AttachmentPicker.LIMIT_MIB} MiB）")
-            .setItems(arrayOf("照片", "视频", "语音（OGG Opus）", "文档", "收藏贴纸")) { _, index ->
+            .setItems(arrayOf(ui("图片"), ui("视频"), ui("音频"), ui("语音（OGG Opus）"), ui("文档"), ui("收藏贴纸"))) { _, index ->
                 if (!canSend(id) || pick != null) return@setItems
                 val kind = kinds[index]
                 if (kind == MediaKind.STICKER) {
                     stickers(id)
                 } else {
-                    requestCode = (requestCode + 1) % 65535
-                    pick = Pick(id, kind, requestCode)
-                    try {
-                        startActivityForResult(AttachmentPicker.intent(kind), requestCode)
-                    } catch (_: Exception) {
-                        cancelPick()
-                        Toast.makeText(this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
-                    }
+                    chooseFile(id, kind)
                 }
             }.show()
+    }
+
+    private fun chooseFile(id: Long, kind: MediaKind) {
+        requestCode = (requestCode + 1) % 65535
+        pick = Pick(id, kind, requestCode)
+        try {
+            startActivityForResult(AttachmentPicker.intent(kind), requestCode)
+        } catch (_: Exception) {
+            cancelPick()
+            Toast.makeText(this, ui("无法打开系统文件选择器"), Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun stickers(id: Long) {
         val rows = Rows<FavoriteSticker>({ it.fileId.toLong() }) { sticker, recycled ->
             (recycled as? TextView ?: label("", 24, ink).apply { pad(24, 12) }).apply {
-                text = sticker.emoji.ifBlank { "贴纸" }
+                text = sticker.emoji.ifBlank { ui("贴纸") }
             }
         }
-        val picker = MaterialAlertDialogBuilder(this).setTitle("收藏贴纸（暂无可选项）")
+        val picker = MaterialAlertDialogBuilder(this).setTitle(ui("收藏贴纸（暂无可选项）"))
             .setAdapter(rows) { _, index ->
                 val sticker = rows.items.getOrNull(index) ?: return@setAdapter
                 if (canSend(id) && sticker in client.state.value.stickers) client.sendSticker(id, sticker)
-            }.setNegativeButton("取消", null).create()
+            }.setNegativeButton(ui("取消"), null).create()
         dialog = picker
         val refresh: (List<FavoriteSticker>) -> Unit = { items ->
             if (rows.items != items) {
                 rows.replace(items)
-                picker.setTitle(if (items.isEmpty()) "收藏贴纸（暂无可选项）" else "发送收藏贴纸")
+                picker.setTitle(if (items.isEmpty()) ui("收藏贴纸（暂无可选项）") else ui("发送收藏贴纸"))
             }
         }
         updateStickers = refresh
@@ -1135,7 +1322,10 @@ class MainActivity : Activity() {
         val target = pick ?: return
         if (target.request != requestCode || copying != null) return
         val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null || !canSend(target.chat)) {
+        fun valid() = if (target.chat != 0L) canSend(target.chat) else client.state.value.let {
+            it.account == memory.account && it.panel == Panel.SETTINGS && it.profile != null && it.selected == null
+        }
+        if (resultCode != RESULT_OK || uri == null || !valid()) {
             cancelPick()
             return
         }
@@ -1150,14 +1340,15 @@ class MainActivity : Activity() {
                 if (pick !== target) return@runOnUiThread
                 copying = null
                 pick = null
-                if (!canSend(target.chat) || collection == null) {
+                if (!valid() || collection == null) {
                     if (collection != null) render(client.state.value)
                     return@runOnUiThread
                 }
                 if (file == null) {
                     Toast.makeText(this@MainActivity, "无法读取附件，请检查格式和大小", Toast.LENGTH_LONG).show()
                 } else {
-                    client.sendFile(target.chat, target.kind, file.path, file.width, file.height, file.duration)
+                    if (target.chat == 0L) client.changeAvatar(file.path)
+                    else client.sendFile(target.chat, target.kind, file.path, file.width, file.height, file.duration)
                 }
                 update(client.state.value)
             }
@@ -1171,12 +1362,12 @@ class MainActivity : Activity() {
             ChatKind.GROUP -> "群组"
             ChatKind.CHANNEL -> "频道"
         }
-        val options = arrayOf("加入", "退出")
+        val options = arrayOf(ui("加入"), ui("退出"))
         dialog = MaterialAlertDialogBuilder(this).setTitle(chat.displayTitle())
             .setItems(options) { _, index ->
                 val verb = options[index]
                 dialog = MaterialAlertDialogBuilder(this).setTitle("确认$verb$type？")
-                    .setMessage(chat.title.ifBlank { "未命名会话" })
+                    .setMessage(chat.title.ifBlank { ui("未命名会话") })
                     .setPositiveButton(verb) { _, _ ->
                         if (client.state.value.selected?.id == chat.id) client.membership(chat.id, index == 0)
                     }.setNegativeButton("取消", null).show()
@@ -1185,19 +1376,19 @@ class MainActivity : Activity() {
 
     private fun messageMenu(id: Long, message: Message) {
         val actions = linkedMapOf<String, () -> Unit>()
-        actions["回复"] = { messageInput(id, message, false) }
-        actions["转发"] = { forwardTo(id, message.id) }
+        actions[ui("回复")] = { messageInput(id, message, false) }
+        actions[ui("转发")] = { forwardTo(id, message.id) }
         if (message.outgoing && message.editableText) {
-            actions["编辑"] = { messageInput(id, message, true) }
+            actions[ui("编辑")] = { messageInput(id, message, true) }
         }
-        actions["删除（仅为我删除）"] = {
-            dialog = MaterialAlertDialogBuilder(this).setTitle("仅为我删除这条消息？")
-                .setMessage("只从你的聊天记录中删除，其他人仍可看到。这不是撤回。")
-                .setPositiveButton("仅为我删除") { _, _ ->
+        actions[ui("删除（仅为我删除）")] = {
+            dialog = MaterialAlertDialogBuilder(this).setTitle(ui("仅为我删除这条消息？"))
+                .setMessage(ui("只从你的聊天记录中删除，其他人仍可看到。这不是撤回。"))
+                .setPositiveButton(ui("仅为我删除")) { _, _ ->
                     if (client.state.value.selected?.id == id) client.delete(id, message.id)
                 }.setNegativeButton("取消", null).show()
         }
-        dialog = MaterialAlertDialogBuilder(this).setTitle("消息操作")
+        dialog = MaterialAlertDialogBuilder(this).setTitle(ui("消息操作"))
             .setItems(actions.keys.toTypedArray()) { _, index -> actions.values.elementAt(index)() }
             .setNegativeButton("取消", null).show()
     }
@@ -1211,15 +1402,15 @@ class MainActivity : Activity() {
                 setSelection(length())
             }
         }
-        val editor = MaterialAlertDialogBuilder(this).setTitle(if (editing) "编辑消息" else "回复消息")
-            .setView(field).setNegativeButton("取消", null)
-            .setPositiveButton(if (editing) "保存" else "发送", null).show()
+        val editor = MaterialAlertDialogBuilder(this).setTitle(if (editing) ui("编辑消息") else ui("回复消息"))
+            .setView(field).setNegativeButton(ui("取消"), null)
+            .setPositiveButton(if (editing) ui("保存") else ui("发送"), null).show()
         dialog = editor
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val text = field.text.toString()
             when {
-                text.isBlank() -> field.error = "请输入消息内容"
-                !canSend(id) || pick != null -> field.error = "暂时无法提交，请稍后重试"
+                text.isBlank() -> field.error = ui("请输入消息内容")
+                !canSend(id) || pick != null -> field.error = ui("暂时无法提交，请稍后重试")
                 else -> {
                     if (editing) client.edit(id, message.id, text) else client.reply(id, message.id, text)
                     editor.dismiss()
@@ -1231,37 +1422,35 @@ class MainActivity : Activity() {
     private fun forwardTo(id: Long, messageId: Long) {
         val targets = client.state.value.chats.filter { it.id != id && it.kind != ChatKind.SECRET }
         if (targets.isEmpty()) {
-            Toast.makeText(this, "列表中没有其他会话", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, ui("列表中没有其他会话"), Toast.LENGTH_SHORT).show()
             return
         }
-        dialog = MaterialAlertDialogBuilder(this).setTitle("转发到")
+        dialog = MaterialAlertDialogBuilder(this).setTitle(ui("转发到"))
             .setItems(targets.map { it.displayTitle() }.toTypedArray()) { _, index ->
                 val target = targets[index]
                 if (canSend(id) && pick == null && client.state.value.chats.any { it.id == target.id }) {
                     client.forward(id, messageId, target.id)
-                } else Toast.makeText(this, "暂时无法转发，请重试", Toast.LENGTH_SHORT).show()
+                } else Toast.makeText(this, ui("暂时无法转发，请重试"), Toast.LENGTH_SHORT).show()
             }.setNegativeButton("取消", null).show()
     }
 
     private fun conversation(id: Long) {
         val header = toolbar()
-        val icon = label("", 17, Color.WHITE, true).apply { gravity = Gravity.CENTER }
+        val icon = Avatar(17)
         header.addView(icon, dp(40), dp(40))
         val title = label("", 17, Color.WHITE, true).line()
         val subtitle = label("", 13, 0xffd5e6f5.toInt()).line()
         header.addView(column().apply { pad(10, 0); addView(title); addView(subtitle) }, flex())
-        val members = action("加入/退出") {
+        val members = action(ui("加入/退出")) {
             client.state.value.selected?.takeIf { it.id == id }?.let { membership(it) }
         }
         header.addView(members)
-        val close = action("结束") {
-            dialog = MaterialAlertDialogBuilder(this).setTitle("结束秘密聊天？")
-                .setMessage("双方将无法在此会话继续发送消息。")
-                .setNegativeButton("取消", null).setPositiveButton("结束") { _, _ -> client.closeSecret(id) }.show()
+        val close = action(ui("结束")) {
+            dialog = MaterialAlertDialogBuilder(this).setTitle(ui("结束秘密聊天？"))
+                .setMessage(ui("双方将无法在此会话继续发送消息。"))
+                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("结束")) { _, _ -> client.closeSecret(id) }.show()
         }
         header.addView(close)
-        val older = label("查看更早消息", 14, blue).apply { gravity = Gravity.CENTER; pad(8, 9); setOnClickListener { client.loadOlder() } }
-        root.addView(older, fill, wrap)
         val field = input("写消息…")
         var timestamps = false
         val rows = Rows<Message>({ it.id }) { msg, recycled ->
@@ -1275,6 +1464,20 @@ class MainActivity : Activity() {
             }
             row
         }
+        val day = label("", 13, Color.WHITE, true).apply {
+            background = round(0x99000000.toInt(), 16)
+            pad(12, 5)
+            visibility = View.GONE
+        }
+        val hideDay = Runnable { day.floatVisible(false) }
+        val latest = label("↓", 24, blue, true).apply {
+            gravity = Gravity.CENTER
+            background = round(white, 24)
+            elevation = dp(3).toFloat()
+            contentDescription = ui("回到最新消息")
+            visibility = View.GONE
+        }
+        var prior = -1
         val list = listView().apply {
             setBackgroundColor(if (dark) 0xff101b26.toInt() else 0xffd8e6e8.toInt())
             divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
@@ -1283,10 +1486,38 @@ class MainActivity : Activity() {
             isStackFromBottom = true
             transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
             adapter = rows
+            nearEdge(true, { first, count, total ->
+                latest.floatVisible(first + count < total - 1)
+                if (first != prior) {
+                    val date = rows.items.getOrNull(first)?.date ?: 0
+                    if (prior >= 0 && date > 0) {
+                        day.text = DateFormat.format("yyyy/MM/dd", Date(date * 1000L))
+                        day.floatVisible(true)
+                        day.removeCallbacks(hideDay)
+                        day.postDelayed(hideDay, 1100L)
+                    }
+                    prior = first
+                }
+            }) {
+                val state = client.state.value
+                if (state.selected?.id == id && state.hasOlder && !state.loadingHistory && state.error == null) client.loadOlder()
+            }
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
-        root.addView(empty, weight())
-        root.addView(list, weight())
+        val layer = FrameLayout(this)
+        layer.addView(empty, fill, fill)
+        layer.addView(list, fill, fill)
+        layer.addView(day, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
+        layer.addView(latest, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = dp(12); marginEnd = dp(12)
+        })
+        latest.setOnClickListener {
+            if (rows.count > 0) {
+                if (motionEnabled() && rows.count - list.lastVisiblePosition < 32) list.smoothScrollToPosition(rows.count - 1)
+                else list.setSelection(rows.count - 1)
+            }
+        }
+        root.addView(layer, weight())
         list.emptyView = empty
         val composer = bar().apply { setBackgroundColor(white); pad(4, 3) }
         field.background = null
@@ -1297,12 +1528,12 @@ class MainActivity : Activity() {
             setText(memory.drafts[id].orEmpty())
             setSelection(length())
         }
-        val attach = tool(android.R.drawable.ic_menu_add, "发送附件或收藏贴纸") { attachments(id) }.apply {
+        val attach = tool(android.R.drawable.ic_menu_add, ui("发送附件或收藏贴纸")) { attachments(id) }.apply {
             setColorFilter(subtle)
         }
         composer.addView(attach)
         composer.addView(field, flex())
-        val send = tool(android.R.drawable.ic_menu_send, "发送") {
+        val send = tool(android.R.drawable.ic_menu_send, ui("发送")) {
             val s = client.state.value
             val text = field.text.toString()
             if (canSend(id) && pick == null && text.isNotBlank()) {
@@ -1327,33 +1558,30 @@ class MainActivity : Activity() {
             attach.visibility = if (secret) View.GONE else View.VISIBLE
             field.isEnabled = ready
             field.hint = when {
-                ready -> "写消息…"
-                s.selected.secretState == SecretState.CLOSED -> "秘密聊天已结束"
-                else -> "等待对方接受…"
+                ready -> ui("写消息…")
+                s.selected.secretState == SecretState.CLOSED -> ui("秘密聊天已结束")
+                else -> ui("等待对方接受…")
             }
             if (secret) field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             val chat = s.selected
             title.text = chat?.title.orEmpty()
-            icon.initial(id, title.text.toString())
+            icon.bind(id, title.text.toString(), chat?.avatar)
             subtitle.text = when (chat?.kind) {
-                ChatKind.SECRET -> "秘密聊天"
-                ChatKind.GROUP -> "群组"
-                ChatKind.CHANNEL -> "频道"
-                else -> "私聊"
+                ChatKind.SECRET -> ui("秘密聊天")
+                ChatKind.GROUP -> ui("群组")
+                ChatKind.CHANNEL -> ui("频道")
+                else -> ui("私聊")
             }
             members.visibility = when (s.selected?.kind) {
                 ChatKind.GROUP, ChatKind.CHANNEL -> View.VISIBLE
                 else -> View.GONE
             }
-            older.visibility = if (s.hasOlder || s.loadingHistory) View.VISIBLE else View.GONE
-            older.text = if (s.loadingHistory) "正在加载…" else "查看更早消息"
-            older.available(!s.loadingHistory)
-            empty.text = if (s.loadingHistory) "正在读取消息…" else "打个招呼吧  ฅ^•ﻌ•^ฅ"
+            empty.text = if (s.loadingHistory) ui("正在读取消息…") else ui("打个招呼吧  ฅ^•ﻌ•^ฅ")
             if (id !in memory.drafts && field.length() > 0) field.text.clear()
             attach.available(!s.sending && copying == null)
-            attach.contentDescription = if (copying != null) "正在准备附件" else "发送附件或收藏贴纸"
+            attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("发送附件或收藏贴纸")
             send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
-            send.contentDescription = if (s.sending) "发送中" else "发送"
+            send.contentDescription = if (s.sending) ui("发送中") else ui("发送")
             if (rows.items != s.messages || timestamps != s.timestamps) {
                 timestamps = s.timestamps
                 val index = list.firstVisiblePosition
@@ -1361,11 +1589,24 @@ class MainActivity : Activity() {
                 val top = list.getChildAt(0)?.top ?: 0
                 val first = rows.items.isEmpty()
                 val prepend = !first && rows.items.first().id != s.messages.firstOrNull()?.id
+                val appended = !first && !prepend && rows.count + 1 == s.messages.size &&
+                    list.lastVisiblePosition == rows.count - 1 && rows.items.last().id == s.messages[s.messages.lastIndex - 1].id
                 rows.replace(s.messages)
+                if (appended && motionEnabled() && list.isAttachedToWindow) {
+                    val observer = list.viewTreeObserver
+                    observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                            if (list.isAttachedToWindow && list.lastVisiblePosition == rows.count - 1 && rows.items === s.messages)
+                                list.getChildAt(list.childCount - 1)?.enter(y = 10)
+                            return true
+                        }
+                    })
+                }
                 if (first) list.setSelection(rows.count - 1)
                 else if (prepend && anchor != null) {
                     val pos = s.messages.indexOfFirst { it.id == anchor }
-                    if (pos >= 0) list.setSelectionFromTop(pos, top)
+                    if (pos >= 0) list.setSelectionFromTop(pos, top - list.paddingTop)
                 }
             }
         }
@@ -1375,12 +1616,18 @@ class MainActivity : Activity() {
         private val sender = label("", 13, blue, true)
         private val reply = label("", 13, muted).line()
         private val body = label("", sizes[fontIndex], ink).apply { setTextIsSelectable(true) }
+        private val preview = pictures.Picture(this@MainActivity).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = round(subtle, 10)
+            clipToOutline = true
+        }
         private val media = label("", 15, blue, true).apply { pad(0, 10) }
         private val stamp = label("", 11, muted).apply { gravity = Gravity.END; setPadding(0, dp(4), 0, 0) }
         private val box = column().apply {
             pad(11, 6)
             addView(sender)
             addView(reply)
+            addView(preview, dp(234), dp(176))
             addView(media)
             addView(body)
             addView(stamp)
@@ -1389,6 +1636,9 @@ class MainActivity : Activity() {
         private val outgoing = round(ice, bubbleRadius)
         init { addView(box, wrap, wrap) }
         fun bind(chatId: Long, m: Message, timestamps: Boolean, mention: () -> Unit) {
+            animate().cancel()
+            translationY = 0f
+            alpha = 1f
             val secret = client.state.value.selected?.kind == ChatKind.SECRET
             body.setTextIsSelectable(!secret)
             val menu = View.OnLongClickListener {
@@ -1412,15 +1662,31 @@ class MainActivity : Activity() {
             }
             media.visibility = if (m.attachment == null) View.GONE else View.VISIBLE
             media.setOnClickListener(null)
+            val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
+            preview.visibility = if (thumb > 0) View.VISIBLE else View.GONE
+            preview.bind(thumb, 640)
+            preview.setOnLongClickListener(menu)
+            preview.setOnClickListener { media.performClick() }
             m.attachment?.let { a ->
                 val state = when {
-                    a.path.isNotBlank() -> "打开"
-                    a.downloading -> "下载中…"
-                    else -> "下载"
+                    a.kind == MediaKind.PHOTO -> ui("查看大图")
+                    a.path.isNotBlank() && a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) -> ui("播放")
+                    a.path.isNotBlank() -> ui("打开")
+                    a.downloading -> ui("下载中…")
+                    else -> ui("下载")
                 }
-                media.text = "${a.name.ifBlank { "附件" }} · $state"
+                val description = when (a.kind) {
+                    MediaKind.PHOTO -> ui("图片")
+                    MediaKind.VIDEO -> ui("▶ 视频")
+                    MediaKind.AUDIO -> ui("♫ 音频")
+                    MediaKind.VOICE -> ui("语音")
+                    else -> ui("附件")
+                }
+                val duration = if (a.duration > 0) " %d:%02d".format(a.duration / 60, a.duration % 60) else ""
+                media.text = "${a.name.ifBlank { description }}$duration · $state"
                 media.setOnClickListener {
-                    if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
+                    if (a.kind == MediaKind.PHOTO) viewImage(a.fileId, ui("图片"))
+                    else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
                     else if (!a.downloading) client.download(a.fileId)
                 }
             }
@@ -1474,7 +1740,7 @@ class MainActivity : Activity() {
     }
     private fun TextView.line() = apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
     private fun action(value: String, primary: Boolean = false, click: () -> Unit) = MaterialButton(this).apply {
-        text = value
+        text = ui(value)
         textSize = 15f
         minWidth = 0
         minimumWidth = 0
@@ -1491,7 +1757,7 @@ class MainActivity : Activity() {
         alpha = if (enabled) 1f else 0.55f
     }
     private fun input(placeholder: String) = EditText(this).apply {
-        hint = placeholder
+        hint = ui(placeholder)
         textSize = 16f
         setTextColor(ink)
         setHintTextColor(muted)

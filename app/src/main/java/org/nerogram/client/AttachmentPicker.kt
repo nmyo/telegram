@@ -24,6 +24,7 @@ internal object AttachmentPicker {
         type = when (kind) {
             MediaKind.PHOTO -> "image/*"
             MediaKind.VIDEO -> "video/*"
+            MediaKind.AUDIO -> "audio/*"
             MediaKind.VOICE -> {
                 putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/ogg", "application/ogg", "audio/opus"))
                 "*/*"
@@ -112,6 +113,11 @@ internal object AttachmentPicker {
             val ms = number(MediaMetadataRetriever.METADATA_KEY_DURATION)
             require(ms > 0)
             val seconds = (ms - 1) / 1000 + 1
+            if (kind == MediaKind.AUDIO) {
+                require(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes" &&
+                    media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != "yes")
+                return Prepared(path, duration = seconds)
+            }
             if (kind == MediaKind.VOICE) return Prepared(path, duration = seconds)
             val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)

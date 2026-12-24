@@ -19,6 +19,8 @@ internal class Notices(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile var visible = false
         private set
+    private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    @Volatile var powerSaving = prefs.getBoolean("power", false)
     private var toast: Toast? = null
     fun start() { visible = true }
     fun stop() {
@@ -30,7 +32,7 @@ internal class Notices(private val context: Context) {
     fun update(event: JSONObject, openChat: Long?) {
         if (!visible || !event.shouldRemind(openChat)) return
         main.post {
-            if (visible) {
+            if (visible && prefs.getBoolean("reminders", true)) {
                 toast?.cancel()
                 toast = Toast.makeText(context, "收到新消息", Toast.LENGTH_SHORT).also { it.show() }
             }

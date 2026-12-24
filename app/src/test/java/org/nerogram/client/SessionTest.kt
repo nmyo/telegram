@@ -85,7 +85,7 @@ class SessionTest {
     @Test fun mediaUsesNestedInputsAndPreservesTextDraft() {
         auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
         for ((kind, key) in listOf(MediaKind.PHOTO to "photo", MediaKind.VIDEO to "video",
-            MediaKind.DOCUMENT to "document", MediaKind.VOICE to "voice_note")) {
+            MediaKind.AUDIO to "audio", MediaKind.DOCUMENT to "document", MediaKind.VOICE to "voice_note")) {
             client.sendFile(1, kind, "/example", 320, 240, 5)
             val body = wire.last().getJSONObject("input_message_content")
             assertEquals("inputFileLocal", body.getJSONObject(key).getJSONObject(key).type)
@@ -308,6 +308,80 @@ class SessionTest {
         assertEquals("loadChats", wire.last().type)
         reply(wire.last(), td("error", "code" to 404))
         assertNull(client.screen.error)
+    }
+
+    @Test fun folderOrderPinAndPaginationAreIndependent() {
+        auth("Ready")
+        val main = wire.last()
+        val folder = td("chatFolderInfo", "id" to 7, "name" to td("chatFolderName", "text" to td("formattedText", "text" to "工作")))
+        client.receive(td("updateChatFolders", "chat_folders" to JSONArray().put(folder), "main_chat_list_position" to 1))
+        assertEquals(listOf("工作", "全部"), client.screen.folders.map { it.title })
+        fun place(n: Int) = position(n.toString()).put("list", td("chatListFolder", "chat_folder_id" to 7)).put("is_pinned", true)
+        chat(1, "20"); chat(2, "0")
+        client.receive(td("updateChatPosition", "chat_id" to 2, "position" to place(30)))
+        client.selectFolder(7)
+        val request = wire.last()
+        assertEquals(7, request.getJSONObject("chat_list").getInt("chat_folder_id"))
+        reply(main, td("error", "code" to 404))
+        assertTrue(client.screen.busy)
+        assertEquals(2L, client.screen.chats.single().id)
+        assertTrue(client.screen.chats.single().pinned)
+        reply(request, td("error", "code" to 404))
+        client.loadChats()
+        assertSame(request, wire.last())
+        client.pin(2, false)
+        assertEquals(7, wire.last().getJSONObject("chat_list").getInt("chat_folder_id"))
+        client.receive(td("updateChatFolders", "chat_folders" to JSONArray()))
+        assertEquals(0, client.screen.folder)
+        assertEquals(1L, client.screen.chats.single().id)
+    }
+
+    @Test fun picturesAndPlayableMediaUseSeparatePreviewAndFileIds() {
+        val video = td("messageVideo", "video" to td("video", "duration" to 62,
+            "thumbnail" to td("thumbnail", "file" to td("file", "id" to 9)), "video" to td("file", "id" to 10)))
+        assertEquals(9, video.attachment()?.previewId)
+        assertEquals(10, video.attachment()?.fileId)
+        assertTrue(video.put("has_spoiler", true).attachment()!!.spoiler)
+        assertNull(video.put("is_secret", true).attachment())
+        val audio = td("messageAudio", "audio" to td("audio", "audio" to td("file", "id" to 12)))
+        assertEquals(MediaKind.AUDIO, audio.attachment()?.kind)
+        fun size(n: Int) = td("photoSize", "width" to n, "height" to n, "photo" to td("file", "id" to n))
+        val photo = td("messagePhoto", "photo" to td("photo", "sizes" to JSONArray().put(size(1280)).put(size(320)).put(size(90))))
+        assertEquals(320, photo.attachment()?.previewId)
+        assertEquals(1280, photo.attachment()?.fileId)
+    }
+
+    @Test fun avatarUpdatesAndRequestsStayWithAccount() {
+        auth("Ready"); chat(1, "12")
+        val avatar = td("chatPhotoInfo", "small" to td("file", "id" to 11), "big" to td("file", "id" to 12))
+        client.receive(td("updateChatPhoto", "chat_id" to 1, "photo" to avatar))
+        assertEquals(Portrait(11, 12), client.screen.chats.single().avatar)
+        val a = kotlinx.coroutines.CompletableDeferred<String?>()
+        val b = kotlinx.coroutines.CompletableDeferred<String?>()
+        client.resolve(1, 11, 6, a); client.resolve(1, 11, 6, b)
+        assertEquals(1, wire.count { it.type == "downloadFile" })
+        reply(wire.last(), td("file", "local" to td("localFile", "is_downloading_completed" to true, "path" to "/avatar")))
+        assertTrue(a.isCompleted && b.isCompleted)
+        client.resolve(2, 11, 6, kotlinx.coroutines.CompletableDeferred())
+        assertEquals(1, wire.count { it.type == "downloadFile" })
+        client.receive(td("updateChatPhoto", "chat_id" to 1))
+        assertNull(client.screen.chats.single().avatar)
+    }
+
+    @Test fun remotePreferencesRequireCurrentAccountAndSettingsPage() {
+        auth("Ready")
+        val query = td("getUserPrivacySettingRules", "setting" to td("userPrivacySettingShowPhoneNumber"))
+        var calls = 0
+        client.setting(1, query) { calls++ }
+        assertEquals("loadChats", wire.last().type)
+        client.showPanel(Panel.SETTINGS)
+        client.setting(2, query) { calls++ }
+        assertEquals("getMe", wire.last().type)
+        client.setting(1, query) { calls++ }
+        val request = wire.last()
+        assertEquals(query.type, request.type)
+        client.back(); reply(request, td("userPrivacySettingRules"))
+        assertEquals(0, calls)
     }
 
     @Test fun preservesFullPositionPrecisionAndFiltersArchive() {

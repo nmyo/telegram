@@ -79,7 +79,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                         // Bound bursts so input is serviced even during a large initial sync.
                         for (index in 0 until 32) {
                             if (actions.isNotEmpty() && session.nextAccount == null) break
-                            val wait = if (index != 0) 0.0 else if (notices.visible) 0.016 else 0.1
+                            val wait = if (index != 0) 0.0 else if (notices.visible && !notices.powerSaving) 0.016 else 0.1
                             val raw = JsonClient.receive(wait) ?: break
                             val update = JSONObject(raw)
                             if (update.optInt("@client_id") == id) {
@@ -123,6 +123,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                 screen.loginCode == expected.loginCode) authenticate(value)
         }
     }
+    override fun selectFolder(id: Int) { actions.add { selectFolder(id) } }
     override fun loadChats() { actions.add { loadChats() } }
     override fun open(chat: Chat) { actions.add { open(chat) } }
     override fun resendCode() { actions.add { resendCode() } }
@@ -132,6 +133,11 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int) { actions.add { sendFile(chatId, kind, path, width, height, duration) } }
     override fun loadStickers() { actions.add { loadStickers() } }
     override fun sendSticker(chatId: Long, sticker: FavoriteSticker) { actions.add { sendSticker(chatId, sticker) } }
+    override suspend fun resolve(account: Int, fileId: Int, priority: Int): String? {
+        val result = kotlinx.coroutines.CompletableDeferred<String?>(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
+        actions.add { resolve(account, fileId, priority, result) }
+        return try { kotlinx.coroutines.withTimeoutOrNull(60000L) { result.await() } } finally { result.cancel() }
+    }
     override fun download(fileId: Int) { actions.add { download(fileId) } }
     override fun dismissError() { actions.add { dismissError() } }
     override fun showPanel(panel: Panel) { actions.add { showPanel(panel) } }
@@ -150,9 +156,14 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun edit(chatId: Long, messageId: Long, text: String) { actions.add { edit(chatId, messageId, text) } }
     override fun delete(chatId: Long, messageId: Long) { actions.add { delete(chatId, messageId) } }
     override fun switchAccount(account: Int) { actions.add { switchAccount(account) } }
+    override fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
+        actions.add { setting(account, query, done) }
+    }
     override fun devices() { actions.add { devices() } }
     override fun terminate(device: Device) { actions.add { terminate(device) } }
     override fun changeName(first: String, last: String) { actions.add { changeName(first, last) } }
+    override fun changeUsername(name: String) { actions.add { changeUsername(name) } }
+    override fun changeAvatar(path: String) { actions.add { changeAvatar(path) } }
     override fun changeBio(bio: String) { actions.add { changeBio(bio) } }
     override fun storage(clear: Boolean) { actions.add { storage(clear) } }
     override fun logout() {

@@ -7,6 +7,40 @@ import org.nerogram.features.contacts.OnlineContacts
 internal class Timeline {
     private val chats = mutableMapOf<Long, Chat>()
     private val visible = java.util.TreeSet(compareByDescending<Chat> { it.order }.thenByDescending { it.id })
+    // Position and pin state belong to a list, not to a chat.
+    private data class Rank(val order: Long, val pinned: Boolean)
+    private val positions = mutableMapOf<Long, MutableMap<Int, Rank>>()
+    private fun JSONObject.folderId(): Int? = when (type) {
+        "chatListMain" -> 0
+        "chatListFolder" -> optInt("chat_folder_id").takeIf { it > 0 }
+        else -> null
+    }
+    private fun remember(id: Long, pos: JSONObject) {
+        val folder = pos.optJSONObject("list")?.folderId() ?: return
+        if (pos.order() == 0L) positions[id]?.remove(folder)
+        else positions.getOrPut(id) { mutableMapOf() }[folder] = Rank(pos.order(), pos.optBoolean("is_pinned"))
+    }
+    private fun Chat.ranked(folder: Int): Chat {
+        val rank = positions[id]?.get(folder)
+        return copy(order = rank?.order ?: 0L, pinned = rank?.pinned == true)
+    }
+    private fun Chat.replaceRanks(raw: JSONObject, folder: Int): Chat {
+        positions.remove(id)
+        raw.optJSONArray("positions")?.let { list ->
+            repeat(list.length()) { remember(id, list.getJSONObject(it)) }
+        }
+        return ranked(folder)
+    }
+    fun select(screen: Screen, folder: Int): Screen {
+        visible.clear()
+        for (entry in chats.entries) {
+            val chat = entry.value.ranked(folder)
+            entry.setValue(chat)
+            if (chat.order > 0) visible.add(chat)
+        }
+        chatsChanged = false
+        return screen.copy(folder = folder, chats = visible.toList(), selected = screen.selected?.let { chats[it.id] ?: it })
+    }
     private val users = mutableMapOf<Long, Person>()
 
     private var contactIds = emptySet<Long>()
@@ -39,7 +73,8 @@ internal class Timeline {
     fun readUser(user: JSONObject): Person {
         val username = user.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
         val name = (user.optString("first_name") + " " + user.optString("last_name")).trim()
-        val person = Person(user.getLong("id"), name.ifBlank { username.ifBlank { "未知用户" } }, username, rank = user.optJSONObject("status").rank())
+        val person = Person(user.getLong("id"), name.ifBlank { username.ifBlank { "未知用户" } }, username, rank = user.optJSONObject("status").rank(),
+            avatar = user.optJSONObject("profile_photo").portrait())
         users[person.id] = person
         return person
     }
@@ -59,10 +94,10 @@ internal class Timeline {
         val secretId = type?.optInt("secret_chat_id") ?: 0
         return Chat(key, c.getString("title"), if (kind == ChatKind.SECRET) "" else c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
             kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup",
-            secretId, secrets[secretId] ?: SecretState.PENDING, c.optJSONObject("last_message")?.optInt("date") ?: 0)
+            secretId, secrets[secretId] ?: SecretState.PENDING, c.optJSONObject("last_message")?.optInt("date") ?: 0,
+            c.optJSONObject("photo").portrait())
     }
 
-    private fun Chat.reposition(pos: JSONObject?) = copy(order = pos?.order() ?: 0, pinned = pos?.optBoolean("is_pinned") == true)
     private fun JSONObject.mainPosition(): JSONObject? {
         val list = optJSONArray("positions") ?: return null
         for (index in 0 until list.length()) {
@@ -79,6 +114,7 @@ internal class Timeline {
         "messageDocument" -> "[文件] " + optJSONObject("document")?.optString("file_name").orEmpty()
         "messagePhoto" -> "[图片]"
         "messageVideo" -> "[视频]"
+        "messageAudio" -> "[音频] " + optJSONObject("audio")?.optString("title").orEmpty()
         "messageVoiceNote" -> "[语音]"
         "messageSticker" -> "[贴纸]"
         else -> "[暂不支持此消息]"
@@ -164,20 +200,23 @@ internal class Timeline {
                 return screen.copy(messages = screen.messages.filterNot { it.id in deleted })
             }
             "updateNewChat" -> {
-                readChat(event.getJSONObject("chat"))
+                val raw = event.getJSONObject("chat")
+                readChat(raw).replaceRanks(raw, screen.folder)
             }
             else -> {
                 val chat = chats[id] ?: return screen
                 when (event.type) {
+                    "updateChatPhoto" -> chat.copy(avatar = event.optJSONObject("photo").portrait())
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"))
                     "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview(),
-                        lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0).reposition(event.mainPosition())
-                    "updateChatDraftMessage" -> chat.reposition(event.mainPosition())
+                        lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0).replaceRanks(event, screen.folder)
+                    "updateChatDraftMessage" -> chat.replaceRanks(event, screen.folder)
                     "updateChatPosition" -> {
                         val pos = event.getJSONObject("position")
-                        if (pos.optJSONObject("list")?.type != "chatListMain") return screen
-                        chat.reposition(pos)
+                        remember(id, pos)
+                        if (pos.optJSONObject("list")?.folderId() != screen.folder) return screen
+                        chat.ranked(screen.folder)
                     }
                     else -> return screen
                 }
