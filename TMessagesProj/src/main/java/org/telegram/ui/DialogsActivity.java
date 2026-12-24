@@ -12,7 +12,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.LocaleController.formatPluralString;
-import static org.telegram.messenger.LocaleController.formatPluralStringComma;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.ui.Components.AlertsCreator.createClearOrDeleteDialogsAlert;
@@ -131,7 +130,6 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.XiaomiUtilities;
-import org.telegram.messenger.browser.Browser;
 import org.telegram.messenger.utils.FBool;
 import org.telegram.messenger.utils.GradientProtectionDrawable;
 import org.telegram.messenger.utils.SearchTextWatcher;
@@ -139,7 +137,6 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_chatlists;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_stories;
@@ -161,7 +158,7 @@ import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.DialogsAdapter;
 import org.telegram.ui.Adapters.DialogsSearchAdapter;
 import org.telegram.ui.Adapters.FiltersView;
-import org.telegram.ui.Cells.ActiveGiftAuctionsHintCell;
+
 import org.telegram.ui.Cells.AnimatedStatusView;
 import org.telegram.ui.Cells.ArchiveHintInnerCell;
 import org.telegram.ui.Cells.DialogCell;
@@ -193,7 +190,6 @@ import org.telegram.ui.Components.DialogsActivityTopPanelLayout;
 import org.telegram.ui.Components.FragmentFloatingButton;
 import org.telegram.ui.Components.FragmentSearchField;
 import org.telegram.ui.Components.IconBackgroundColors;
-import org.telegram.ui.Components.ImageUpdater;
 import org.telegram.ui.Components.PermissionRequest;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
@@ -209,10 +205,8 @@ import org.telegram.ui.Components.chat.ChatInputViewsContainer;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Components.chat.layouts.ChatActivityFadeView;
 import org.telegram.ui.Components.inset.WindowInsetsStateHolder;
-import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.Stars.StarGiftSheet;
 import org.telegram.ui.Stars.StarsController;
-import org.telegram.ui.Stars.StarsIntroActivity;
 import org.telegram.ui.Stories.StealthModeAlert;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.Wallet.WalletActivity;
@@ -241,10 +235,8 @@ import org.telegram.ui.Components.MediaActivity;
 import org.telegram.ui.Components.NumberTextView;
 import org.telegram.ui.Components.PacmanAnimation;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
-import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.Components.ProxyDrawable;
 import org.telegram.ui.Components.PullForegroundDrawable;
-import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerItemsEnterAnimator;
@@ -613,10 +605,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private FrameLayout fragmentContextViewWrapper;
     private DialogsActivityTopPanelLayout topPanelLayout;
     private DialogsActivityTopBubblesFadeView topBubblesFadeView;
-    private ActiveGiftAuctionsHintCell activeGiftAuctionsHintCell;
+
     private DialogsHintCell dialogsHintCell;
     private UnconfirmedAuthHintCell authHintCell;
-    private Long cacheSize, deviceSize;
+
     private CommunityRequestsCell communityPendingRequests;
 
     private ArrayList<TLRPC.Dialog> frozenDialogsList;
@@ -2838,13 +2830,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             .add(NotificationCenter.storiesUpdated)
             .add(NotificationCenter.storiesEnabledUpdate)
             .add(NotificationCenter.unconfirmedAuthUpdate)
-            .add(NotificationCenter.premiumPromoUpdated)
-            .add(NotificationCenter.starBalanceUpdated)
-            .add(NotificationCenter.starSubscriptionsLoaded)
+
             .add(NotificationCenter.communityPendingRequestsUpdate)
             .add(NotificationCenter.communitySwitchedCollapsed)
-            .add(NotificationCenter.appConfigUpdated)
-            .add(NotificationCenter.activeAuctionsUpdated);
+            .add(NotificationCenter.appConfigUpdated);
 
         if (initialDialogsType == DIALOGS_TYPE_DEFAULT) {
             observersGroup.add(NotificationCenter.chatlistFolderUpdate);
@@ -3126,7 +3115,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         AndroidUtilities.runOnUIThread(() -> Theme.createChatResources(context, false));
 
         authHintCell = null;
-        activeGiftAuctionsHintCell = null;
+
         dialogsHintCell = null;
         communityPendingRequests = null;
         topPanelLayout = null;
@@ -4751,16 +4740,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             dialogsHintCell = new DialogsHintCell(context);
             dialogsHintCell.setBackground(Theme.getSelectorDrawable(false));
-            updateDialogsHint();
-            CacheControlActivity.calculateTotalSize(size -> {
-                cacheSize = size;
-                updateDialogsHint();
-            });
-            CacheControlActivity.getDeviceTotalSize((totalSize, totalFreeSize) -> {
-                deviceSize = totalSize;
-                updateDialogsHint();
-            });
             topPanelLayout.addView(dialogsHintCell);
+            updateDialogsHint();
 
 
             if (communityId != 0) {
@@ -5688,36 +5669,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
-    public boolean isStarsSubscriptionHintVisible() {
-        if (folderId != 0 || communityId != 0) {
-            return false;
-        }
-
-        if (MessagesController.getInstance(currentAccount).pendingSuggestions.contains("STARS_SUBSCRIPTION_LOW_BALANCE")) {
-            StarsController c = StarsController.getInstance(currentAccount);
-            if (!c.hasInsufficientSubscriptions()) {
-                c.loadInsufficientSubscriptions();
-                return false;
-            } else {
-                long starsNeeded = -c.balance.amount;
-                for (int i = 0; i < c.insufficientSubscriptions.size(); ++i) {
-                    final TL_stars.StarsSubscription sub = c.insufficientSubscriptions.get(i);
-                    final long did = DialogObject.getPeerDialogId(sub.peer);
-                    if (did >= 0) {
-                        TLRPC.User user = getMessagesController().getUser(did);
-                        if (user == null) continue;
-                    } else {
-                        TLRPC.Chat chat = getMessagesController().getChat(-did);
-                        if (chat == null) continue;
-                    }
-                    starsNeeded += sub.pricing.amount;
-                }
-                return starsNeeded > 0;
-            }
-        }
-
-        return false;
-    }
 
     private boolean isCommunityPendingRequestsVisible() {
         return communityId != 0 && communityFull != null && communityFull.requests_pending > 0
@@ -5731,33 +5682,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
-    private boolean isCacheHintVisible() {
-        if (cacheSize == null || deviceSize == null) {
-            return false;
-        }
-        if ((cacheSize / (float) deviceSize) < 0.30F) {
-            clearCacheHintVisible();
-            return false;
-        }
-        SharedPreferences prefs = MessagesController.getGlobalMainSettings();
-        return System.currentTimeMillis() > prefs.getLong("cache_hint_showafter", 0L);
-    }
-
-    private void resetCacheHintVisible() {
-        SharedPreferences prefs = MessagesController.getGlobalMainSettings();
-        final long week = 1000L * 60L * 60L * 24L * 7L;
-        final long month = 1000L * 60L * 60L * 24L * 30L;
-        long period = prefs.getLong("cache_hint_period", week);
-        if (period <= week) {
-            period = month;
-        }
-        long showafter = System.currentTimeMillis() + period;
-        prefs.edit().putLong("cache_hint_showafter", showafter).putLong("cache_hint_period", period).apply();
-    }
-
-    private void clearCacheHintVisible() {
-        MessagesController.getGlobalMainSettings().edit().remove("cache_hint_showafter").remove("cache_hint_period").apply();
-    }
 
     public void showSelectStatusDialog() {
         if (selectAnimatedEmojiDialog != null || SharedConfig.appLocked || (hasStories && !dialogStoriesCell.isExpanded())) {
@@ -5872,299 +5796,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return;
         }
 
-        boolean dialogsHintCellVisible;
-
-        if (dialogsHintCell != null) {
-            try {
-                ((RLottieDrawable) ((AvatarDrawable) dialogsHintCell.imageView.getImageReceiver().getStaticThumb()).getCustomIcon()).setMasterParent(null);
-            } catch (Exception e) {}
-            dialogsHintCell.clear();
+        // Only account restrictions belong here; suggestions must not occupy a home row.
+        boolean showRestriction = !isInPreviewMode() && getMessagesController().isFrozen()
+                && (rightSlidingDialogContainer == null || !rightSlidingDialogContainer.hasFragment())
+                && !animatorSearchVisible.getValue();
+        if (showRestriction) {
+            dialogsHintCell.setOnClickListener(v -> AccountFrozenAlert.show(getContext(), currentAccount, getResourceProvider()));
+            dialogsHintCell.setText(getString(R.string.AccountFrozenAlertTitle),
+                    getString(R.string.AccountFrozenAlertSubtitle), false, true);
         }
-        if (isInPreviewMode()) {
-            dialogsHintCellVisible = false;
-        } else if (getMessagesController().isFrozen()) {
-            dialogsHintCellVisible = true;
-            dialogsHintCell.setOnClickListener(v -> {
-                AccountFrozenAlert.show(getContext(), currentAccount, getResourceProvider());
-            });
-            dialogsHintCell.setText(
-                getString(R.string.AccountFrozenAlertTitle),
-                getString(R.string.AccountFrozenAlertSubtitle),
-                false,
-                true
-            );
-        } else if (folderId == 0 && communityId == 0 && getMessagesController().pendingSuggestions.contains("SETUP_PASSKEY")) {
-            dialogsHintCellVisible = true;
-            dialogsHintCell.setOnClickListener(v -> {
-                PasskeysActivity.showLearnSheet(getContext(), currentAccount, resourceProvider, true);
-            });
-            dialogsHintCell.setText(Emoji.replaceWithRestrictedEmoji(getString(R.string.PasskeyPopupTitle), dialogsHintCell.titleView, this::updateDialogsHint), getString(R.string.PasskeyPopupText));
-            dialogsHintCell.setOnCloseListener(v -> {
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, "SETUP_PASSKEY");
-                updateDialogsHint();
-            });
-        } else if (folderId == 0 && communityId == 0 && getMessagesController().customPendingSuggestion != null) {
-            final TLRPC.TL_pendingSuggestion suggestion = getMessagesController().customPendingSuggestion;
-            dialogsHintCellVisible = true;
-
-            CharSequence title = new SpannableStringBuilder(suggestion.title.text);
-            MessageObject.addEntitiesToText(title, suggestion.title.entities, false, false, true, true);
-            title = Emoji.replaceEmoji(title, dialogsHintCell.titleView.getPaint().getFontMetricsInt(), false, null);
-            title = MessageObject.replaceAnimatedEmoji(title, suggestion.title.entities, dialogsHintCell.titleView.getPaint().getFontMetricsInt());
-
-            CharSequence subtitle = new SpannableStringBuilder(suggestion.description.text);
-            MessageObject.addEntitiesToText(subtitle, suggestion.description.entities, false, false, true, true);
-            subtitle = Emoji.replaceEmoji(subtitle, dialogsHintCell.messageView.getPaint().getFontMetricsInt(), false, null);
-            subtitle = MessageObject.replaceAnimatedEmoji(subtitle, suggestion.description.entities, dialogsHintCell.messageView.getPaint().getFontMetricsInt());
-
-            dialogsHintCell.setText(title, subtitle);
-            dialogsHintCell.setOnClickListener(v -> {
-                Browser.openUrl(getContext(), suggestion.url);
-            });
-            dialogsHintCell.setOnCloseListener(v -> {
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, suggestion.suggestion);
-                updateDialogsHint();
-            });
-        } else if (isStarsSubscriptionHintVisible()) {
-            StarsController c = StarsController.getInstance(currentAccount);
-            dialogsHintCellVisible = true;
-            StringBuilder s = new StringBuilder();
-            long starsNeeded = 0;
-            long _firstDialogId = 0;
-            if (c.hasInsufficientSubscriptions()) {
-                for (int i = 0; i < c.insufficientSubscriptions.size(); ++i) {
-                    final TL_stars.StarsSubscription sub = c.insufficientSubscriptions.get(i);
-                    final long did = DialogObject.getPeerDialogId(sub.peer);
-                    if (_firstDialogId == 0) _firstDialogId = did;
-                    if (did >= 0) {
-                        TLRPC.User user = getMessagesController().getUser(did);
-                        if (user == null) continue;
-                        if (s.length() > 0) s.append(", ");
-                        s.append(UserObject.getUserName(user));
-                    } else {
-                        TLRPC.Chat chat = getMessagesController().getChat(-did);
-                        if (chat == null) continue;
-                        if (s.length() > 0) s.append(", ");
-                        s.append(chat.title);
-                    }
-                    starsNeeded += sub.pricing.amount;
-                }
-            }
-            final String starsNeededName = s.toString();
-            final long starsNeededFinal = starsNeeded;
-            final long firstDialogId = _firstDialogId;
-            dialogsHintCell.setOnClickListener(v -> {
-                new StarsIntroActivity.StarsNeededSheet(getContext(), getResourceProvider(), starsNeededFinal, StarsIntroActivity.StarsNeededSheet.TYPE_SUBSCRIPTION_KEEP, starsNeededName, () -> {
-                    updateDialogsHint();
-                }, firstDialogId).show();
-            });
-            dialogsHintCell.setText(StarsIntroActivity.replaceStarsWithPlain(formatPluralStringComma("StarsSubscriptionExpiredHintTitle2", (int) (starsNeeded - c.balance.amount <= 0 ? starsNeeded : starsNeeded - c.balance.amount), starsNeededName), .72f), LocaleController.getString(R.string.StarsSubscriptionExpiredHintText));
-            dialogsHintCell.setOnCloseListener(v -> {
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, "STARS_SUBSCRIPTION_LOW_BALANCE");
-                updateDialogsHint();
-            });
-        } else if (folderId == 0 && communityId == 0 && !getMessagesController().premiumPurchaseBlocked() && BirthdayController.getInstance(currentAccount).contains() && !getMessagesController().dismissedSuggestions.contains("BIRTHDAY_CONTACTS_TODAY")) {
-            BirthdayController.BirthdayState state = BirthdayController.getInstance(currentAccount).getState();
-            ArrayList<TLRPC.User> users = state.today;
-            dialogsHintCellVisible = true;
-            dialogsHintCell.setOnClickListener(v -> {
-                if (state != null && state.today.size() == 1) {
-                    showDialog(new GiftSheet(getContext(), currentAccount, state.today.get(0).id, null, null).setBirthday());
-                    return;
-                }
-                GiftRecipientSheet.open(state);
-            });
-            dialogsHintCell.setAvatars(currentAccount, users);
-            dialogsHintCell.setText(Emoji.replaceWithRestrictedEmoji(AndroidUtilities.replaceSingleTag(
-                users.size() == 1 ?
-                    LocaleController.formatString(R.string.BirthdayTodaySingleTitle, UserObject.getForcedFirstName(users.get(0))) :
-                    LocaleController.formatPluralString("BirthdayTodayMultipleTitle", users.size()),
-                Theme.key_windowBackgroundWhiteValueText,
-                AndroidUtilities.REPLACING_TAG_TYPE_LINKBOLD,
-                null
-            ), dialogsHintCell.titleView, this::updateDialogsHint),
-                LocaleController.formatString(users.size() == 1 ? R.string.BirthdayTodaySingleMessage2 : R.string.BirthdayTodayMultipleMessage2)
-            );
-            dialogsHintCell.setOnCloseListener(v -> {
-                BirthdayController.getInstance(currentAccount).hide();
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, "BIRTHDAY_CONTACTS_TODAY");
-                updateDialogsHint();
-                BulletinFactory.of(this)
-                        .createSimpleBulletin(R.raw.gift, LocaleController.getString(R.string.BoostingPremiumChristmasToast), 4)
-                        .setDuration(Bulletin.DURATION_PROLONG)
-                        .show();
-            });
-            StarsController.getInstance(currentAccount).loadStarGifts();
-        } else if (
-            folderId == 0 && communityId == 0 &&
-            MessagesController.getInstance(currentAccount).pendingSuggestions.contains("BIRTHDAY_SETUP") &&
-            getMessagesController().getUserFull(getUserConfig().getClientUserId()) != null &&
-            getMessagesController().getUserFull(getUserConfig().getClientUserId()).birthday == null
-        ) {
-            ContactsController.getInstance(currentAccount).loadPrivacySettings();
-            dialogsHintCellVisible = true;
-            dialogsHintCell.setOnClickListener(v -> {
-                showDialog(AlertsCreator.createBirthdayPickerDialog(getContext(), getString(R.string.EditProfileBirthdayTitle), getString(R.string.EditProfileBirthdayButton), null, birthday -> {
-                    TL_account.updateBirthday req = new TL_account.updateBirthday();
-                    req.flags |= 1;
-                    req.birthday = birthday;
-                    TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-                    TL_account.TL_birthday oldBirthday = userFull != null ? userFull.birthday : null;
-                    if (userFull != null) {
-                        userFull.flags2 |= 32;
-                        userFull.birthday = birthday;
-                    }
-                    getMessagesController().invalidateContentSettings();
-                    getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                        if (res instanceof TLRPC.TL_boolTrue) {
-                            BulletinFactory.of(DialogsActivity.this)
-                                .createSimpleBulletin(R.raw.gift, getString(R.string.PrivacyBirthdaySetDone), getString(R.string.PrivacyBirthdaySetDoneInfo))
-                                .setDuration(Bulletin.DURATION_PROLONG).show();
-                        } else {
-                            if (userFull != null) {
-                                if (oldBirthday == null) {
-                                    userFull.flags2 &=~ 32;
-                                } else {
-                                    userFull.flags2 |= 32;
-                                }
-                                userFull.birthday = oldBirthday;
-                                getMessagesStorage().updateUserInfo(userFull, false);
-                            }
-                            if (err != null && err.text != null && err.text.startsWith("FLOOD_WAIT_")) {
-                                if (getContext() != null) {
-                                    showDialog(
-                                        new AlertDialog.Builder(getContext(), resourceProvider)
-                                            .setTitle(getString(R.string.PrivacyBirthdayTooOftenTitle))
-                                            .setMessage(getString(R.string.PrivacyBirthdayTooOftenMessage))
-                                            .setPositiveButton(getString(R.string.OK), null)
-                                            .create()
-                                    );
-                                }
-                            } else {
-                                BulletinFactory.of(DialogsActivity.this)
-                                    .createSimpleBulletin(R.raw.error, LocaleController.getString(R.string.UnknownError))
-                                    .show();
-                            }
-                        }
-                    }), ConnectionsManager.RequestFlagDoNotWaitFloodWait);
-
-                    MessagesController.getInstance(currentAccount).removeSuggestion(0, "BIRTHDAY_SETUP");
-
-                    updateDialogsHint();
-                }, () -> {
-                    BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
-                    params.transitionFromLeft = true;
-                    params.allowNestedScroll = false;
-                    showAsSheet(new PrivacyControlActivity(PrivacyControlActivity.PRIVACY_RULES_TYPE_BIRTHDAY), params);
-                }, false, false, getResourceProvider()).create());
-            });
-            dialogsHintCell.setText(Emoji.replaceWithRestrictedEmoji(LocaleController.getString(R.string.BirthdaySetupTitle), dialogsHintCell.titleView, this::updateDialogsHint), LocaleController.formatString(R.string.BirthdaySetupMessage));
-            dialogsHintCell.setOnCloseListener(v -> {
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, "BIRTHDAY_SETUP");
-                updateDialogsHint();
-
-                BulletinFactory.of(this)
-                    .createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.BirthdaySetupLater), LocaleController.getString(R.string.Settings), () -> {
-                        presentFragment(new UserInfoActivity());
-                    })
-                    .setDuration(Bulletin.DURATION_PROLONG)
-                    .show();
-            });
-        } else if (isCacheHintVisible()) {
-            dialogsHintCellVisible = true;
-            dialogsHintCell.setOnClickListener(v -> {
-                presentFragment(new CacheControlActivity());
-                AndroidUtilities.runOnUIThread(() -> {
-                    resetCacheHintVisible();
-                    updateDialogsHint();
-                }, 250);
-            });
-            dialogsHintCell.setText(
-                    AndroidUtilities.replaceSingleTag(
-                            LocaleController.formatString(R.string.ClearStorageHintTitle, AndroidUtilities.formatFileSize(cacheSize)),
-                            Theme.key_windowBackgroundWhiteValueText,
-                            AndroidUtilities.REPLACING_TAG_TYPE_LINKBOLD,
-                            null
-                    ),
-                    LocaleController.getString(R.string.ClearStorageHintMessage)
-            );
-        } else if (folderId == 0 && communityId == 0 && getUserConfig().getCurrentUser() != null && (getUserConfig().getCurrentUser().photo == null || getUserConfig().getCurrentUser().photo instanceof TLRPC.TL_userProfilePhotoEmpty) && MessagesController.getInstance(currentAccount).pendingSuggestions.contains("USERPIC_SETUP")) {
-            dialogsHintCellVisible = true;
-            dialogsHintCell.setOnClickListener(v -> {
-                openSetAvatar();
-            });
-            dialogsHintCell.showImage();
-            final AvatarDrawable avatarDrawable = new AvatarDrawable();
-            avatarDrawable.setBounds(0, 0, dp(36), dp(36));
-            avatarDrawable.setInfo(getUserConfig().getClientUserId());
-            avatarDrawable.setCustomIcon(getContext().getResources().getDrawable(R.drawable.filled_profile_photo_20));
-            dialogsHintCell.imageView.setImageDrawable(avatarDrawable);
-            dialogsHintCell.setText(
-                Emoji.replaceWithRestrictedEmoji(LocaleController.getString(R.string.HintAddYourPhoto), dialogsHintCell.titleView, this::updateDialogsHint),
-                getString(R.string.HintAddYourPhotoText)
-            );
-            dialogsHintCell.setOnCloseListener(v -> {
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, "USERPIC_SETUP");
-                updateDialogsHint();
-            });
-        } else if (folderId == 0 && communityId == 0 && ApplicationLoader.applicationLoaderInstance != null) {
-            boolean found = false;
-            String foundSuggestion = null;
-            CharSequence[] output = new CharSequence[2];
-            boolean[] closeable = new boolean[1];
-            if (ApplicationLoader.applicationLoaderInstance.onSuggestionFill(null, output, closeable)) {
-                found = true;
-                foundSuggestion = null;
-            } else {
-                for (String suggestion : MessagesController.getInstance(currentAccount).pendingSuggestions) {
-                    if (ApplicationLoader.applicationLoaderInstance.onSuggestionFill(suggestion, output, closeable)) {
-                        found = true;
-                        foundSuggestion = suggestion;
-                        break;
-                    }
-                }
-            }
-            if (found) {
-                final String finalSuggestion = foundSuggestion;
-                dialogsHintCellVisible = true;
-                dialogsHintCell.setOnClickListener(v -> {
-                    if (ApplicationLoader.applicationLoaderInstance != null) {
-                        ApplicationLoader.applicationLoaderInstance.onSuggestionClick(finalSuggestion);
-                    }
-                });
-                dialogsHintCell.setText(
-                    output[0] instanceof String ? AndroidUtilities.replaceSingleTag(
-                        output[0].toString(),
-                        Theme.key_windowBackgroundWhiteValueText,
-                        AndroidUtilities.REPLACING_TAG_TYPE_LINKBOLD,
-                        null
-                    ) : output[0],
-                    output[1] instanceof String ? AndroidUtilities.replaceTags(output[1].toString()) : output[1]
-                );
-                if (closeable[0] && finalSuggestion != null) {
-                    dialogsHintCell.setOnCloseListener(v -> {
-                        AndroidUtilities.runOnUIThread(() -> {
-                            MessagesController.getInstance(currentAccount).removeSuggestion(0, finalSuggestion);
-                            updateDialogsHint();
-                        }, 250);
-                    });
-                }
-            } else {
-                dialogsHintCellVisible = false;
-            }
-        } else {
-            dialogsHintCellVisible = false;
-        }
-
-        if (rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment() || animatorSearchVisible.getValue()) {
-            dialogsHintCellVisible = false;
-        }
-
-        topPanelLayout.setViewVisible(dialogsHintCell, dialogsHintCellVisible);
+        topPanelLayout.setViewVisible(dialogsHintCell, showRestriction);
 
         checkCommunityPendingRequestsVisible(true);
         checkUnconfirmedAuthHintCellVisibility();
-        checkActiveGiftAuctionsHintCellVisibility();
+
     }
 
     private void checkUnconfirmedAuthHintCellVisibility() {
@@ -6190,25 +5835,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
-    private void checkActiveGiftAuctionsHintCellVisibility() {
-        if (fragmentView == null || topPanelLayout == null) {
-            return;
-        }
-
-        final boolean isVisible = !isInPreviewMode()
-            && folderId == 0 && communityId == 0 && initialDialogsType == DIALOGS_TYPE_DEFAULT
-            && getGiftAuctionsController().hasActiveAuctions()
-            && (rightSlidingDialogContainer == null || !rightSlidingDialogContainer.hasFragment())
-            && !animatorSearchVisible.getValue();
-
-        if (isVisible && activeGiftAuctionsHintCell == null) {
-            activeGiftAuctionsHintCell = new ActiveGiftAuctionsHintCell(getContext(), currentAccount);
-            topPanelLayout.addView(activeGiftAuctionsHintCell);
-        }
-        if (activeGiftAuctionsHintCell != null) {
-            topPanelLayout.setViewVisible(activeGiftAuctionsHintCell, isVisible);
-        }
-    }
 
     private void createGroupForThis() {
         AlertDialog progress = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
@@ -10892,13 +10518,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateStoriesPosting();
         } else if (id == NotificationCenter.unconfirmedAuthUpdate) {
             updateDialogsHint();
-        } else if (id == NotificationCenter.premiumPromoUpdated) {
-            updateDialogsHint();
-        } else if (id == NotificationCenter.starBalanceUpdated || id == NotificationCenter.starSubscriptionsLoaded) {
-            updateDialogsHint();
         } else if (id == NotificationCenter.appConfigUpdated) {
-            updateDialogsHint();
-        } else if (id == NotificationCenter.activeAuctionsUpdated) {
             updateDialogsHint();
         }
     }
@@ -12291,9 +11911,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (authHintCell != null) {
             SimpleThemeDescription.add(arrayList, authHintCell::updateColors, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhiteBlackText, Theme.key_windowBackgroundWhiteGrayText, Theme.key_windowBackgroundWhiteValueText, Theme.key_text_RedBold);
         }
-        if (activeGiftAuctionsHintCell != null) {
-            SimpleThemeDescription.add(arrayList, activeGiftAuctionsHintCell::updateColors, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhiteBlackText, Theme.key_windowBackgroundWhiteGrayText, Theme.key_windowBackgroundWhiteValueText, Theme.key_text_RedBold);
-        }
+
 
         return arrayList;
     }
@@ -13044,215 +12662,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return initialDialogsType == DIALOGS_TYPE_WIDGET;
     }
 
-    private ImageUpdater imageUpdater;
-    private int avatarUploadingRequest;
-    private TLRPC.FileLocation avatar;
-    private TLRPC.FileLocation avatarBig;
-    private ImageLocation uploadingImageLocation;
-    private Bulletin uploadingAvatarBulletin;
-
-    public void openSetAvatar() {
-        try {
-            ((RLottieDrawable) ((AvatarDrawable) dialogsHintCell.imageView.getImageReceiver().getStaticThumb()).getCustomIcon()).restart(true);
-        } catch (Exception e) {}
-        if (imageUpdater == null) {
-            imageUpdater = new ImageUpdater(true, ImageUpdater.FOR_TYPE_USER, true);
-            imageUpdater.setOpenWithFrontfaceCamera(true);
-            imageUpdater.parentFragment = this;
-            imageUpdater.setDelegate(new ImageUpdater.ImageUpdaterDelegate() {
-                @Override
-                public void didStartUpload(boolean fromAvatarConstructor, boolean isVideo) {
-                    if (uploadingAvatarBulletin != null) {
-                        uploadingAvatarBulletin.hide();
-                        uploadingAvatarBulletin = null;
-                    }
-                    final Bulletin.ProgressLayout bulletinLayout = new Bulletin.ProgressLayout(getContext(), resourceProvider);
-                    if (fromAvatarConstructor) {
-                        bulletinLayout.imageView.setImageBitmap(imageUpdater.getPreviewBitmap());
-                    } else {
-                        bulletinLayout.imageView.setImageBitmap(PhotoViewer.getInstance().centerImage.getBitmap());
-                    }
-                    bulletinLayout.setButton(new Bulletin.UndoButton(getContext(), true, resourceProvider).setText(getString(R.string.ViewAction)).setUndoAction(this::openAvatarInProfile));
-                    bulletinLayout.getButton().setVisibility(View.GONE);
-                    bulletinLayout.textView.setText(getString(isVideo ? R.string.YourProfileVideoUploading : R.string.YourProfilePhotoUploading), true);
-                    uploadingAvatarBulletin = BulletinFactory.of(DialogsActivity.this).create(bulletinLayout, -1);
-                    uploadingAvatarBulletin.hideAfterBottomSheet = false;
-                    uploadingAvatarBulletin.setCanHide(false);
-                    uploadingAvatarBulletin.skipShowAnimation();
-                    uploadingAvatarBulletin.show();
-                }
-
-                private void openAvatarInProfile() {
-                    Bundle args = new Bundle();
-                    args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
-                    args.putBoolean("my_profile", true);
-                    presentFragment(new ProfileActivity(args, null));
-                }
-
-                @Override
-                public PhotoViewer.PlaceProviderObject getCloseIntoObject() {
-                    if (uploadingAvatarBulletin != null) {
-                        final Bulletin.ProgressLayout layout = (Bulletin.ProgressLayout) uploadingAvatarBulletin.getLayout();
-                        PhotoViewer.PlaceProviderObject object = new PhotoViewer.PlaceProviderObject();
-                        int[] coords = new int[2];
-                        layout.imageView.getLocationInWindow(coords);
-                        object.viewX = coords[0];
-                        object.viewY = coords[1];
-                        object.parentView = fragmentView;
-                        object.imageReceiver = layout.imageView.getImageReceiver();
-                        object.thumb = object.imageReceiver.getBitmapSafe();
-                        object.clipBottomAddition = 0;
-                        object.radius = object.imageReceiver.getRoundRadius();
-                        object.scale = layout.imageView.getScaleX();
-                        return object;
-                    }
-                    return null;
-                }
-
-                @Override
-                public boolean supportsBulletin() {
-                    return true;
-                }
-
-                @Override
-                public void onUploadProgressChanged(float progress) {
-                    if (uploadingAvatarBulletin != null) {
-                        final Bulletin.ProgressLayout layout = (Bulletin.ProgressLayout) uploadingAvatarBulletin.getLayout();
-                        layout.setProgress(0.9f * progress);
-                    }
-                }
-
-                @Override
-                public void didUploadPhoto(TLRPC.InputFile photo, TLRPC.InputFile video, double videoStartTimestamp, String videoPath, TLRPC.PhotoSize bigSize, TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (photo != null || video != null || emojiMarkup != null) {
-                            if (avatar == null) {
-                                return;
-                            }
-                            final TLRPC.TL_photos_uploadProfilePhoto req = new TLRPC.TL_photos_uploadProfilePhoto();
-                            if (photo != null) {
-                                req.file = photo;
-                                req.flags |= 1;
-                            }
-                            if (video != null) {
-                                req.video = video;
-                                req.flags |= 2;
-                                req.video_start_ts = videoStartTimestamp;
-                                req.flags |= 4;
-                            }
-                            if (emojiMarkup != null) {
-                                req.video_emoji_markup = emojiMarkup;
-                                req.flags |= 16;
-                            }
-                            avatarUploadingRequest = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                                if (error == null) {
-                                    TLRPC.User user = getMessagesController().getUser(getUserConfig().getClientUserId());
-                                    if (user == null) {
-                                        user = getUserConfig().getCurrentUser();
-                                        if (user == null) {
-                                            return;
-                                        }
-                                        getMessagesController().putUser(user, false);
-                                    } else {
-                                        getUserConfig().setCurrentUser(user);
-                                    }
-
-                                    final TLRPC.TL_photos_photo photos_photo = (TLRPC.TL_photos_photo) response;
-                                    ArrayList<TLRPC.PhotoSize> sizes = photos_photo.photo.sizes;
-                                    TLRPC.PhotoSize small = FileLoader.getClosestPhotoSizeWithSize(sizes, 150);
-                                    TLRPC.PhotoSize big = FileLoader.getClosestPhotoSizeWithSize(sizes, 800);
-                                    TLRPC.VideoSize videoSize = photos_photo.photo.video_sizes.isEmpty() ? null : FileLoader.getClosestVideoSizeWithSize(photos_photo.photo.video_sizes, 1000);
-                                    user.photo = new TLRPC.TL_userProfilePhoto();
-                                    user.photo.photo_id = photos_photo.photo.id;
-                                    if (small != null) {
-                                        user.photo.photo_small = small.location;
-                                    }
-                                    if (big != null) {
-                                        user.photo.photo_big = big.location;
-                                    }
-
-                                    if (small != null && avatar != null) {
-                                        final File destFile = FileLoader.getInstance(currentAccount).getPathToAttach(small, true);
-                                        final File src = FileLoader.getInstance(currentAccount).getPathToAttach(avatar, true);
-                                        src.renameTo(destFile);
-                                        final String oldKey = avatar.volume_id + "_" + avatar.local_id + "@50_50";
-                                        final String newKey = small.location.volume_id + "_" + small.location.local_id + "@50_50";
-                                        ImageLoader.getInstance().replaceImageInCache(oldKey, newKey, ImageLocation.getForUserOrChat(currentAccount, user, ImageLocation.TYPE_SMALL), false);
-                                    }
-
-                                    if (videoSize != null && videoPath != null) {
-                                        final File destFile = FileLoader.getInstance(currentAccount).getPathToAttach(videoSize, "mp4", true);
-                                        final File src = new File(videoPath);
-                                        src.renameTo(destFile);
-                                    } else if (big != null && avatarBig != null) {
-                                        final File destFile = FileLoader.getInstance(currentAccount).getPathToAttach(big, true);
-                                        final File src = FileLoader.getInstance(currentAccount).getPathToAttach(avatarBig, true);
-                                        src.renameTo(destFile);
-                                    }
-                                    getMessagesController().getDialogPhotos(user.id).addPhotoAtStart(((TLRPC.TL_photos_photo) response).photo);
-                                    final ArrayList<TLRPC.User> users = new ArrayList<>();
-                                    users.add(user);
-                                    getMessagesStorage().putUsersAndChats(users, null, false, true);
-                                    final TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-                                    if (userFull != null) {
-                                        userFull.profile_photo = photos_photo.photo;
-                                        getMessagesStorage().updateUserInfo(userFull, false);
-                                    }
-                                }
-
-                                avatar = null;
-                                avatarBig = null;
-                                getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
-                                getNotificationCenter().postNotificationName(NotificationCenter.mainUserInfoChanged);
-                                getUserConfig().saveConfig(true);
-
-                                MessagesController.getInstance(currentAccount).removeSuggestion(0, "USERPIC_SETUP");
-                                updateDialogsHint();
-
-                                if (uploadingAvatarBulletin != null) {
-                                    final Bulletin.ProgressLayout layout = (Bulletin.ProgressLayout) uploadingAvatarBulletin.getLayout();
-                                    layout.textView.setText(getString(isVideo ? R.string.YourProfileVideoDone : R.string.YourProfilePhotoDone), true);
-                                    layout.setProgress(1.0f);
-                                    final View button = layout.getButton();
-                                    button.setScaleX(0.6f);
-                                    button.setScaleY(0.6f);
-                                    button.setAlpha(0.0f);
-                                    button.setVisibility(View.VISIBLE);
-                                    button.animate().scaleX(1.0f).scaleY(1.0f).alpha(1.0f).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).setDuration(360).start();
-                                    uploadingAvatarBulletin.setDuration(Bulletin.DURATION_PROLONG);
-                                    uploadingAvatarBulletin.setCanHide(false);
-                                    uploadingAvatarBulletin.setCanHide(true);
-                                }
-                            }));
-                        } else {
-                            avatar = smallSize.location;
-                            avatarBig = bigSize.location;
-                        }
-                        actionBar.createMenu().requestLayout();
-                    });
-                }
-            });
-            getMediaDataController().checkFeaturedStickers();
-            getMessagesController().loadSuggestedFilters();
-            getMessagesController().loadUserInfo(getUserConfig().getCurrentUser(), true, classGuid);
-        }
-        TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(UserConfig.getInstance(currentAccount).getClientUserId());
-        if (user == null) {
-            user = UserConfig.getInstance(currentAccount).getCurrentUser();
-        }
-        if (user == null) {
-            return;
-        }
-        imageUpdater.updateColors();
-        imageUpdater.openMenu(user.photo != null && user.photo.photo_big != null && !(user.photo instanceof TLRPC.TL_userProfilePhotoEmpty), () -> {
-            MessagesController.getInstance(currentAccount).deleteUserPhoto(null);
-        }, dialog -> {
-            if (imageUpdater.isUploadingImage()) {
-                MessagesController.getInstance(currentAccount).removeSuggestion(0, "USERPIC_SETUP");
-                updateDialogsHint();
-            }
-        }, 0);
-    }
 
     private void openWriteContacts() {
         Bundle args = new Bundle();
