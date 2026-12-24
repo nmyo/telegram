@@ -647,13 +647,27 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    fun mediaRange(key: PlaybackKey, offset: Long, limit: Int, result: kotlinx.coroutines.CompletableDeferred<MediaRange?>) {
+        if (!result.isActive || !key.valid(screen) || offset < 0 || limit !in 1..MAX_RANGE) {
+            result.complete(null)
+            return
+        }
+        val page = generation
+        request(td("downloadFile", "file_id" to key.fileId, "priority" to 32, "offset" to offset,
+            "limit" to limit, "synchronous" to true)) { response ->
+            result.complete(if (page == generation && key.valid(screen) && response.optInt("id") == key.fileId)
+                response.availableRange(offset, limit) else null)
+        }
+    }
+
     fun download(fileId: Int) {
         if (screen.messages.none { it.attachment?.fileId == fileId }) return
         val page = generation
         request(td("downloadFile", "file_id" to fileId, "priority" to 16, "offset" to 0,
             "limit" to 0, "synchronous" to true)) { result ->
             if (page != generation) return@request
-            screen = screen.updateFile(result).copy(error = result.errorMessage())
+            if (result.type != "error" || result.optInt("code") != 200)
+                screen = screen.updateFile(result).copy(error = result.errorMessage())
         }
     }
 

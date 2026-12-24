@@ -57,6 +57,42 @@ class SessionTest {
         assertEquals(privacyBases[0], updated.getJSONObject(1).type)
     }
 
+    @Test fun sparseDownloadsNeverUseTotalProgressAsReadableData() {
+        val local = td("localFile", "path" to "/media", "download_offset" to 1024, "downloaded_prefix_size" to 512,
+            "downloaded_size" to 7000)
+        val file = td("file", "size" to 8192, "local" to local)
+        assertNull(file.availableRange(0, 20))
+        assertNull(file.availableRange(1536, 20))
+        assertEquals(MediaRange("/media", 1536, 8192), file.availableRange(1200, 512))
+        assertEquals(1300L, file.availableRange(1200, 100)?.end)
+        local.put("is_downloading_completed", true)
+        assertEquals(8192L, file.availableRange(0, 512)?.end)
+    }
+
+    @Test fun mediaSeekRequestsBoundedBytesAndRejectsStaleReplies() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        val audio = td("messageAudio", "audio" to td("audio", "audio" to td("file", "id" to 10)))
+        client.receive(td("updateNewMessage", "message" to msg(3).put("content", audio).put("can_be_saved", true)))
+        val key = PlaybackKey(1, 1, 3, 10)
+        val pending = kotlinx.coroutines.CompletableDeferred<MediaRange?>()
+        client.mediaRange(key, 4000000000L, 65536, pending)
+        val query = wire.last()
+        assertEquals("downloadFile", query.type)
+        assertEquals(4000000000L, query.getLong("offset"))
+        assertEquals(65536, query.getInt("limit"))
+        client.back()
+        reply(query, td("file", "id" to 10, "size" to 4100000000L, "local" to td("localFile", "path" to "/media", "is_downloading_completed" to true)))
+        assertTrue(pending.isCompleted)
+        assertNull(kotlinx.coroutines.runBlocking { pending.await() })
+    }
+
+    @Test fun videoDimensionsFollowOrientationAndRoundNotes() {
+        val item = Attachment(1, MediaKind.VIDEO, "", width = 1920, height = 1080)
+        assertEquals(336 to 189, item.videoSize(400, false))
+        assertEquals(214 to 380, item.copy(width = 1080, height = 1920).videoSize(400, false))
+        assertEquals(240 to 240, item.copy(roundVideo = true).videoSize(400, false))
+    }
+
     @Test fun videoNotesAnimationsAndVoicePlayback() {
         val file = td("file", "id" to 5)
         val video = td("messageVideoNote", "video_note" to td("videoNote", "video" to file))

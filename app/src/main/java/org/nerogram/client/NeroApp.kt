@@ -143,6 +143,11 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int) { actions.add { sendFile(chatId, kind, path, width, height, duration) } }
     override fun loadStickers() { actions.add { loadStickers() } }
     override fun sendSticker(chatId: Long, sticker: FavoriteSticker) { actions.add { sendSticker(chatId, sticker) } }
+    override suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange? {
+        val pending = kotlinx.coroutines.CompletableDeferred<MediaRange?>()
+        actions.add { mediaRange(key, offset, limit, pending) }
+        return try { kotlinx.coroutines.withTimeoutOrNull(30000L) { pending.await() } } finally { pending.cancel() }
+    }
     override suspend fun resolve(account: Int, fileId: Int, priority: Int): String? {
         val result = kotlinx.coroutines.CompletableDeferred<String?>(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
         actions.add { resolve(account, fileId, priority, result) }

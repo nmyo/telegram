@@ -13,7 +13,8 @@ internal fun JSONObject?.portrait(): Portrait? {
 }
 
 data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false,
-    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L, val downloaded: Long = 0L)
+    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L, val downloaded: Long = 0L,
+    val width: Int = 0, val height: Int = 0, val roundVideo: Boolean = false)
 data class FavoriteSticker(val fileId: Int, val emoji: String, val width: Int, val height: Int)
 
 internal fun JSONObject.audioLabel(): String {
@@ -63,7 +64,16 @@ internal fun JSONObject.attachment(): Attachment? {
     val actual = if (kind == MediaKind.DOCUMENT && media.audioDocument()) MediaKind.AUDIO else kind
     val name = if (actual == MediaKind.AUDIO) media.audioLabel() else media.optString("file_name", media.optString("emoji"))
     return Attachment(id, actual, name, bytes = maxOf(file.optLong("size"), file.optLong("expected_size")),
-        previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration")).updated(file)
+        previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration"),
+        width = media.optInt("width"), height = media.optInt("height"), roundVideo = key == "video_note").updated(file)
+}
+
+internal fun Attachment.videoSize(shortSide: Int, tablet: Boolean): Pair<Int, Int> {
+    if (roundVideo) return (shortSide * 0.6f).toInt().let { it to it }
+    val ratio = if (width > 0 && height > 0) width.toDouble() / height else 16.0 / 9
+    val w = if (ratio >= 1 && !tablet) shortSide - 64 else (shortSide * 0.7).toInt()
+    val h = (w / ratio).toInt().coerceIn(80, w + 100)
+    return (h * ratio + 0.5).toInt().coerceIn(minOf(120, w), w) to h
 }
 
 private fun Attachment.updated(file: JSONObject): Attachment {

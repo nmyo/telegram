@@ -80,6 +80,7 @@ internal fun Context.ui(text: String): String {
         "联系人" -> "Contacts"
         "设置" -> "Settings"
         "返回" -> "Back"
+        "暂停" -> "Pause"
         "按状态排序 · 长按开启秘密聊天" -> "Sorted by status · Touch and hold to start a secret chat"
         "未命名联系人" -> "Unnamed contact"
         "与 %s 开启秘密聊天？" -> "Start a secret chat with %s?"

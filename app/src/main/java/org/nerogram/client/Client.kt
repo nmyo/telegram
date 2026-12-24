@@ -79,6 +79,7 @@ interface Client {
     fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int)
     fun loadStickers()
     fun sendSticker(chatId: Long, sticker: FavoriteSticker)
+    suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange?
     suspend fun resolve(account: Int, fileId: Int, priority: Int): String?
     fun download(fileId: Int)
     fun dismissError()

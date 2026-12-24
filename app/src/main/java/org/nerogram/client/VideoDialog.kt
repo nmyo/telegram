@@ -9,7 +9,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.ui.PlayerView
-import java.io.File
+import androidx.media3.datasource.DataSource
 import android.os.Build
 import android.view.Gravity
 import android.view.View
@@ -37,20 +37,16 @@ internal fun playMedia(activity: Activity, client: Client, parent: Job, chatId: 
             client.state.first { it.current()?.fileId != attachment.fileId }
             playback.cancel()
         }
-        val path = try {
-            MediaProvider.localFile(activity, attachment.path, account)?.path
-                ?: client.resolve(account, attachment.fileId, 32)?.let {
-                    MediaProvider.localFile(activity, it, account)?.path
-                }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+        val local = try { MediaProvider.localFile(activity, attachment.path, account) } catch (_: java.io.IOException) { null }
+        val key = PlaybackKey(account, chatId, message.id, attachment.fileId)
+        val factory = if (local != null) FileDataSource.Factory() else DataSource.Factory {
+            MediaStream(activity, client, key, playback)
         }
+        val uri = local?.let { android.net.Uri.fromFile(it) } ?: android.net.Uri.parse("tdmedia://stream/")
         activity.runOnUiThread {
             if (playback.isActive && dialog.isShowing && !activity.isFinishing && !activity.isDestroyed &&
                 client.state.value.current()?.fileId == attachment.fileId) {
-                if (path == null) dialog.downloadFailed() else dialog.play(attachment.copy(path = path))
+                dialog.play(attachment, factory, uri)
             } else playback.cancel()
         }
         awaitCancellation()
@@ -64,6 +60,7 @@ internal fun playMedia(activity: Activity, client: Client, parent: Job, chatId: 
 internal class PlaybackDialog(private val host: Activity) :
     Dialog(host, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
     private val surface = PlayerView(host).apply {
+        useController = false
         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
         (videoSurfaceView as? android.view.SurfaceView)?.setSecure(true)
     }
@@ -73,14 +70,92 @@ internal class PlaybackDialog(private val host: Activity) :
         gravity = Gravity.CENTER
     }
     private var engine: ExoPlayer? = null
+    private fun dp(n: Int) = (n * host.resources.displayMetrics.density).toInt()
+    private val controls = FrameLayout(host)
+    private val toggle = ImageButton(host).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        setColorFilter(Color.WHITE)
+        setOnClickListener {
+            engine?.let { player ->
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0)
+                    player.play()
+                } else if (player.playWhenReady) player.pause() else player.play()
+            }
+            showControls()
+        }
+    }
+    private fun time() = TextView(host).apply { textSize = 13f; setTextColor(Color.WHITE) }
+    private val elapsed = time()
+    private val total = time()
+    private val seek = SeekBar(host).apply { max = 10000 }
+    private var dragging = false
+    private var video = true
+    private val hide = Runnable { if (video && !dragging && engine?.isPlaying == true) controls.visibility = View.GONE }
+    private fun showControls() {
+        controls.visibility = View.VISIBLE
+        controls.removeCallbacks(hide)
+        controls.postDelayed(hide, 3000)
+    }
+    private fun clock(ms: Long): String {
+        val s = ms.coerceAtLeast(0) / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            val p = engine ?: return
+            val length = p.duration.coerceAtLeast(0)
+            if (!dragging && controls.visibility == View.VISIBLE) {
+                elapsed.text = clock(p.currentPosition)
+                total.text = clock(length)
+                seek.isEnabled = length > 0 && p.isCurrentMediaItemSeekable
+                if (length > 0) {
+                    seek.progress = (p.currentPosition * seek.max / length).toInt()
+                    seek.secondaryProgress = (p.bufferedPosition * seek.max / length).toInt()
+                }
+            }
+            controls.postDelayed(this, 400)
+        }
+    }
     init {
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val close = Button(host).apply { text = host.ui("关闭"); setOnClickListener { dismiss() } }
+        val back = ImageButton(host).apply {
+            setImageResource(R.drawable.ic_menu_revert)
+            setColorFilter(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT)
+            contentDescription = host.ui("返回")
+            setOnClickListener { dismiss() }
+        }
+        val bar = LinearLayout(host).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0x73000000)
+            setPadding(0, 0, dp(12), 0)
+            addView(toggle, dp(48), dp(48))
+            addView(elapsed)
+            addView(seek, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(total)
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(v: SeekBar) { dragging = true }
+            override fun onProgressChanged(v: SeekBar, progress: Int, user: Boolean) {
+                if (user) engine?.let { elapsed.text = clock(it.duration.coerceAtLeast(0) * progress / v.max) }
+            }
+            override fun onStopTrackingTouch(v: SeekBar) {
+                dragging = false
+                engine?.let { if (it.duration > 0) it.seekTo(it.duration * v.progress / v.max) }
+                showControls()
+            }
+        })
+        controls.addView(back, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START))
+        controls.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        surface.setOnClickListener {
+            if (controls.visibility == View.VISIBLE && video) controls.visibility = View.GONE else showControls()
+        }
         setContentView(FrameLayout(host).apply {
             setBackgroundColor(Color.BLACK)
             addView(surface, MATCH_PARENT, MATCH_PARENT)
             addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
-            addView(close, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
+            addView(controls, MATCH_PARENT, MATCH_PARENT)
             if (Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { v, insets ->
                 val safe = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -96,12 +171,11 @@ internal class PlaybackDialog(private val host: Activity) :
             hide(WindowInsets.Type.systemBars())
         }
     }
-    fun downloadFailed() { status.text = host.ui("下载失败") }
-    fun play(item: Attachment) {
+    fun play(item: Attachment, factory: DataSource.Factory, uri: android.net.Uri) {
         val audio = item.kind != MediaKind.VIDEO
         status.text = if (audio) item.name.ifBlank { host.ui("音频") } else ""
         status.translationY = -80 * host.resources.displayMetrics.density
-        surface.controllerShowTimeoutMs = if (audio) 0 else 3000
+        video = !audio
         try {
             val renderers = DefaultRenderersFactory(host).setEnableDecoderFallback(true)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -111,21 +185,32 @@ internal class PlaybackDialog(private val host: Activity) :
             player.setAudioAttributes(AudioAttributes.DEFAULT, true)
             player.setHandleAudioBecomingNoisy(true)
             player.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    val playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+                    toggle.setImageResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+                    toggle.contentDescription = host.ui(if (playing) "暂停" else "播放")
+                    if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) || player.playbackState == Player.STATE_ENDED) showControls()
+                }
                 override fun onPlayerError(error: PlaybackException) { failed() }
             })
-            val source = ProgressiveMediaSource.Factory(FileDataSource.Factory())
-                .createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(File(item.path))))
+            val source = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(uri))
             player.setMediaSource(source)
             player.prepare()
             player.play()
-            surface.showController()
+            showControls()
+            controls.post(tick)
         } catch (_: Exception) { failed() }
     }
     private fun failed() {
         status.text = host.ui("播放失败，文件可能已损坏或不支持此格式")
         surface.visibility = View.GONE
+        showControls()
+        toggle.visibility = View.GONE
+        seek.visibility = View.GONE
     }
     override fun onStop() {
+        controls.removeCallbacks(tick)
+        controls.removeCallbacks(hide)
         surface.player = null
         engine?.release()
         engine = null

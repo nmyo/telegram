@@ -106,7 +106,7 @@ class MainActivity : Activity() {
         root = column().apply { setBackgroundColor(sky) }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.statusBarColor = sky
-        window.navigationBarColor = sky
+        window.navigationBarColor = white
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { v, insets ->
@@ -243,7 +243,7 @@ class MainActivity : Activity() {
             val from = page
             page = key
             root.removeAllViews()
-            root.setBackgroundColor(if (s.auth == Auth.READY) sky else white)
+            root.setBackgroundColor(white)
             if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             error = label("", 14, 0xff952e3e.toInt()).apply {
@@ -581,6 +581,7 @@ class MainActivity : Activity() {
         nav.menu.add(0, 2, 1, ui("联系人")).setIcon(R.drawable.ic_people)
         nav.menu.add(0, 3, 2, ui("设置")).setIcon(R.drawable.ic_settings)
         nav.setBackgroundColor(white)
+        nav.elevation = 0f
         nav.minimumHeight = dp(56)
         nav.isItemActiveIndicatorEnabled = false
         nav.itemIconSize = dp(24)
@@ -689,7 +690,7 @@ class MainActivity : Activity() {
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
         val body = column()
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(if (dark) sky else 0xfff0f0f0.toInt())
+            setBackgroundColor(white)
             addView(body, fill, wrap)
         }
         root.addView(scroll, weight())
@@ -718,7 +719,7 @@ class MainActivity : Activity() {
         var container = body
         fun divider() {
             val strip = FrameLayout(this).apply { setBackgroundColor(white) }
-            strip.addView(View(this).apply { setBackgroundColor(if (dark) 0xff333a42.toInt() else 0xffe9e9e9.toInt()) },
+            strip.addView(View(this).apply { setBackgroundColor(if (dark) 0x12ffffff else 0x0a000000) },
                 FrameLayout.LayoutParams(fill, 1).apply { marginStart = dp(64) })
             container.addView(strip, fill, wrap)
         }
@@ -1062,7 +1063,7 @@ class MainActivity : Activity() {
                             exits.add(exit)
                             details.addView(exit, wrap, dp(48))
                         }
-                        if (devices.childCount > 0) devices.addView(View(this).apply { setBackgroundColor(subtle) }, fill, 1)
+                        if (devices.childCount > 0) devices.addView(View(this).apply { setBackgroundColor(if (dark) 0x12ffffff else 0x0a000000) }, fill, 1)
                         devices.addView(details, fill, wrap)
                     }
                 }
@@ -1221,9 +1222,10 @@ class MainActivity : Activity() {
             row
         }
         val list = listView()
-        val tabs = LinearLayout(this).apply { pad(8, 9); clipChildren = false; clipToPadding = false }
+        val tabs = LinearLayout(this).apply { pad(6, 0) }
         val strip = HorizontalScrollView(this).apply {
-            setBackgroundColor(toolbarColor)
+            setBackgroundColor(white)
+            elevation = 0f
             isHorizontalScrollBarEnabled = false
             visibility = View.GONE
             addView(tabs)
@@ -1351,30 +1353,31 @@ class MainActivity : Activity() {
                 val ordered = s.orderedFolders()
                 if (switched || folders != ordered) {
                     folder = s.folder
-                    folders = ordered
-                    strip.visibility = if (folders.size > 1) View.VISIBLE else View.GONE
-                    tabs.removeAllViews()
-                    for (item in folders) {
-                        val active = item.id == folder
-                        val tab = label(if (item.id == 0) ui("全部") else item.title, 15,
-                            if (active) 0xff173755.toInt() else Color.WHITE, active).apply {
-                            pad(17, 9)
-                            gravity = Gravity.CENTER
-                            isSelected = active
-                            background = round(if (active) 0xffe0efff.toInt() else 0x19ffffff, 10).apply {
-                                if (!active) setStroke(dp(1), 0x40ffffff)
+                    if (folders != ordered) {
+                        folders = ordered
+                        strip.visibility = if (folders.size > 1) View.VISIBLE else View.GONE
+                        tabs.removeAllViews()
+                        for (item in folders) {
+                            val tab = label(if (item.id == 0) ui("全部") else item.title, 15, muted, true).apply {
+                                pad(16, 0)
+                                gravity = Gravity.CENTER
+                                setSingleLine()
+                                setOnClickListener { if (item.id == folder) list.setSelection(0) else client.selectFolder(item.id) }
+                                setOnLongClickListener { moveFolder(item); true }
                             }
-                            elevation = if (active) dp(5).toFloat() else 0f
-                            if (active && switched && motionEnabled()) {
-                                scaleX = 0.95f; scaleY = 0.95f
-                                animate().scaleX(1f).scaleY(1f).setDuration(190).setInterpolator(easing).start()
-                            }
-                            setOnClickListener { if (active) list.setSelection(0) else client.selectFolder(item.id) }
-                            setOnLongClickListener { moveFolder(item); true }
+                            tabs.addView(tab, wrap, dp(46))
                         }
-                        tabs.addView(tab, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4); marginEnd = dp(4) })
+                    }
+                    folders.forEachIndexed { index, item ->
+                        val tab = tabs.getChildAt(index) as TextView
+                        val active = item.id == folder
+                        tab.isSelected = active
+                        tab.setTextColor(if (active) blue else muted)
+                        tab.background = if (!active) null else android.graphics.drawable.InsetDrawable(
+                            round(blue, 2), dp(13), dp(43), dp(13), 0)
+                        tab.pad(16, 0)
                         if (active) tab.post {
-                            if (tab.parent === tabs) {
+                            if (tab.parent === tabs && tab.isSelected) {
                                 val x = tab.left - (strip.width - tab.width) / 2
                                 if (motionEnabled()) strip.smoothScrollTo(x, 0) else strip.scrollTo(x, 0)
                             }
@@ -1651,6 +1654,13 @@ class MainActivity : Activity() {
         val actions = linkedMapOf<String, () -> Unit>()
         actions[ui("回复")] = { messageInput(id, message, false) }
         actions[ui("转发")] = { forwardTo(id, message.id) }
+        message.attachment?.takeIf { message.shareable && it.path.isBlank() && !it.downloading }?.let { item ->
+            actions[ui("下载")] = {
+                val now = client.state.value
+                if (now.selected?.id == id && now.messages.any { it.id == message.id && it.shareable && it.attachment?.fileId == item.fileId })
+                    client.download(item.fileId)
+            }
+        }
         if (message.outgoing && message.editableText) {
             actions[ui("编辑")] = { messageInput(id, message, true) }
         }
@@ -1903,21 +1913,48 @@ class MainActivity : Activity() {
             clipToOutline = true
         }
         private val media = label("", 15, blue, true).apply { pad(0, 10) }
-        private val download = action("下载") {}
-        private val stamp = label("", 11, muted).apply { gravity = Gravity.END; setPadding(0, dp(4), 0, 0) }
+        private val badge = label("", 12, Color.WHITE).apply { pad(6, 2); background = round(0x77000000, 10) }
+        private val stamp = label("", 11, Color.WHITE).apply {
+            pad(6, 1)
+            background = round(0x66000000, 10)
+            setSingleLine()
+        }
+        private val play = label("▶", 21, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = round(0x77000000, 24)
+        }
+        private val visual = FrameLayout(this@MainActivity).apply {
+            addView(preview, fill, fill)
+            addView(play, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
+            addView(badge, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.START).apply { topMargin = dp(6); marginStart = dp(6) })
+        }
+        private val audioPlay = label("▶", 17, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            background = round(blue, 22)
+        }
+        private val info = LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(audioPlay, dp(44), dp(44))
+            addView(media, flex())
+            setOnClickListener { media.performClick() }
+        }
         private val box = column().apply {
             pad(11, 6)
             addView(sender)
             addView(reply)
-            addView(preview, dp(234), dp(176))
-            addView(media)
-            addView(download)
+            addView(visual)
+            addView(info)
             addView(body)
-            addView(stamp)
+        }
+        private val layer = FrameLayout(this@MainActivity).apply {
+            addView(box, wrap, wrap)
+            addView(stamp, FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.RIGHT).apply {
+                rightMargin = dp(5); bottomMargin = dp(3)
+            })
         }
         private val incoming = round(white, bubbleRadius)
         private val outgoing = round(ice, bubbleRadius)
-        init { addView(box, wrap, wrap) }
+        init { addView(layer, wrap, wrap) }
         fun bind(chatId: Long, m: Message, timestamps: Boolean, mention: () -> Unit) {
             animate().cancel()
             translationY = 0f
@@ -1943,45 +1980,44 @@ class MainActivity : Activity() {
             if (m.senderUsername.isNotBlank() && client.state.value.selected?.kind == ChatKind.GROUP) {
                 sender.setOnClickListener { mention() }
             }
-            val photo = m.attachment?.takeIf { it.kind == MediaKind.PHOTO }
-            media.visibility = if (m.attachment == null || photo != null) View.GONE else View.VISIBLE
-            download.visibility = View.GONE
-            download.setOnClickListener(null)
+            val a = m.attachment
+            val photo = a?.takeIf { it.kind == MediaKind.PHOTO }
+            val video = a?.kind == MediaKind.VIDEO
+            val audio = a?.kind == MediaKind.AUDIO || a?.kind == MediaKind.VOICE
+            val side = minOf(resources.configuration.screenWidthDp, resources.configuration.screenHeightDp).coerceAtLeast(160)
+            val size = if (video) a.videoSize(side, resources.configuration.smallestScreenWidthDp >= 600) else 234 to 176
+            visual.layoutParams = LinearLayout.LayoutParams(dp(size.first), dp(size.second))
+            play.visibility = if (video) View.VISIBLE else View.GONE
+            preview.background = round(if (video) 0xff29323b.toInt() else subtle, if (a?.roundVideo == true) size.first else 10)
+            audioPlay.visibility = if (audio) View.VISIBLE else View.GONE
+            audioPlay.setOnLongClickListener(menu)
+            info.setOnLongClickListener(menu)
+            badge.visibility = View.GONE
+            audioPlay.setOnClickListener { media.performClick() }
+            info.visibility = if (a == null || photo != null || video) View.GONE else View.VISIBLE
+            info.layoutParams = LinearLayout.LayoutParams(if (audio) dp(minOf(248, side - 80)) else wrap,
+                if (audio) dp(if (a.kind == MediaKind.VOICE) 56 else 68) else wrap)
+            media.maxLines = if (audio) 2 else 1
+            media.ellipsize = TextUtils.TruncateAt.END
+            media.pad(if (audio) 7 else 0, if (audio) 0 else 5)
+            media.visibility = info.visibility
             media.setOnClickListener(null)
             val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
-            preview.visibility = if (thumb > 0 || photo != null) View.VISIBLE else View.GONE
-            preview.contentDescription = if (photo != null) ui("图片") else null
-            preview.bind(thumb, 640) {
+            visual.visibility = if (video || photo != null || (!audio && thumb > 0)) View.VISIBLE else View.GONE
+            preview.visibility = View.VISIBLE
+            preview.contentDescription = when { video -> ui("播放"); photo != null -> ui("图片"); else -> null }
+            preview.bind(if (audio) 0 else thumb, 640) {
                 if (photo != null) preview.setImageResource(R.drawable.ic_menu_gallery)
             }
-            if (photo != null && thumb == 0) preview.setImageResource(R.drawable.ic_menu_gallery)
+            if (thumb == 0 || audio) preview.setImageDrawable(if (photo != null) getDrawable(R.drawable.ic_menu_gallery) else null)
             preview.setOnLongClickListener(menu)
             preview.setOnClickListener {
                 if (photo != null) viewImage(photo.fileId, ui("图片"), preview) else media.performClick()
             }
             m.attachment?.takeUnless { it.kind == MediaKind.PHOTO }?.let { a ->
                 val file = a.kind == MediaKind.DOCUMENT || a.kind == MediaKind.STICKER
-                if (file || a.path.isBlank()) {
-                    download.visibility = View.VISIBLE
-                    download.isEnabled = !a.downloading
-                    download.text = when {
-                        a.path.isNotBlank() -> ui("打开")
-                        a.downloading && a.bytes > 0 -> ui("下载中…") + " " + (100.0 * a.downloaded / a.bytes).toInt().coerceIn(0, 100) + "%"
-                        a.downloading -> ui("下载中…")
-                        else -> ui("下载")
-                    }
-                    download.setOnClickListener {
-                        if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
-                        else if (!a.downloading) client.download(a.fileId)
-                    }
-                }
-                val state = when {
-                    a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) && !a.downloading -> ui("播放")
-                    a.path.isNotBlank() && a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) -> ui("播放")
-                    a.path.isNotBlank() -> ui("打开")
-                    a.downloading -> ui("下载中…")
-                    else -> ui("下载")
-                }
+                val progress = if (a.path.isNotBlank() || !a.downloading) "" else if (a.bytes > 0)
+                    (100.0 * a.downloaded / a.bytes).toInt().coerceIn(0, 100).toString() + "%" else ui("下载中…")
                 val description = when (a.kind) {
                     MediaKind.VIDEO -> ui("▶ 视频")
                     MediaKind.AUDIO -> ui("♫ 音频")
@@ -1989,14 +2025,17 @@ class MainActivity : Activity() {
                     else -> ui("附件")
                 }
                 val duration = if (a.duration > 0) " %d:%02d".format(a.duration / 60, a.duration % 60) else ""
+                val size = if (a.bytes > 0) Formatter.formatFileSize(context, a.bytes) else ""
+                val detail = listOf(duration.trim(), size, progress).filter { it.isNotBlank() }.joinToString(" · ")
+                if (video && detail.isNotEmpty()) { badge.text = detail; badge.visibility = View.VISIBLE }
                 media.text = if (file) {
-                    val size = if (a.bytes > 0) " · " + Formatter.formatFileSize(context, a.bytes) else ""
-                    a.name.ifBlank { description } + size
+                    val icon = if (a.path.isNotBlank()) "↗" else if (a.downloading) "…" else "↓"
+                    media.maxLines = 2
+                    "$icon  " + a.name.ifBlank { description } + if (detail.isEmpty()) "" else "\n$detail"
                 } else if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
-                    val size = if (a.bytes > 0) Formatter.formatFileSize(context, a.bytes) else ""
-                    val detail = listOf(duration.trim(), size, state).filter { it.isNotBlank() }.joinToString(" · ")
-                    "$description  ${a.name}\n$detail"
-                } else "${a.name.ifBlank { description }}$duration · $state"
+                    val title = a.name.ifBlank { if (a.kind == MediaKind.VOICE) ui("语音") else ui("音频") }
+                    title + if (detail.isEmpty()) "" else "\n$detail"
+                } else duration.trim().ifBlank { description }
                 media.setOnClickListener {
                     if (!file) collection?.let {
                         playMedia(this@MainActivity, client, it, chatId, m)
@@ -2009,9 +2048,16 @@ class MainActivity : Activity() {
             body.visibility = if (content.text.isEmpty()) View.GONE else View.VISIBLE
             body.bindLinks(content) { client.openMention(chatId, it) }
             stamp.text = if (timestamps) {
-                (DateFormat.format("MM/dd HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
+                (DateFormat.format("HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
             } else m.status
             stamp.visibility = if (stamp.text.isBlank()) View.GONE else View.VISIBLE
+            val textEnd = body.visibility == View.VISIBLE
+            val reserve = if (stamp.visibility == View.VISIBLE) {
+                stamp.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+                stamp.measuredWidth + dp(4)
+            } else 0
+            body.setPadding(0, 0, if (textEnd) reserve else 0, 0)
+            media.setPadding(if (audio) dp(7) else 0, 0, if (!textEnd) reserve else 0, 0)
         }
     }
 
@@ -2043,7 +2089,7 @@ class MainActivity : Activity() {
     private fun listView() = ListView(this).apply {
         setBackgroundColor(white)
         divider = android.graphics.drawable.InsetDrawable(android.graphics.drawable.ColorDrawable(
-            if (dark) 0xff343c45.toInt() else 0xffe6e9eb.toInt()), dp(if (compact) 68 else 78), 0, 0, 0)
+            if (dark) 0x14ffffff else 0x0d000000), dp(if (compact) 68 else 78), 0, 0, 0)
         dividerHeight = 1
         clipToPadding = false
         isVerticalScrollBarEnabled = false
