@@ -11484,8 +11484,7 @@
     <string name="ArticleHintCode">Type code here...</string>
     <string name="ArticleHintText">Type something...</string>
     <string name="ArticleConversionTitle">Remove Formatting</string>
-    <string name="ArticleConversionText">This message uses rich formatting, which requires **Telegram Premium**.</string>
-    <string name="ArticleConversionSubscribe">Subscribe to Premium</string>
+    <string name="NmyoRemoveFormattingInfo">Remove rich formatting to continue editing this message as plain text?</string>
     <string name="ArticleConversionConvert">Remove Formatting</string>
     <string name="ArticleHintQuote">Enter quote</string>
     <string name="ArticleLatexEquation">LaTeX Equation</string>

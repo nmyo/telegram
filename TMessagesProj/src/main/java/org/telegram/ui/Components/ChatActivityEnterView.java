@@ -179,7 +179,6 @@ import org.telegram.ui.Business.BusinessLinksController;
 import org.telegram.ui.Business.QuickRepliesController;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.Premium.boosts.BoostRepository;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
@@ -196,7 +195,6 @@ import org.telegram.ui.LinkManager;
 import org.telegram.ui.MessageSendPreview;
 import org.telegram.ui.MultiContactsSelectorBottomSheet;
 import org.telegram.ui.PhotoViewer;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -11746,11 +11744,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             return true; // [AI-ALWAYS] rewritten first, sent automatically afterwards
         }
         if (richDraftActive && !UserConfig.getInstance(currentAccount).isPremium()) {
-            RichEditor.openConversionSheet(getContext(), this::openRichEditorWithoutFormatting, () -> {
-                if (parentFragment != null) {
-                    parentFragment.showDialog(new PremiumFeatureBottomSheet(parentFragment, PremiumPreviewFragment.PREMIUM_FEATURE_RICH_EDITOR, true));
-                }
-            }, resourcesProvider);
+            RichEditor.openConversionSheet(getContext(), this::openRichEditorWithoutFormatting, resourcesProvider);
             return true;
         }
         if (isInScheduleMode()) {
@@ -12040,23 +12034,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                         }
 
                         if (emoji == null || !MessageObject.isFreeEmoji(emoji)) {
-                            if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
-                                BulletinFactory.of(parentFragment).createErrorBulletin(getString(R.string.DialogNotAvailable)).show();
-                                return true;
-                            }
-                            BulletinFactory.of(parentFragment)
-                                .createEmojiBulletin(
-                                    emoji,
-                                    AndroidUtilities.replaceTags(getString("UnlockPremiumEmojiHint", R.string.UnlockPremiumEmojiHint)),
-                                    getString("PremiumMore", R.string.PremiumMore),
-                                    () -> {
-                                        if (parentFragment != null) {
-                                            new PremiumFeatureBottomSheet(parentFragment, PremiumPreviewFragment.PREMIUM_FEATURE_ANIMATED_EMOJI, false).show();
-                                        } else if (parentFragment.getContext() instanceof LaunchActivity) {
-                                            ((LaunchActivity) parentFragment.getContext()).presentFragment(new PremiumPreviewFragment(null));
-                                        }
-                                    }
-                                ).show();
+                            BulletinFactory.of(parentFragment).createErrorBulletin(getString(R.string.DialogNotAvailable)).show();
                             return true;
                         }
                     }
@@ -16703,19 +16681,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 });
             }
 
-            @Override
-            public void onAnimatedEmojiUnlockClick() {
-                BaseFragment fragment = parentFragment;
-                if (fragment == null) {
-                    fragment = getLastFragment();
-                }
-                BottomSheet alert = new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_ANIMATED_EMOJI, false);
-                if (fragment != null) {
-                    fragment.showDialog(alert);
-                } else {
-                    alert.show();
-                }
-            }
+
 
             @Override
             public void onStickerSelected(View view, TLRPC.Document sticker, String query, Object parent, MessageObject.SendAnimationData sendAnimationData, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {

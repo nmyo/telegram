@@ -69,9 +69,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_iv;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.GradientClip;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.StickersActivity;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -1924,11 +1922,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
     }
 
     private void showConversionSheet() {
-        openConversionSheet(getContext(), listView::convertToSimple, () -> {
-            if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                showDialog(new PremiumFeatureBottomSheet(this, PremiumPreviewFragment.PREMIUM_FEATURE_RICH_EDITOR, true));
-            }
-        }, getResourceProvider());
+        openConversionSheet(getContext(), listView::convertToSimple, getResourceProvider());
     }
 
     private void openLocationPicker(BlockRow row) {
@@ -2591,7 +2585,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         }
     }
 
-    public static BottomSheet openConversionSheet(Context context, Runnable convert, Runnable openPremium, Theme.ResourcesProvider resourcesProvider) {
+    public static BottomSheet openConversionSheet(Context context, Runnable convert, Theme.ResourcesProvider resourcesProvider) {
         final BottomSheet.Builder b = new BottomSheet.Builder(context, false, resourcesProvider);
 
         final LinearLayout layout = new LinearLayout(context);
@@ -2613,30 +2607,27 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         layout.addView(titleTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 25, 16, 25, 0));
 
         final TextView textView = new TextView(context);
-        textView.setText(AndroidUtilities.replaceTags(getString(R.string.ArticleConversionText)));
+        textView.setText(getString(R.string.NmyoRemoveFormattingInfo));
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         textView.setGravity(Gravity.CENTER);
         ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         layout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 25, 11, 25, 0));
 
         final ButtonWithCounterView button1 = new ButtonWithCounterView(context, resourcesProvider).setRound();
-        button1.setText(getString(R.string.ArticleConversionSubscribe));
+        button1.setText(getString(R.string.ArticleConversionConvert));
         layout.addView(button1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 31, 14, 0));
 
         final ButtonWithCounterView button2 = new ButtonWithCounterView(context, false, resourcesProvider).setRound();
-        button2.setText(getString(R.string.ArticleConversionConvert));
+        button2.setText(getString(R.string.Cancel));
         layout.addView(button2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 2, 14, 6));
 
         final BottomSheet sheet = b.show();
 
         button1.setOnClickListener(v -> {
             sheet.dismiss();
-            openPremium.run();
-        });
-        button2.setOnClickListener(v -> {
-            sheet.dismiss();
             convert.run();
         });
+        button2.setOnClickListener(v -> sheet.dismiss());
 
         return sheet;
     }

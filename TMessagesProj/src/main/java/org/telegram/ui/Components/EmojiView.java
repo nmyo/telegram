@@ -1404,13 +1404,8 @@ public class EmojiView extends FrameLayout implements
                 if (!MessageObject.isFreeEmoji(document) && !UserConfig.getInstance(currentAccount).isPremium() && !(delegate != null && delegate.isUserSelf()) && !allowEmojisForNonPremium && !isGroupEmojis) {
                     showBottomTab(false, true);
                     BulletinFactory factory = fragment != null ? BulletinFactory.of(fragment) : BulletinFactory.of(bulletinContainer, resourcesProvider);
-                    if (premiumBulletin || fragment == null) {
-                        factory.createEmojiBulletin(
-                                document,
-                                AndroidUtilities.replaceTags(getString(R.string.UnlockPremiumEmojiHint)),
-                                getString(R.string.PremiumMore),
-                                EmojiView.this::openPremiumAnimatedEmojiFeature
-                        ).show();
+                    if (fragment == null) {
+                        factory.createErrorBulletin(getString(R.string.DialogNotAvailable)).show();
                     } else {
                         factory.createSimpleBulletin(
                                 R.raw.saved_messages,
@@ -1436,7 +1431,7 @@ public class EmojiView extends FrameLayout implements
                                 }
                         ).show();
                     }
-                    premiumBulletin = !premiumBulletin;
+
                     return;
                 }
                 shownBottomTabAfterClick = SystemClock.elapsedRealtime();
@@ -1469,7 +1464,7 @@ public class EmojiView extends FrameLayout implements
         }
     }
 
-    private boolean premiumBulletin = true;
+
     public static class ImageViewEmoji extends ImageView {
         public int position;
 
@@ -4305,9 +4300,8 @@ public class EmojiView extends FrameLayout implements
             }
             int state = BUTTON_STATE_EMPTY;
             boolean installed = pack.installed || installedEmojiSets.contains(pack.set.id);
-            if (!pack.free && !UserConfig.getInstance(currentAccount).isPremium() && !allowEmojisForNonPremium) {
-                state = BUTTON_STATE_LOCKED;
-            } else if (pack.featured) {
+            boolean locked = !pack.free && !UserConfig.getInstance(currentAccount).isPremium() && !allowEmojisForNonPremium;
+            if (!locked && pack.featured) {
                 if (installed) {
                     state = BUTTON_STATE_REMOVE;
                 } else {
