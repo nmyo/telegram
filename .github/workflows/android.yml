@@ -38,11 +38,30 @@ jobs:
           java-version: '17'
 
       - name: Install Android build tools
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y nasm
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' \
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk_root"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager=$(command -v sdkmanager)
+          elif [[ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          else
+            cli_dir=$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXXXX")
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$cli_dir/tools.zip" \
+              https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $cli_dir/tools.zip" | sha256sum --check
+            unzip -q "$cli_dir/tools.zip" -d "$cli_dir"
+            sdkmanager="$cli_dir/cmdline-tools/bin/sdkmanager"
+          fi
+          # Ignore yes receiving SIGPIPE once sdkmanager finishes reading.
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses) >/dev/null
+          "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;36.0.0' \
             'ndk;27.2.12479018' 'cmake;3.22.1'
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
 
       - name: Configure public smoke build
         if: ${{ !inputs.personal }}
