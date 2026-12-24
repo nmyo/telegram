@@ -1,11 +1,94 @@
-name: Android APK
-
+name: nerogram Android
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
+concurrency:
+  group: nerogram-main
+  cancel-in-progress: false
 jobs:
-  test-apk:
-    uses: nmyo/telegram/.github/workflows/android.yml@android-personal-baseline
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare pinned dependencies
+        run: |
+          git submodule update --init --depth 1 -- TMessagesProj/jni/td TMessagesProj/jni/third_party/boringssl
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build gperf
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk_root"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager=$(command -v sdkmanager)
+          elif [[ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          else
+            cli_dir=$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXXXX")
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$cli_dir/tools.zip" \
+              https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $cli_dir/tools.zip" | sha256sum --check
+            unzip -q "$cli_dir/tools.zip" -d "$cli_dir"
+            sdkmanager="$cli_dir/cmdline-tools/bin/sdkmanager"
+          fi
+          # Ignore yes receiving SIGPIPE once sdkmanager finishes reading.
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses) >/dev/null
+          "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;36.0.0' \
+            'ndk;27.2.12479018'
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
+      - name: Compile Android client and test session handling without credentials
+        run: ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:processDebugResources
+      - name: Identify pinned native inputs
+        id: inputs
+        run: |
+          digest=$(git rev-parse HEAD:native HEAD:TMessagesProj/jni/td HEAD:TMessagesProj/jni/third_party/boringssl HEAD:TMessagesProj/jni/prebuild/lib/arm64-v8a | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Reuse native library only for identical pinned inputs
+        id: native
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libtdjni.so
+          key: tdjni-ubuntu24-ndk27.2-v1-${{ steps.inputs.outputs.digest }}
+      - name: Compile TDLib JSON Java for ARM64
+        if: steps.native.outputs.cache-hit != 'true'
+        run: ANDROID_SDK_ROOT="$ANDROID_HOME" bash native/build.sh
+      - name: Assemble and check the Android client
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          "$tools/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
+          sha256sum "$apk"
+          stat -c '%s bytes' "$apk"
+      - name: Verify shrinker and report unsigned release size (not distributed)
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          ./gradlew --no-daemon --max-workers=2 :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
+          if unzip -Z1 "$apk" | grep -E 'lib(tmessages|twidget|tgnet)'; then exit 1; fi
+          stat -c '%s bytes' "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nerogram-arm64-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 3
+          if-no-files-found: error

@@ -1,0 +1,390 @@
+package org.nerogram.client
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun td(type: String, vararg fields: Pair<String, Any>) = JSONObject().apply {
+    put("@type", type)
+    for ((key, value) in fields) put(key, value)
+}
+internal val JSONObject.type get() = optString("@type")
+
+/** Single-threaded state machine. Requests carry only an opaque sequence number. */
+internal class Session(private val parameters: () -> JSONObject, private val write: (JSONObject) -> Unit) {
+    var screen = Screen()
+        private set
+    var loggingOut = false
+        private set
+    private var sequence = 0L
+    private var generation = 0L
+    private val pending = mutableMapOf<Long, (JSONObject) -> Unit>()
+    private val store = Timeline()
+
+    private fun request(query: JSONObject, reply: (JSONObject) -> Unit) {
+        pending[++sequence] = reply
+        write(query.put("@extra", sequence.toString()))
+    }
+
+    var nextAccount: Int? = null
+        private set
+
+    fun configure(account: Int, enabled: Boolean) {
+        screen = screen.copy(account = account, notifications = enabled)
+    }
+
+    fun switchAccount(account: Int) {
+        if (account !in 1..3 || account == screen.account || nextAccount != null || loggingOut) return
+        nextAccount = account
+        generation++
+        pending.clear()
+        screen = Screen(account = screen.account)
+        write(td("close"))
+    }
+
+    fun notifications(enabled: Boolean) {
+        screen = screen.copy(notifications = enabled)
+        write(td("setOption", "name" to "notification_group_count_max",
+            "value" to td("optionValueInteger", "value" to if (enabled) 10 else 0)))
+    }
+
+    fun storage(clear: Boolean) {
+        if (screen.auth != Auth.READY || screen.panel != Panel.SETTINGS) return
+        val page = generation
+        val query = if (!clear) td("getStorageStatistics", "chat_limit" to 0) else td("optimizeStorage",
+            "size" to 0, "ttl" to 0, "count" to 0, "immunity_delay" to 0,
+            "file_types" to JSONArray(listOf("Photo", "Video", "Document", "VoiceNote", "Audio", "Animation")
+                .map { td("fileType$it") }), "return_deleted_file_statistics" to false, "chat_limit" to 0)
+        request(query) { result ->
+            if (generation != page) return@request
+            screen = screen.copy(cacheBytes = if (result.type == "storageStatistics") result.optLong("size") else null,
+                error = result.errorMessage())
+        }
+    }
+
+    fun start() = write(td("getOption", "name" to "version"))
+    fun dismissError() { screen = screen.copy(error = null) }
+
+    fun receive(event: JSONObject) {
+        val key = event.optLong("@extra", -1)
+        if (key != -1L) {
+            pending.remove(key)?.invoke(event)
+            return
+        }
+        if (event.type == "updateAuthorizationState") {
+            authorization(event.getJSONObject("authorization_state"))
+        } else if (screen.auth == Auth.READY) {
+            screen = store.update(screen, event)
+        }
+    }
+
+    private fun authorization(state: JSONObject) {
+        if (nextAccount != null && state.type != "authorizationStateClosed") return
+        val auth = when (state.type) {
+            "authorizationStateWaitTdlibParameters" -> Auth.STARTING
+            "authorizationStateWaitPhoneNumber" -> Auth.PHONE
+            "authorizationStateWaitCode" -> Auth.CODE
+            "authorizationStateWaitEmailAddress" -> Auth.EMAIL
+            "authorizationStateWaitEmailCode" -> Auth.EMAIL_CODE
+            "authorizationStateWaitPassword" -> Auth.PASSWORD
+            "authorizationStateReady" -> Auth.READY
+            "authorizationStateLoggingOut" -> { loggingOut = true; Auth.STARTING }
+            "authorizationStateClosing" -> Auth.STARTING
+            "authorizationStateClosed" -> Auth.CLOSED
+            else -> Auth.UNSUPPORTED
+        }
+        val hint = when (auth) {
+            Auth.PASSWORD -> state.optString("password_hint")
+            Auth.EMAIL_CODE -> state.optJSONObject("code_info")?.optString("email_address_pattern").orEmpty()
+            Auth.UNSUPPORTED -> "当前版本暂不支持该验证步骤或新账号注册"
+            else -> ""
+        }
+        pending.clear()
+        screen = Screen(auth = auth, hint = hint, previews = screen.previews, timestamps = screen.timestamps,
+            account = screen.account, notifications = screen.notifications)
+        if (state.type == "authorizationStateWaitTdlibParameters") authRequest(parameters())
+        if (auth == Auth.READY) {
+            notifications(screen.notifications)
+            loadChats()
+        }
+    }
+
+    private fun authRequest(query: JSONObject) {
+        screen = screen.copy(busy = true, error = null)
+        request(query) {
+            screen = screen.copy(busy = false, error = it.errorMessage())
+        }
+    }
+
+    fun authenticate(value: String) {
+        if (screen.busy || value.isEmpty()) return
+        val input = value.trim()
+        authRequest(when (screen.auth) {
+            Auth.PHONE -> td("setAuthenticationPhoneNumber", "phone_number" to input)
+            Auth.CODE -> td("checkAuthenticationCode", "code" to input)
+            Auth.EMAIL -> td("setAuthenticationEmailAddress", "email_address" to input)
+            Auth.EMAIL_CODE -> td("checkAuthenticationEmailCode", "code" to td("emailAddressAuthenticationCode", "code" to input))
+            Auth.PASSWORD -> td("checkAuthenticationPassword", "password" to value)
+            else -> return
+        })
+    }
+
+    fun logout() {
+        if (screen.auth == Auth.READY || screen.auth == Auth.UNSUPPORTED) authRequest(td("logOut"))
+    }
+
+    fun loadChats() {
+        if (screen.auth != Auth.READY || screen.busy) return
+        screen = screen.copy(busy = true)
+        request(td("loadChats", "chat_list" to td("chatListMain"), "limit" to 50)) {
+            // TDLib uses 404 for an exhausted list; chats arrive separately via updates.
+            screen = screen.copy(busy = false, error = if (it.optInt("code") == 404) null else it.errorMessage())
+        }
+    }
+
+    fun open(chat: Chat) {
+        if (screen.auth != Auth.READY) return
+        closeConversation()
+        screen = screen.copy(selected = chat, searching = false)
+        write(td("openChat", "chat_id" to chat.id))
+        loadOlder()
+    }
+
+    fun back() {
+        if (screen.selected != null) closeConversation() else showPanel(Panel.CHATS)
+    }
+
+    private fun closeConversation() {
+        generation++
+        screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
+        screen = screen.copy(selected = null, messages = emptyList(), loadingHistory = false,
+            hasOlder = true, sending = false, error = null)
+    }
+
+    fun preferences(previews: Boolean, timestamps: Boolean) {
+        screen = screen.copy(previews = previews, timestamps = timestamps)
+    }
+
+    fun showPanel(panel: Panel) {
+        if (screen.auth != Auth.READY) return
+        closeConversation()
+        val page = generation
+        screen = screen.copy(panel = panel, query = "", results = emptyList(), people = emptyList(),
+            searching = panel == Panel.CONTACTS || panel == Panel.SETTINGS)
+        when (panel) {
+            Panel.CONTACTS -> request(td("getContacts")) { response ->
+                if (generation != page) return@request
+                val people = store.contacts(response.ids("user_ids"))
+                screen = screen.copy(people = people, searching = false, error = response.errorMessage())
+            }
+            Panel.SETTINGS -> request(td("getMe")) { user ->
+                if (generation != page) return@request
+                if (user.type != "user") {
+                    screen = screen.copy(searching = false, error = user.errorMessage())
+                    return@request
+                }
+                val person = store.readUser(user)
+                screen = screen.copy(profile = person)
+                request(td("getUserFullInfo", "user_id" to person.id)) detail@{ info ->
+                    if (generation != page) return@detail
+                    val bio = info.optJSONObject("bio")?.optString("text").orEmpty()
+                    screen = screen.copy(profile = person.copy(bio = bio), searching = false, error = info.errorMessage())
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun openPerson(person: Person) {
+        if (screen.panel != Panel.CONTACTS || screen.selected != null) return
+        val page = ++generation
+        screen = screen.copy(searching = true, error = null)
+        request(td("createPrivateChat", "user_id" to person.id, "force" to false)) { response ->
+            if (generation != page) return@request
+            screen = screen.copy(searching = false, error = response.errorMessage())
+            if (response.type == "chat") open(store.readChat(response))
+        }
+    }
+
+    fun search(query: String) {
+        if (screen.panel != Panel.SEARCH || screen.selected != null) return
+        val page = ++generation
+        val term = query.trim()
+        screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(), error = null)
+        if (term.isEmpty()) return
+        // TDLib supplies updateNewChat before referring to a previously unknown chat ID.
+        val requests = listOf(td("searchChats", "query" to term, "limit" to 50),
+            td("searchChatsOnServer", "query" to term, "limit" to 50), td("searchPublicChats", "query" to term))
+        val groups = List(requests.size) { mutableListOf<Chat>() }
+        var remaining = requests.size
+        var successes = 0
+        requests.forEachIndexed { index, queryObject ->
+            request(queryObject) { response ->
+                if (generation != page) return@request
+                if (response.type == "chats") successes++
+                groups[index].addAll(response.ids("chat_ids").mapNotNull(store::chat))
+                remaining--
+                screen = screen.copy(results = groups.flatten().distinctBy { it.id }, searching = remaining > 0,
+                    error = if (remaining == 0 && successes == 0) response.errorMessage() else null)
+            }
+        }
+    }
+
+    private fun JSONObject.ids(key: String): List<Long> {
+        val values = optJSONArray(key) ?: return emptyList()
+        return (0 until values.length()).map { values.getLong(it) }
+    }
+
+    fun loadOlder() {
+        val chat = screen.selected ?: return
+        if (screen.loadingHistory || !screen.hasOlder) return
+        val page = generation
+        val cursor = screen.messages.firstOrNull()?.id ?: 0L
+        screen = screen.copy(loadingHistory = true)
+        request(td("getChatHistory", "chat_id" to chat.id, "from_message_id" to cursor,
+            "offset" to 0, "limit" to 40, "only_local" to false)) { result ->
+            if (page != generation) return@request
+            screen = screen.copy(loadingHistory = false, error = result.errorMessage())
+            val batch = result.optJSONArray("messages") ?: return@request
+            val older = (0 until batch.length()).map { store.message(batch.getJSONObject(it)) }
+            screen = screen.copy(messages = (screen.messages + older).distinctBy { it.id }.sortedBy { it.id },
+                hasOlder = older.any { cursor == 0L || it.id < cursor })
+        }
+    }
+
+    private fun action(query: JSONObject) {
+        val page = generation
+        request(query) { result ->
+            if (generation != page) return@request
+            val notice = when (result.type) {
+                "chatJoinResultRequestSent" -> "已发送加入申请"
+                "chatJoinResultGuardBotApprovalRequired" -> "需要通过机器人验证"
+                "chatJoinResultDeclined" -> "加入申请被拒绝"
+                "messages" -> if (result.optJSONArray("messages")?.optJSONObject(0) == null) "转发失败" else null
+                else -> result.errorMessage()
+            }
+            screen = screen.copy(error = notice)
+            if (result.type == "message") screen = store.upsert(screen, result)
+        }
+    }
+
+    fun membership(chatId: Long, join: Boolean) {
+        val chat = screen.selected ?: return
+        if (chat.id != chatId || chat.kind == ChatKind.PRIVATE) return
+        action(td(if (join) "joinChat" else "leaveChat", "chat_id" to chatId))
+    }
+
+    fun pin(chatId: Long, pinned: Boolean) {
+        if (screen.chats.none { it.id == chatId }) return
+        action(td("toggleChatIsPinned", "chat_id" to chatId, "chat_list" to td("chatListMain"), "is_pinned" to pinned))
+    }
+
+    private fun permitted(chatId: Long, messageId: Long, permission: String, query: JSONObject) {
+        if (screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
+        val page = generation
+        request(td("getMessageProperties", "chat_id" to chatId, "message_id" to messageId)) { props ->
+            if (page != generation || screen.messages.none { it.id == messageId }) return@request
+            if (props.optBoolean(permission)) action(query)
+            else screen = screen.copy(error = props.errorMessage() ?: "此消息不支持该操作")
+        }
+    }
+
+    private fun textContent(text: String) = td("inputMessageText", "text" to
+        td("formattedText", "text" to text, "entities" to JSONArray()))
+
+    fun reply(chatId: Long, messageId: Long, text: String) {
+        if (text.isBlank()) return
+        permitted(chatId, messageId, "can_be_replied", td("sendMessage", "chat_id" to chatId,
+            "reply_to" to td("inputMessageReplyToMessage", "message_id" to messageId),
+            "input_message_content" to textContent(text)))
+    }
+
+    fun forward(chatId: Long, messageId: Long, targetId: Long) {
+        if (screen.chats.none { it.id == targetId }) return
+        permitted(chatId, messageId, "can_be_forwarded", td("forwardMessages", "from_chat_id" to chatId,
+            "chat_id" to targetId, "message_ids" to JSONArray().put(messageId)))
+    }
+
+    fun edit(chatId: Long, messageId: Long, text: String) {
+        if (text.isBlank() || screen.messages.none { it.id == messageId && it.editableText }) return
+        permitted(chatId, messageId, "can_be_edited", td("editMessageText", "chat_id" to chatId,
+            "message_id" to messageId, "input_message_content" to textContent(text)))
+    }
+
+    fun delete(chatId: Long, messageId: Long) {
+        // TDLib forces revoke in supergroups and channels even when revoke=false.
+        val chat = screen.selected ?: return
+        if (chat.supergroup || chat.kind == ChatKind.CHANNEL) {
+            screen = screen.copy(error = "该会话不支持仅为自己删除")
+            return
+        }
+        permitted(chatId, messageId, "can_be_deleted_only_for_self", td("deleteMessages", "chat_id" to chatId,
+            "message_ids" to JSONArray().put(messageId), "revoke" to false))
+    }
+
+    fun send(text: String) {
+        val chat = screen.selected ?: return
+        if (text.isBlank()) return
+        sendContent(chat.id, textContent(text), true)
+    }
+
+    fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int) {
+        if (kind != MediaKind.STICKER) sendContent(chatId, kind.content(path, width, height, duration))
+    }
+
+    fun loadStickers() {
+        if (screen.selected == null) return
+        val page = generation
+        request(td("getFavoriteStickers")) { result ->
+            if (page != generation) return@request
+            val items = result.optJSONArray("stickers") ?: JSONArray()
+            val stickers = (0 until items.length()).map { index ->
+                val item = items.getJSONObject(index)
+                FavoriteSticker(item.getJSONObject("sticker").getInt("id"), item.optString("emoji"),
+                    item.optInt("width"), item.optInt("height"))
+            }
+            screen = screen.copy(stickers = stickers, error = result.errorMessage()
+                ?: if (stickers.isEmpty()) "暂无收藏贴纸" else null)
+        }
+    }
+
+    fun sendSticker(chatId: Long, sticker: FavoriteSticker) {
+        if (sticker !in screen.stickers) return
+        val input = td("inputSticker", "sticker" to td("inputFileId", "id" to sticker.fileId),
+            "width" to sticker.width, "height" to sticker.height)
+        sendContent(chatId, td("inputMessageSticker", "sticker" to input, "emoji" to sticker.emoji))
+    }
+
+    fun download(fileId: Int) {
+        if (screen.messages.none { it.attachment?.fileId == fileId }) return
+        val page = generation
+        request(td("downloadFile", "file_id" to fileId, "priority" to 16, "offset" to 0,
+            "limit" to 0, "synchronous" to true)) { result ->
+            if (page != generation) return@request
+            screen = screen.updateFile(result).copy(error = result.errorMessage())
+        }
+    }
+
+    private fun sendContent(chatId: Long, content: JSONObject, clearText: Boolean = false) {
+        if (screen.selected?.id != chatId || screen.sending) return
+        val page = generation
+        screen = screen.copy(sending = true, error = null)
+        request(td("sendMessage", "chat_id" to chatId, "input_message_content" to content)) { result ->
+            if (page != generation) return@request
+            screen = screen.copy(sending = false, error = result.errorMessage())
+            if (result.type == "message") {
+                screen = store.upsert(screen, result).copy(sentCount = screen.sentCount + if (clearText) 1 else 0)
+            }
+        }
+    }
+}
+
+private fun JSONObject.errorMessage(): String? {
+    if (type != "error") return null
+    return when (optString("message")) {
+        "PHONE_NUMBER_INVALID" -> "请检查手机号和国家区号"
+        "PHONE_CODE_INVALID", "EMAIL_CODE_INVALID" -> "验证码不正确"
+        "PHONE_CODE_EXPIRED" -> "验证码已过期"
+        "PASSWORD_HASH_INVALID" -> "两步验证密码不正确"
+        else -> if (optInt("code") == 429) "操作过于频繁，请稍后重试" else "请求失败（${optInt("code")}）"
+    }
+}

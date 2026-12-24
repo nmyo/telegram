@@ -1,0 +1,266 @@
+package org.nerogram.client
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class SessionTest {
+    private val wire = mutableListOf<JSONObject>()
+    private val client = Session({ td("setTdlibParameters") }) { wire.add(it) }
+    private fun auth(step: String) = client.receive(td("updateAuthorizationState",
+        "authorization_state" to td("authorizationState$step")))
+    private fun reply(query: JSONObject, response: JSONObject) =
+        client.receive(response.put("@extra", query.getString("@extra")))
+    private fun position(order: String) = td("chatPosition", "order" to order, "list" to td("chatListMain"))
+    private fun chat(id: Long, order: String) = client.receive(td("updateNewChat", "chat" to td("chat",
+        "id" to id, "title" to "chat$id", "positions" to JSONArray().put(position(order)))))
+    private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
+        "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
+
+    @Test fun mediaUsesNestedInputsAndPreservesTextDraft() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        for ((kind, key) in listOf(MediaKind.PHOTO to "photo", MediaKind.VIDEO to "video",
+            MediaKind.DOCUMENT to "document", MediaKind.VOICE to "voice_note")) {
+            client.sendFile(1, kind, "/example", 320, 240, 5)
+            val body = wire.last().getJSONObject("input_message_content")
+            assertEquals("inputFileLocal", body.getJSONObject(key).getJSONObject(key).type)
+            reply(wire.last(), msg(2))
+        }
+        client.loadStickers()
+        reply(wire.last(), td("stickers", "stickers" to JSONArray().put(td("sticker", "sticker" to td("file", "id" to 22)))))
+        client.sendSticker(1, client.screen.stickers.single())
+        assertEquals(22, wire.last().getJSONObject("input_message_content").getJSONObject("sticker").getJSONObject("sticker").getInt("id"))
+        assertEquals(0L, client.screen.sentCount)
+        client.back()
+        val count = wire.size
+        client.sendFile(1, MediaKind.PHOTO, "/example", 1, 1, 0)
+        assertEquals(count, wire.size)
+    }
+
+    @Test fun downloadUsesLargestPhotoAndRespectsProtectedMessages() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        fun size(n: Int) = td("photoSize", "width" to n, "height" to n, "photo" to td("file", "id" to n))
+        val photo = td("messagePhoto", "photo" to td("photo", "sizes" to JSONArray().put(size(50)).put(size(5))))
+        for (id in 1L..2L) client.receive(td("updateNewMessage", "message" to msg(id)
+            .put("content", photo).put("can_be_saved", id == 1L)))
+        assertNull(client.screen.messages.last().attachment)
+        assertEquals(50, client.screen.messages.first().attachment?.fileId)
+        client.download(50)
+        assertEquals("downloadFile", wire.last().type)
+        client.receive(td("updateFile", "file" to td("file", "id" to 50, "local" to td("localFile", "is_downloading_active" to true))))
+        assertTrue(client.screen.messages.first().attachment!!.downloading)
+        reply(wire.last(), td("file", "id" to 50, "local" to td("localFile", "is_downloading_completed" to true, "path" to "/photo")))
+        assertEquals("/photo", client.screen.messages.first().attachment?.path)
+    }
+
+    @Test fun messageActionsCheckPermissionsAndIgnoreLateApproval() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); client.open(client.screen.chats.first())
+        client.receive(td("updateNewMessage", "message" to msg(4).put("is_outgoing", true)))
+        fun allow(key: String) = reply(wire.last(), td("messageProperties", key to true))
+        client.reply(1, 4, "ok"); allow("can_be_replied")
+        assertEquals(4L, wire.last().getJSONObject("reply_to").getLong("message_id"))
+        client.edit(1, 4, "changed"); allow("can_be_edited")
+        assertEquals("editMessageText", wire.last().type)
+        client.forward(1, 4, 2); allow("can_be_forwarded")
+        assertEquals(2L, wire.last().getLong("chat_id"))
+        client.delete(1, 4); allow("can_be_deleted_for_all_users")
+        assertEquals("getMessageProperties", wire.last().type)
+        client.delete(1, 4); allow("can_be_deleted_only_for_self")
+        assertFalse(wire.last().getBoolean("revoke"))
+        client.delete(1, 4); val pending = wire.last(); client.back()
+        reply(pending, td("messageProperties", "can_be_deleted_only_for_self" to true))
+        assertEquals("closeChat", wire.last().type)
+    }
+
+    @Test fun channelMembershipAndPinNeverRevokeMessages() {
+        auth("Ready")
+        client.receive(td("updateNewChat", "chat" to td("chat", "id" to -10, "title" to "channel",
+            "type" to td("chatTypeSupergroup", "is_channel" to true),
+            "positions" to JSONArray().put(position("10").put("is_pinned", true)))))
+        val chat = client.screen.chats.single()
+        assertTrue(chat.pinned); assertEquals(ChatKind.CHANNEL, chat.kind)
+        client.pin(-10, false); assertEquals("toggleChatIsPinned", wire.last().type)
+        client.open(chat); client.membership(-10, true); assertEquals("joinChat", wire.last().type)
+        client.receive(td("updateNewMessage", "message" to msg(5, -10)))
+        client.delete(-10, 5); assertEquals("joinChat", wire.last().type)
+        client.membership(-10, false); assertEquals("leaveChat", wire.last().type)
+    }
+
+    @Test fun slotSwitchClosesWithoutLogoutAndDiscardsPendingData() {
+        client.configure(2, true); auth("Ready"); chat(1, "1")
+        assertEquals(2, client.screen.account); assertTrue(client.screen.notifications)
+        client.showPanel(Panel.SETTINGS); val pending = wire.last()
+        client.switchAccount(4); assertNull(client.nextAccount)
+        client.switchAccount(3); assertEquals("close", wire.last().type)
+        reply(pending, td("user", "id" to 42)); auth("Ready")
+        assertNull(client.screen.profile); assertTrue(client.screen.chats.isEmpty())
+        auth("Closed"); assertFalse(client.loggingOut); assertEquals(3, client.nextAccount)
+    }
+
+    @Test fun storageStatisticsAreReadOnlyUntilConfirmed() {
+        auth("Ready"); client.notifications(true)
+        assertEquals(10, wire.last().getJSONObject("value").getInt("value"))
+        client.showPanel(Panel.SETTINGS); client.storage(false)
+        assertEquals("getStorageStatistics", wire.last().type)
+        reply(wire.last(), td("storageStatistics", "size" to 5000000000L))
+        assertEquals(5000000000L, client.screen.cacheBytes)
+        client.storage(true); assertEquals("optimizeStorage", wire.last().type)
+        assertEquals(6, wire.last().getJSONArray("file_types").length())
+        client.notifications(false); assertFalse(client.screen.notifications)
+    }
+
+    @Test fun incrementalIndexMatchesFullSortAndSkipsInvisibleChanges() {
+        auth("Ready")
+        val expected = mutableMapOf<Long, Long>()
+        val random = java.util.Random(17)
+        repeat(500) {
+            val id = random.nextInt(50).toLong() + 1
+            val order = random.nextInt(12).toLong()
+            if (expected.put(id, order) == null) chat(id, order.toString())
+            else client.receive(td("updateChatPosition", "chat_id" to id, "position" to position(order.toString())))
+            val sorted = expected.keys.filter { expected.getValue(it) > 0 }
+                .sortedWith(compareByDescending<Long> { expected.getValue(it) }.thenByDescending { it })
+            assertEquals(sorted, client.screen.chats.map { it.id })
+        }
+        val before = client.screen
+        chat(999, "0")
+        assertSame(before, client.screen)
+        assertEquals(999L, Timeline().readChat(td("chat", "id" to 999, "title" to "hidden")).id)
+    }
+
+    @Test fun authTracksUpdatesNotLateReplies() {
+        auth("WaitTdlibParameters")
+        assertEquals("setTdlibParameters", wire.last().type)
+        auth("WaitPhoneNumber")
+        client.authenticate(" +123 ")
+        val phone = wire.last()
+        assertEquals("+123", phone.getString("phone_number"))
+        auth("WaitCode")
+        client.authenticate("12345")
+        reply(phone, td("error", "code" to 400))
+        assertTrue(client.screen.busy)
+        reply(wire.last(), td("error", "message" to "PHONE_CODE_INVALID"))
+        assertFalse(client.screen.busy)
+        assertNotNull(client.screen.error)
+        auth("WaitEmailCode")
+        client.authenticate("123456")
+        assertEquals("emailAddressAuthenticationCode", wire.last().getJSONObject("code").type)
+        auth("WaitPassword")
+        client.authenticate(" test ")
+        assertEquals(" test ", wire.last().getString("password"))
+        auth("Ready")
+        assertEquals("loadChats", wire.last().type)
+        reply(wire.last(), td("error", "code" to 404))
+        assertNull(client.screen.error)
+    }
+
+    @Test fun preservesFullPositionPrecisionAndFiltersArchive() {
+        auth("Ready")
+        chat(2, "9007199254740992")
+        chat(1, "9007199254740993")
+        assertEquals(listOf(1L, 2L), client.screen.chats.map { it.id })
+        client.receive(td("updateChatPosition", "chat_id" to 1, "position" to position("0")))
+        assertEquals(2L, client.screen.chats.single().id)
+    }
+
+    @Test fun paginationDoesNotLeakAcrossChatsOrLoseNewMessages() {
+        auth("Ready")
+        chat(1, "2"); chat(2, "1")
+        client.open(client.screen.chats.last())
+        val stale = wire.last()
+        client.open(client.screen.chats.first())
+        val page = wire.last()
+        reply(stale, td("messages", "messages" to JSONArray().put(msg(99, 2))))
+        assertTrue(client.screen.loadingHistory)
+        client.receive(td("updateNewMessage", "message" to msg(5)))
+        reply(page, td("messages", "messages" to JSONArray().put(msg(5)).put(msg(3))))
+        assertEquals(listOf(3L, 5L), client.screen.messages.map { it.id })
+        client.loadOlder()
+        assertEquals(3L, wire.last().getLong("from_message_id"))
+        reply(wire.last(), td("messages", "messages" to JSONArray()))
+        assertFalse(client.screen.hasOlder)
+    }
+
+    @Test fun contactOrderFollowsTdlibStatusAndLateUserUpdates() {
+        auth("Ready")
+        fun user(id: Int, name: String) = client.receive(td("updateUser", "user" to
+            td("user", "id" to id, "first_name" to name)))
+        user(1, "Ann")
+        client.showPanel(Panel.CONTACTS)
+        reply(wire.last(), td("users", "user_ids" to JSONArray(listOf(1, 2))))
+        user(2, "Ben")
+        user(3, "Not a contact")
+        assertEquals(listOf(1L, 2L), client.screen.people.map { it.id })
+        client.receive(td("updateUserStatus", "user_id" to 2, "status" to td("userStatusOnline", "expires" to 123)))
+        assertEquals(listOf(2L, 1L), client.screen.people.map { it.id })
+    }
+
+    @Test fun mentionUsesPublicHandleAndPreservesDraft() {
+        assertEquals(" @alice ", mentionSuffix("hello", "alice"))
+        assertEquals("@alice ", mentionSuffix("hello ", "alice"))
+        assertEquals("", mentionSuffix("hello", ""))
+    }
+
+    @Test fun contactOpensPrivateChatAndBackRestoresDirectory() {
+        auth("Ready")
+        client.receive(td("updateUser", "user" to td("user", "id" to 21, "first_name" to "Alice")))
+        client.showPanel(Panel.CONTACTS)
+        reply(wire.last(), td("users", "user_ids" to JSONArray().put(21)))
+        val person = client.screen.people.single()
+        assertEquals("Alice", person.name)
+        client.openPerson(person)
+        assertEquals("createPrivateChat", wire.last().type)
+        reply(wire.last(), td("chat", "id" to 21, "title" to "Alice"))
+        assertEquals(21L, client.screen.selected?.id)
+        client.back()
+        assertEquals(Panel.CONTACTS, client.screen.panel)
+        client.back()
+        assertEquals(Panel.CHATS, client.screen.panel)
+    }
+
+    @Test fun searchMergesInPriorityOrderAndRejectsStaleResults() {
+        auth("Ready"); chat(1, "10"); chat(2, "0"); chat(3, "0")
+        client.showPanel(Panel.SEARCH)
+        client.search("old")
+        val stale = wire.last()
+        client.search("new")
+        val (local, server, global) = wire.takeLast(3)
+        fun ids(vararg ids: Int) = td("chats", "chat_ids" to JSONArray(ids.toList()))
+        reply(global, ids(2)); reply(stale, ids(3)); reply(server, ids(2, 1)); reply(local, ids(1))
+        assertEquals(listOf(1L, 2L), client.screen.results.map { it.id })
+        assertFalse(client.screen.searching)
+        client.search("")
+        assertTrue(client.screen.results.isEmpty())
+    }
+
+    @Test fun profileAndPrivacySettingsSurviveAuthTransitionsWithoutKeepingAccountData() {
+        client.preferences(false, false)
+        auth("Ready")
+        client.showPanel(Panel.SETTINGS)
+        reply(wire.last(), td("user", "id" to 5, "first_name" to "Test",
+            "usernames" to td("usernames", "active_usernames" to JSONArray().put("test"))))
+        reply(wire.last(), td("userFullInfo", "bio" to td("formattedText", "text" to "about")))
+        assertEquals(Person(5, "Test", "test", "about"), client.screen.profile)
+        auth("LoggingOut")
+        assertNull(client.screen.profile)
+        assertFalse(client.screen.previews || client.screen.timestamps)
+    }
+
+    @Test fun sendReplaceEditDeleteAndLogout() {
+        auth("Ready"); chat(1, "1"); client.open(client.screen.chats.first())
+        client.send("hello")
+        assertEquals("sendMessage", wire.last().type)
+        reply(wire.last(), msg(10))
+        client.receive(td("updateMessageSendSucceeded", "old_message_id" to 10, "message" to msg(11)))
+        assertEquals(11L, client.screen.messages.single().id)
+        client.receive(td("updateMessageContent", "chat_id" to 1, "message_id" to 11,
+            "new_content" to msg(12).getJSONObject("content")))
+        assertEquals("m12", client.screen.messages.single().text)
+        client.receive(td("updateDeleteMessages", "chat_id" to 1, "message_ids" to JSONArray().put(11)))
+        assertTrue(client.screen.messages.isEmpty())
+        client.logout(); assertEquals("logOut", wire.last().type)
+        auth("LoggingOut"); auth("Closed")
+        assertTrue(client.screen.chats.isEmpty() && client.loggingOut)
+    }
+}

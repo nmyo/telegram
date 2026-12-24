@@ -1,0 +1,59 @@
+apply plugin: 'com.android.application'
+
+def apiId = providers.environmentVariable('TELEGRAM_API_ID').getOrElse('0')
+def apiHash = providers.environmentVariable('TELEGRAM_API_HASH').getOrElse('')
+if (!(apiId ==~ /[0-9]{1,10}/) || apiId.toLong() > Integer.MAX_VALUE ||
+        (apiId == '0' ? apiHash != '' : !(apiId ==~ /[1-9][0-9]*/ && apiHash ==~ /[0-9a-fA-F]{32}/))) {
+    throw new GradleException('Invalid Telegram application credentials')
+}
+
+def td = file(providers.environmentVariable('TD_SOURCE').getOrElse('../TMessagesProj/jni/td'))
+def bindings = tasks.register('prepareJsonClient', Copy) {
+    from(new File(td, 'example/java/org/drinkless/tdlib/JsonClient.java'))
+    into(layout.buildDirectory.dir('generated/tdlib/org/drinkless/tdlib'))
+    filter { line -> line.replace('loadLibrary("tdjsonjava")', 'loadLibrary("tdjni")') }
+}
+android {
+    namespace 'org.nerogram.client'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'org.personal.telegram.web'
+        minSdk 26
+        targetSdk 36
+        versionCode 200000
+        versionName '2.0.0-dev'
+        ndk { abiFilters 'arm64-v8a' }
+        buildConfigField 'int', 'API_ID', apiId
+        buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    sourceSets.main.java.srcDir(layout.buildDirectory.dir('generated/tdlib').get().asFile)
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+preBuild.dependsOn bindings
+// Allow Kotlin and JVM tests without an NDK, but never package a nonfunctional APK.
+tasks.configureEach { task ->
+    if (task.name ==~ /package(Debug|Release)/) {
+        task.doFirst {
+            if (apiId == '0' || !file('src/main/jniLibs/arm64-v8a/libtdjni.so').isFile()) {
+                throw new GradleException('Set Telegram app credentials and run native/build.sh first')
+            }
+        }
+    }
+}
+dependencies {
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
