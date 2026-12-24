@@ -133,14 +133,16 @@ internal class Timeline {
             else -> ""
         }
         val shareable = !secret && raw.optBoolean("can_be_saved") && raw.optJSONObject("self_destruct_type") == null
-        val text = if (secret && raw.optJSONObject("self_destruct_type") != null) "[暂不支持阅后即焚消息]"
-            else raw.getJSONObject("content").body()
+        val content = raw.getJSONObject("content")
+        val concealed = secret && raw.optJSONObject("self_destruct_type") != null
+        val text = if (concealed) "[暂不支持阅后即焚消息]" else content.body()
         return Message(raw.getLong("id"), text, raw.optBoolean("is_outgoing"),
             raw.optInt("date"), name.orEmpty(), status,
-            if (shareable) raw.getJSONObject("content").attachment() else null, shareable,
-            raw.optBoolean("is_outgoing") && raw.getJSONObject("content").type == "messageText",
+            if (shareable) content.attachment() else null, shareable,
+            raw.optBoolean("is_outgoing") && content.type == "messageText",
             raw.optJSONObject("reply_to")?.optLong("message_id") ?: 0,
-            if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "")
+            if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
+            if (concealed) emptyList() else content.messageLinks(text))
     }
 
     fun upsert(screen: Screen, raw: JSONObject, oldId: Long = 0): Screen {
@@ -187,10 +189,11 @@ internal class Timeline {
                 return upsert(screen, event.getJSONObject("message"), event.optLong("old_message_id"))
             "updateMessageContent" -> if (screen.selected?.id == id) {
                 if (screen.selected.kind == ChatKind.SECRET) return screen
-                val text = event.getJSONObject("new_content").body()
+                val content = event.getJSONObject("new_content")
+                val text = content.body()
                 return screen.copy(messages = screen.messages.map {
-                    if (it.id == event.getLong("message_id")) it.copy(text = text,
-                        attachment = if (it.shareable) event.getJSONObject("new_content").attachment() else null) else it
+                    if (it.id == event.getLong("message_id")) it.copy(text = text, links = content.messageLinks(text),
+                        attachment = if (it.shareable) content.attachment() else null) else it
                 })
             } else return screen
             "updateDeleteMessages" -> {

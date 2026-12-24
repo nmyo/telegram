@@ -18,6 +18,74 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun cacheLimitIsOptInScopedAndThrottled() {
+        client.configure(2)
+        auth("Ready")
+        client.cacheLimit(1, 256)
+        client.trimCache()
+        assertFalse(wire.any { it.type == "optimizeStorage" })
+        client.cacheLimit(2, 5120)
+        client.trimCache()
+        val query = wire.single { it.type == "optimizeStorage" }
+        assertEquals(5120L * 1024 * 1024, query.getLong("size"))
+        assertEquals(300, query.getInt("immunity_delay"))
+        reply(query, td("storageStatistics", "size" to 1024))
+        client.trimCache()
+        client.cacheLimit(2, 0)
+        client.trimCache()
+        assertEquals(1, wire.count { it.type == "optimizeStorage" })
+    }
+
+    private fun linkEntity(offset: Int, length: Int, target: String? = null) = td("textEntity",
+        "offset" to offset, "length" to length, "type" to if (target == null) td("textEntityTypeUrl")
+            else td("textEntityTypeTextUrl", "url" to target))
+
+    @Test fun messageLinksUseUtf16AndOffsetPhotoCaption() {
+        val caption = td("formattedText", "text" to "😀查看 t.me/test", "entities" to JSONArray()
+            .put(linkEntity(2, 2, "https://example.org/a")).put(linkEntity(5, 9)))
+        val raw = msg(1).put("content", td("messagePhoto", "caption" to caption))
+        val photo = Timeline().message(raw)
+        assertEquals("[图片]\n😀查看 t.me/test", photo.text)
+        assertEquals(listOf(MessageLink(7, 9, "https://example.org/a", true),
+            MessageLink(10, 19, "https://t.me/test")), photo.links)
+        assertTrue(Timeline().message(raw.put("self_destruct_type", td("messageSelfDestructTypeImmediately")), true).links.isEmpty())
+    }
+
+    @Test fun messageLinksReplaceHiddenTargetsOnEditAndClearOnPlainText() {
+        val timeline = Timeline()
+        fun content(url: String) = td("messageText", "text" to td("formattedText", "text" to "example.org",
+            "entities" to JSONArray().put(linkEntity(0, 11, url))))
+        val initial = timeline.message(msg(1).put("content", content("https://one.org")))
+        assertEquals(MessageLink(0, 11, "https://one.org", true), initial.links.single())
+        fun edit(screen: Screen, value: JSONObject) = timeline.update(screen, td("updateMessageContent",
+            "chat_id" to 1, "message_id" to 1, "new_content" to value))
+        val screen = Screen(selected = Chat(1, "", "", 0, 0), messages = listOf(initial))
+        val edited = edit(screen, content("https://two.org"))
+        assertEquals("https://two.org", edited.messages.single().links.single().url)
+        assertTrue(edit(edited, msg(1).getJSONObject("content")).messages.single().links.isEmpty())
+    }
+
+    @Test fun messageLinksDetectWebAndTelegramWithoutEntities() {
+        val text = "看 http://example.org/a?b=1，www.example.com 和 t.me/+abc。"
+        val content = td("messageText", "text" to td("formattedText", "text" to text))
+        val links = content.messageLinks(text)
+        assertEquals(listOf("http://example.org/a?b=1", "https://www.example.com", "https://t.me/+abc"), links.map { it.url })
+        assertEquals("t.me/+abc", text.substring(links.last().start, links.last().end))
+    }
+
+    @Test fun messageLinksRejectUnsafeTargetsAndInvalidRanges() {
+        for (target in listOf("javascript:alert(1)", "intent://example.org", "file:///tmp/x", "content://example.org",
+            "https://example.org@evil.org", "https://bad host", "https://example.org/\u202eabc", "")) {
+            val content = td("messageText", "text" to td("formattedText", "text" to "example.org",
+                "entities" to JSONArray().put(linkEntity(0, 11, target))))
+            assertTrue(target, content.messageLinks("example.org").isEmpty())
+        }
+        val entities = JSONArray().put(linkEntity(-1, 2)).put(linkEntity(1, Int.MAX_VALUE))
+            .put(linkEntity(0, 1, "https://example.org")).put(linkEntity(2, 0))
+        val content = td("messageText", "text" to td("formattedText", "text" to "😀a", "entities" to entities))
+        assertTrue(content.messageLinks("😀a").isEmpty())
+    }
+
     @Test fun accountMenuUsesOnlySelfAndFindsAvailableDatabase() {
         val saved = mutableListOf<AccountInfo>()
         client.configure(2)

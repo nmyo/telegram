@@ -1,0 +1,144 @@
+package org.nerogram.client
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ClickableSpan
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.net.URI
+import kotlin.math.abs
+
+private val webLink = Regex(
+    """(?<![\w.@:/+-])(?:https?://|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b)[^\s<>"“”‘’，。！？；、（）]*""",
+    RegexOption.IGNORE_CASE
+)
+
+private fun webUrl(raw: String): String? {
+    if (raw.any { it.isWhitespace() || it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
+    val explicit = raw.startsWith("https://", true) || raw.startsWith("http://", true)
+    if (!explicit && "://" in raw) return null
+    val url = if (explicit) raw else "https://$raw"
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val host = uri.host ?: return null
+    if (uri.rawUserInfo != null || uri.port !in -1..65535 || uri.rawAuthority.endsWith(':')) return null
+    if (!explicit && '.' !in host) return null
+    return url
+}
+
+internal fun JSONObject.messageLinks(body: String): List<MessageLink> {
+    val plain = type == "messageText"
+    val formatted = optJSONObject(if (plain) "text" else "caption") ?: return emptyList()
+    val text = formatted.optString("text")
+    if (text.isBlank() || !body.endsWith(text)) return emptyList()
+    val base = body.length - text.length
+    val links = mutableListOf<MessageLink>()
+    // Reserve explicit ranges even when the target is unsafe: never activate the label instead.
+    val reserved = BooleanArray(text.length)
+    fun add(start: Int, end: Int, target: String, hidden: Boolean) {
+        if ((start until end).any { reserved[it] }) return
+        reserved.fill(true, start, end)
+        val url = webUrl(target) ?: return
+        links.add(MessageLink(base + start, base + end, url, hidden))
+    }
+    val entities = formatted.optJSONArray("entities")
+    if (entities != null) for (i in 0 until entities.length()) {
+        val entity = entities.optJSONObject(i) ?: continue
+        val kind = entity.optJSONObject("type") ?: continue
+        val hidden = kind.type == "textEntityTypeTextUrl"
+        if (!hidden && kind.type != "textEntityTypeUrl") continue
+        // TDLib and Kotlin both count UTF-16 code units.
+        val start = entity.optString("offset").toIntOrNull() ?: continue
+        val length = entity.optString("length").toIntOrNull() ?: continue
+        if (start !in text.indices || length !in 1..(text.length - start)) continue
+        val end = start + length
+        if (text[start].isLowSurrogate() || text[end - 1].isHighSurrogate()) continue
+        add(start, end, if (hidden) kind.optString("url") else text.substring(start, end), hidden)
+    }
+    for (match in webLink.findAll(text)) {
+        val raw = match.value.trimEnd('.', ',', '!', '?', ';', ':', ')', ']', '}', '\'')
+        val start = match.range.first
+        add(start, start + raw.length, raw, false)
+    }
+    return links.sortedBy { it.start }
+}
+
+private class WebSpan(private val link: MessageLink) : ClickableSpan() {
+    override fun onClick(widget: View) {
+        val view = widget as TextView
+        val context = view.context
+        fun open() {
+            if ((view.text as? Spanned)?.getSpanStart(this) != link.start) return
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+            runCatching { context.startActivity(intent) }.onFailure {
+                Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (link.hidden) AlertDialog.Builder(context).setMessage(link.url)
+            .setNegativeButton(context.ui("取消"), null)
+            .setPositiveButton(context.ui("打开")) { _, _ -> open() }.show()
+        else open()
+    }
+}
+
+private fun TextView.linkAt(event: MotionEvent): WebSpan? {
+    val layout = layout ?: return null
+    val x = event.x - totalPaddingLeft + scrollX
+    val y = event.y - totalPaddingTop + scrollY
+    if (y < 0 || y >= layout.height) return null
+    val line = layout.getLineForVertical(y.toInt())
+    if (x < layout.getLineLeft(line) || x >= layout.getLineRight(line)) return null
+    val offset = layout.getOffsetForHorizontal(line, x)
+    val spans = text as? Spanned ?: return null
+    return spans.getSpans(offset, offset, WebSpan::class.java).firstOrNull {
+        val start = spans.getSpanStart(it)
+        val end = spans.getSpanEnd(it)
+        offset in start until end || (offset == end && x < layout.getPrimaryHorizontal(end))
+    }
+}
+
+internal fun TextView.bindLinks(m: Message) {
+    setOnTouchListener(null)
+    // Selectable TextViews can dispatch spans themselves on UP, including after a drag.
+    linksClickable = false
+    if (m.links.isEmpty()) {
+        text = m.text
+        return
+    }
+    val styled = SpannableString(m.text)
+    for (link in m.links) {
+        if (link.start < 0 || link.end <= link.start || link.end > styled.length || webUrl(link.url) != link.url) continue
+        styled.setSpan(WebSpan(link), link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+    text = styled
+    val slop = ViewConfiguration.get(context).scaledTouchSlop
+    var down: WebSpan? = null
+    var x = 0f
+    var y = 0f
+    setOnTouchListener { _, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                x = event.x
+                y = event.y
+                down = if (hasSelection()) null else linkAt(event)
+            }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                if (abs(event.x - x) > slop || abs(event.y - y) > slop) down = null
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    val hit = down
+                    down = null
+                    if (hit != null && event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout() &&
+                        !hasSelection() && hit === linkAt(event)) hit.onClick(this)
+                }
+            }
+            else -> down = null
+        }
+        false // Keep TextView's selection, long-press menu and parent scrolling intact.
+    }
+}

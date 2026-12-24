@@ -58,6 +58,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     val id = JsonClient.createClientId()
                     val session = Session({ parameters(account) }) { JsonClient.send(id, it.toString()) }
                     session.configure(account)
+                    session.cacheLimit(account, prefs.getInt("cacheLimit-$account", 0))
                     session.identity = { info ->
                         val key = "identity-$account"
                         val value = info.encode()
@@ -97,6 +98,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                             }
                         }
                         session.flushChats()
+                        session.trimCache()
                     }
                     MediaProvider.clear()
                     actions.clear()
@@ -165,6 +167,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun changeUsername(name: String) { actions.add { changeUsername(name) } }
     override fun changeAvatar(path: String) { actions.add { changeAvatar(path) } }
     override fun changeBio(bio: String) { actions.add { changeBio(bio) } }
+    override fun cacheLimit(account: Int, mib: Int) { actions.add { cacheLimit(account, mib) } }
     override fun storage(clear: Boolean) { actions.add { storage(clear) } }
     override fun logout() {
         actions.add {

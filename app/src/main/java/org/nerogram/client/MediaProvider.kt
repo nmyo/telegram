@@ -22,16 +22,30 @@ import java.util.UUID
 class MediaProvider : ContentProvider() {
     companion object {
         private val files = linkedMapOf<Uri, File>()
+        internal fun localFile(context: Context, path: String, account: Int? = null): File? {
+            if (path.isBlank()) return null
+            val root = context.filesDir.canonicalFile
+            val file = File(path).canonicalFile
+            val dirs = when (account) {
+                null -> listOf("media", "media-2", "media-3", "outbox")
+                1 -> listOf("media", "outbox")
+                2, 3 -> listOf("media-$account", "outbox")
+                else -> return null
+            }
+            return file.takeIf {
+                dirs.any { dir -> file.path.startsWith(root.resolve(dir).path + File.separator) } &&
+                    file.isFile && file.canRead()
+            }
+        }
+
         fun grant(context: Context, attachment: Attachment): Uri = synchronized(files) {
-            val file = File(attachment.path).canonicalFile
-            require(listOf("media", "media-2", "media-3", "outbox").any {
-                file.path.startsWith(context.filesDir.resolve(it).canonicalPath + File.separator)
-            } && file.isFile)
+            val file = requireNotNull(localFile(context, attachment.path))
             val uri = Uri.parse("content://${context.packageName}.tdmedia/" + UUID.randomUUID())
             if (files.size >= 32) files.remove(files.keys.first())
             files[uri] = file
             uri
         }
+        internal fun release(uri: Uri) { synchronized(files) { files.remove(uri) } }
         fun clear() = synchronized(files) { files.clear() }
     }
 
@@ -57,9 +71,16 @@ class MediaProvider : ContentProvider() {
 
 fun openAttachment(activity: Activity, attachment: Attachment) {
     try {
+        if (attachment.kind == MediaKind.VIDEO) {
+            VideoDialog(activity).apply {
+                show()
+                play(attachment)
+            }
+            return
+        }
         val uri = MediaProvider.grant(activity, attachment)
         when (attachment.kind) {
-            MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE -> playAttachment(activity, attachment, uri)
+            MediaKind.AUDIO, MediaKind.VOICE -> playAttachment(activity, attachment, uri)
             else -> openExternally(activity, uri)
         }
     } catch (_: Exception) {
@@ -68,16 +89,15 @@ fun openAttachment(activity: Activity, attachment: Attachment) {
 }
 
 private fun playAttachment(activity: Activity, attachment: Attachment, uri: Uri) {
-    val video = attachment.kind == MediaKind.VIDEO
     val player = VideoView(activity)
     val controls = MediaController(activity)
     val frame = FrameLayout(activity).apply {
         val metrics = resources.displayMetrics
-        val height = if (video) metrics.heightPixels / 2 else (128 * metrics.density).toInt()
+        val height = (128 * metrics.density).toInt()
         addView(player, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, height, Gravity.CENTER))
     }
     val dialog = AlertDialog.Builder(activity)
-        .setTitle(attachment.name.ifBlank { if (video) "视频" else "音频" })
+        .setTitle(attachment.name.ifBlank { "音频" })
         .setView(frame)
         .setNegativeButton("关闭", null)
         .setPositiveButton("用其他应用打开") { _, _ -> openExternally(activity, uri) }
@@ -102,7 +122,7 @@ private fun playAttachment(activity: Activity, attachment: Attachment, uri: Uri)
         frame.post {
             if (dialog.isShowing && frame.isAttachedToWindow) {
                 controls.hide()
-                controls.show(if (video) 3000 else 0)
+                controls.show(0)
             }
         }
     }

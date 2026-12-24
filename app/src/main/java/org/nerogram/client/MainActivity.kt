@@ -78,7 +78,8 @@ class MainActivity : Activity() {
     private var update: (Screen) -> Unit = {}
     private var rendered: Screen? = null
     private var unregisterBack: (() -> Unit)? = null
-    private var dialog: AlertDialog? = null
+    private var dialog: android.app.Dialog? = null
+    private var closeSettings: (() -> Unit)? = null
 
     // Never retain a picker result or a copy job across Activity instances.
     private data class Pick(val chat: Long, val kind: MediaKind, val request: Int)
@@ -92,6 +93,7 @@ class MainActivity : Activity() {
     private class Memory(val account: Int) {
         val drafts = mutableMapOf<Long, String>()
         var pending: Pending? = null
+        var settingsTitle: String? = null
         var listAnchor: Pair<Long, Int>? = null
     }
     private lateinit var memory: Memory
@@ -164,6 +166,7 @@ class MainActivity : Activity() {
     }
 
     private fun goBack() {
+        closeSettings?.let { it(); return }
         cancelPick()
         hideKeyboard()
         if (page?.auth?.canEditPhone == true) {
@@ -235,6 +238,8 @@ class MainActivity : Activity() {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
                 unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
             }
+            closeSettings = null
+            if (key.panel != Panel.SETTINGS) memory.settingsTitle = null
             val from = page
             page = key
             root.removeAllViews()
@@ -598,7 +603,7 @@ class MainActivity : Activity() {
         setBackgroundColor(toolbarColor)
         pad(4, 0)
         root.addView(this, fill, dp(56))
-        if (back) addView(tool(android.R.drawable.ic_menu_revert, ui("返回")) { goBack() })
+        if (back) addView(tool(R.drawable.ic_menu_revert, ui("返回")) { goBack() })
     }
 
     private fun tool(icon: Int, description: String, click: () -> Unit) = ImageButton(this).apply {
@@ -678,14 +683,16 @@ class MainActivity : Activity() {
     }
 
     private fun settings(account: Int) {
-        panelBar(ui("设置"))
+        val heading = label(ui("设置"), 20, Color.WHITE, true).apply { pad(12, 0) }
+        toolbar().addView(heading, flex())
         val headerColor = toolbarColor
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
         val body = column()
-        root.addView(ScrollView(this).apply {
+        val scroll = ScrollView(this).apply {
             setBackgroundColor(if (dark) sky else 0xfff0f0f0.toInt())
             addView(body, fill, wrap)
-        }, weight())
+        }
+        root.addView(scroll, weight())
 
         val avatar = Avatar(28)
         val name = label("", 20, Color.WHITE, true).line()
@@ -753,12 +760,12 @@ class MainActivity : Activity() {
         }
 
         section("个人资料")
-        val changePhoto = row(android.R.drawable.ic_menu_camera, "更换头像") {
+        val changePhoto = row(R.drawable.ic_menu_camera, "更换头像") {
             if (pick == null) chooseFile(0L, MediaKind.PHOTO)
         }
         divider()
         val username = value()
-        val editUsername = row(android.R.drawable.ic_menu_myplaces, "用户名", username) {
+        val editUsername = row(R.drawable.ic_menu_myplaces, "用户名", username) {
             val field = input("5–32 位字母、数字或下划线").apply {
                 setSingleLine()
                 setText(client.state.value.profile?.username.orEmpty())
@@ -774,10 +781,10 @@ class MainActivity : Activity() {
         }
         divider()
         val displayName = value()
-        val rename = row(android.R.drawable.ic_menu_edit, "编辑姓名", displayName) { editProfile(true) }
+        val rename = row(R.drawable.ic_menu_edit, "编辑姓名", displayName) { editProfile(true) }
         divider()
         val bio = value()
-        val editBio = row(android.R.drawable.ic_menu_info_details, "个人简介", bio) { editProfile(false) }
+        val editBio = row(R.drawable.ic_menu_info_details, "个人简介", bio) { editProfile(false) }
         divider()
         val accountList = column().apply { visibility = View.GONE; setBackgroundColor(white) }
         val accountValue = value(ui("展开"))
@@ -786,7 +793,7 @@ class MainActivity : Activity() {
             accountList.removeAllViews()
             accountList.addView(accountMenu(account, shownAccounts.orEmpty()), fill, wrap)
         }
-        row(android.R.drawable.ic_menu_myplaces, "切换或添加账号", accountValue) {
+        row(R.drawable.ic_menu_myplaces, "切换或添加账号", accountValue) {
             if (accountList.visibility == View.VISIBLE) {
                 accountList.visibility = View.GONE
                 accountValue.text = ui("展开")
@@ -800,21 +807,35 @@ class MainActivity : Activity() {
 
         val accountSettings = AccountSettings(this, client, account) { dialog = it }
         section("设置")
-        fun category(icon: Int, title: String) {
+        val sections = mutableMapOf<String, () -> Unit>()
+        fun category(icon: Int, title: String, onOpen: () -> Unit = {}) {
             container = body
-            val group = column().apply { visibility = View.GONE }
-            val arrow = value("›")
-            row(icon, title, arrow) {
-                val expand = group.visibility != View.VISIBLE
-                if (motionEnabled()) android.transition.TransitionManager.beginDelayedTransition(body,
-                    android.transition.AutoTransition().apply { duration = 75; interpolator = easing })
-                group.visibility = if (expand) View.VISIBLE else View.GONE
-                arrow.animate().rotation(if (expand) 90f else 0f).setDuration(if (motionEnabled()) 160L else 0L).start()
+            val group = column()
+            val open = {
+                val position = scroll.scrollY
+                memory.settingsTitle = title
+                heading.text = ui(title)
+                scroll.removeAllViews()
+                scroll.addView(group, fill, wrap)
+                scroll.scrollTo(0, 0)
+                group.enter(x = 24)
+                closeSettings = {
+                    closeSettings = null
+                    memory.settingsTitle = null
+                    heading.text = ui("设置")
+                    scroll.removeAllViews()
+                    scroll.addView(body, fill, wrap)
+                    body.enter(x = -24)
+                    scroll.post { if (body.parent === scroll) scroll.scrollTo(0, position) }
+                }
+                onOpen()
             }
-            body.addView(group, fill, wrap)
+            sections[title] = open
+            row(icon, title, value("›"), click = open)
+            divider()
             container = group
         }
-        category(android.R.drawable.ic_dialog_email, "聊天")
+        category(R.drawable.ic_dialog_email, "聊天")
         fun choice(icon: Int, key: String, title: String, items: Array<String>) {
             val index = if (key == "size") fontIndex else appearance.getInt(key, 0).coerceIn(items.indices)
             val labels = items.map { ui(it) }.toTypedArray()
@@ -830,11 +851,11 @@ class MainActivity : Activity() {
             }
             divider()
         }
-        choice(android.R.drawable.ic_menu_day, "theme", "主题", arrayOf("跟随系统", "浅色", "深色"))
-        choice(android.R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
-        choice(android.R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
-        choice(android.R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
-        choice(android.R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
+        choice(R.drawable.ic_menu_day, "theme", "主题", arrayOf("跟随系统", "浅色", "深色"))
+        choice(R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
+        choice(R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
+        choice(R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
+        choice(R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
         fun toggle(icon: Int, title: String): MaterialSwitch {
             val control = MaterialSwitch(this).apply {
                 isClickable = false
@@ -852,9 +873,9 @@ class MainActivity : Activity() {
             }
             return control
         }
-        val previews = toggle(android.R.drawable.ic_dialog_email, "聊天列表显示消息预览")
+        val previews = toggle(R.drawable.ic_dialog_email, "聊天列表显示消息预览")
         divider()
-        val timestamps = toggle(android.R.drawable.ic_menu_recent_history, "会话气泡显示时间")
+        val timestamps = toggle(R.drawable.ic_menu_recent_history, "会话气泡显示时间")
         var binding = false
         val save = CompoundButton.OnCheckedChangeListener { _, _ ->
             if (!binding) client.preferences(previews.isChecked, timestamps.isChecked)
@@ -868,67 +889,86 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, checked -> appearance.edit().putBoolean(key, checked).apply() }
             }
         }
-        container = body
+        category(R.drawable.ic_lock_lock, "隐私与安全")
+        accountSettings.privacyLabels.forEachIndexed { i, title ->
+            row(R.drawable.ic_lock_lock, title, value("›")) { accountSettings.privacy(i) }
+            divider()
+        }
+        category(R.drawable.ic_dialog_info, "通知")
+        row(R.drawable.ic_menu_manage, "私聊、群组和频道", value("›")) { accountSettings.notifications() }
         divider()
-        row(android.R.drawable.ic_lock_lock, "隐私与安全", value("›")) { accountSettings.privacy() }
+        localToggle(R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
+        category(R.drawable.ic_menu_save, "数据与存储") { client.storage(false) }
+        localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
         divider()
-        category(android.R.drawable.ic_dialog_info, "通知")
-        row(android.R.drawable.ic_menu_manage, "私聊、群组和频道", value("›")) { accountSettings.notifications() }
-        divider()
-        localToggle(android.R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
-        category(android.R.drawable.ic_menu_save, "数据与存储")
-        localToggle(android.R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
+        val limits = listOf(0, 256, 512, 1024, 2048, 5120, 10240)
+        val limitLabels = limits.map { when {
+            it == 0 -> ui("不限制")
+            it < 1024 -> "$it MiB"
+            else -> "${it / 1024} GiB"
+        } }.toTypedArray()
+        val key = "cacheLimit-$account"
+        var currentLimit = limits.indexOf(accountPrefs.getInt(key, 0)).coerceAtLeast(0)
+        val limitValue = value(limitLabels[currentLimit])
+        row(R.drawable.ic_menu_save, "缓存上限", limitValue) {
+            dialog = MaterialAlertDialogBuilder(this).setTitle(ui("缓存上限"))
+                .setSingleChoiceItems(limitLabels, currentLimit) { picker, index ->
+                    picker.dismiss()
+                    fun applyLimit() {
+                        currentLimit = index
+                        limitValue.text = limitLabels[index]
+                        accountPrefs.edit().putInt(key, limits[index]).apply()
+                        client.cacheLimit(account, limits[index])
+                    }
+                    if (index == 0) applyLimit()
+                    else if (index != currentLimit) confirm(ui("缓存上限"),
+                        ui("超出上限时自动清理较旧的下载缓存，不删除聊天记录。最近使用的文件可能暂时保留。"), ui("确认")) { applyLimit() }
+                }.setNegativeButton(ui("取消"), null).show()
+        }
         divider()
         val cache = value()
-        row(android.R.drawable.ic_popup_sync, "刷新缓存用量", cache) { client.storage(false) }
+        row(R.drawable.ic_popup_sync, "刷新缓存用量", cache) { client.storage(false) }
         divider()
-        row(android.R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
+        row(R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
             confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
         }
 
-        container = body
-        divider()
-        row(android.R.drawable.ic_menu_agenda, "聊天文件夹", value("›")) { accountSettings.folders() }
-        divider()
+        category(R.drawable.ic_menu_agenda, "聊天文件夹")
+        row(R.drawable.ic_menu_add, "新建文件夹") { accountSettings.folder(null) }
+        val folderRows = column()
+        container.addView(folderRows, fill, wrap)
+        var shownFolders = emptyList<ChatFolder>()
+        category(R.drawable.ic_menu_manage, "设备") { client.devices() }
         val deviceValue = value()
         val devices = column()
         val deviceStatus = label("", 14, muted).apply { pad(16, 8) }
-        var deviceDialog: AlertDialog? = null
+        deviceStatus.setBackgroundColor(white)
         val deviceContent = column().apply {
             addView(deviceStatus, fill, wrap)
             addView(devices, fill, wrap)
         }
-        val refresh = row(android.R.drawable.ic_menu_manage, "设备", deviceValue) {
-            (deviceContent.parent as? ViewGroup)?.removeView(deviceContent)
-            val scroll = ScrollView(this).apply { addView(deviceContent, fill, wrap) }
-            val sheet = MaterialAlertDialogBuilder(this).setTitle(ui("登录设备")).setView(scroll)
-                .setNegativeButton(ui("关闭"), null).setNeutralButton(ui("刷新"), null).show()
-            dialog = sheet
-            deviceDialog = sheet
-            sheet.setOnDismissListener {
-                scroll.removeView(deviceContent)
-                if (deviceDialog === sheet) deviceDialog = null
-                if (dialog === sheet) dialog = null
-            }
-            sheet.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { client.devices() }
-            client.devices()
-        }
+        val refresh = row(R.drawable.ic_popup_sync, "刷新", deviceValue) { client.devices() }
+        deviceContent.setBackgroundColor(white)
+        container.addView(deviceContent, fill, wrap)
         var displayed: List<Device>? = null
         val exits = mutableListOf<View>()
-        divider()
-        val power = toggle(android.R.drawable.ic_lock_idle_low_battery, "省电")
+        category(R.drawable.ic_lock_idle_low_battery, "省电")
+        val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")
         power.isChecked = appearance.getBoolean("power", false)
         power.setOnCheckedChangeListener { _, enabled ->
             appearance.edit().putBoolean("power", enabled).apply()
             (application as NeroApp).notices.powerSaving = enabled
         }
         divider()
-        choice(android.R.drawable.ic_menu_sort_alphabetically, "language", "语言", arrayOf("简体中文", "English", "跟随系统"))
+        category(R.drawable.ic_menu_sort_alphabetically, "语言")
+        choice(R.drawable.ic_menu_sort_alphabetically, "language", "语言", arrayOf("简体中文", "English", "跟随系统"))
+        container = body
         section("账号")
-        row(android.R.drawable.ic_lock_power_off, "注销", destructive = true) {
+        row(R.drawable.ic_lock_power_off, "注销", destructive = true) {
             confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
         }
         body.addView(Space(this), fill, dp(16))
+        sections[memory.settingsTitle]?.invoke()
 
         update = { s ->
             val me = s.profile
@@ -964,7 +1004,18 @@ class MainActivity : Activity() {
                 s.devices == null -> ui("查看")
                 else -> "${s.devices.size} 台"
             }
-            deviceDialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.available(!s.loadingDevices)
+            if (shownFolders != s.folders) {
+                shownFolders = s.folders
+                folderRows.removeAllViews()
+                container = folderRows
+                for (folder in s.folders.filter { it.id != 0 }) {
+                    divider()
+                    row(R.drawable.ic_menu_agenda, "", value("›")) { accountSettings.folder(folder) }.apply {
+                        (getChildAt(1) as TextView).text = folder.title
+                    }
+                }
+                container = body
+            }
             deviceStatus.text = when {
                 s.loadingDevices -> "正在处理…"
                 !s.error.isNullOrBlank() -> s.error
@@ -986,7 +1037,6 @@ class MainActivity : Activity() {
                     }
                     if (!device.current) {
                         val exit = action(ui("退出此设备")) {
-                            deviceDialog?.dismiss()
                             confirm("退出 $model？", ui("该设备需要重新登录。不会退出当前设备。"), ui("退出")) { client.terminate(device) }
                         }
                         exits.add(exit)
@@ -1061,7 +1111,7 @@ class MainActivity : Activity() {
         if (query != null) searchBar(query) else {
             val header = toolbar(false)
             header.addView(label(ui("消息"), 20, Color.WHITE, true).apply { pad(16, 0) }, flex())
-            header.addView(tool(android.R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
+            header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
         }
         var previews = false
         val rows = Rows<Chat>({ it.id }) { chat, recycled ->
@@ -1071,7 +1121,7 @@ class MainActivity : Activity() {
             row
         }
         val list = listView()
-        val tabs = LinearLayout(this)
+        val tabs = LinearLayout(this).apply { pad(8, 9); clipChildren = false; clipToPadding = false }
         val strip = HorizontalScrollView(this).apply {
             setBackgroundColor(toolbarColor)
             isHorizontalScrollBarEnabled = false
@@ -1120,10 +1170,58 @@ class MainActivity : Activity() {
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
         root.addView(empty, fill, wrap)
         if (search) root.addView(list, weight()) else {
-            val layer = FrameLayout(this)
+            val layer = object : FrameLayout(this) {
+                private var x0 = 0f
+                private var y0 = 0f
+                private var dragging = false
+                private var tracking = false
+                private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+                    when (e.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            x0 = e.x; y0 = e.y
+                            tracking = folders.size > 1
+                            dragging = false
+                        }
+                        android.view.MotionEvent.ACTION_POINTER_DOWN -> tracking = false
+                        android.view.MotionEvent.ACTION_MOVE -> if (tracking) {
+                            val dx = kotlin.math.abs(e.x - x0)
+                            val dy = kotlin.math.abs(e.y - y0)
+                            if (dy > slop && dy >= dx) tracking = false
+                            if (dx > slop * 1.5f && dx > dy * 1.6f) {
+                                dragging = true
+                                list.animate().cancel()
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+                    if (!dragging) return super.onTouchEvent(e)
+                    val dx = e.x - x0
+                    val index = folders.indexOfFirst { it.id == folder }
+                    val next = folders.getOrNull(index + if (dx < 0) 1 else -1)
+                    when (e.actionMasked) {
+                        android.view.MotionEvent.ACTION_MOVE -> if (motionEnabled()) {
+                            list.translationX = dx * if (next == null) 0.09f else 0.32f
+                            list.alpha = 1f - (kotlin.math.abs(dx) / width.coerceAtLeast(1)).coerceAtMost(0.28f)
+                        }
+                        android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL,
+                        android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                            dragging = false
+                            list.animate().translationX(0f).alpha(1f).setInterpolator(easing)
+                                .setDuration(if (motionEnabled()) 170L else 0L).start()
+                            if (e.actionMasked == android.view.MotionEvent.ACTION_UP && index >= 0 && next != null &&
+                                kotlin.math.abs(dx) >= minOf(dp(72).toFloat(), width * 0.17f)) client.selectFolder(next.id)
+                        }
+                    }
+                    return true
+                }
+            }
             layer.addView(list, fill, fill)
             list.setPadding(0, 0, 0, dp(76))
-            val compose = tool(android.R.drawable.ic_menu_edit, ui("发起聊天")) { client.showPanel(Panel.CONTACTS) }
+            val compose = tool(R.drawable.ic_menu_edit, ui("发起聊天")) { client.showPanel(Panel.CONTACTS) }
             composeButton = compose
             compose.background = round(toolbarColor, 28)
             compose.elevation = dp(4).toFloat()
@@ -1157,15 +1255,28 @@ class MainActivity : Activity() {
                     tabs.removeAllViews()
                     for (item in folders) {
                         val active = item.id == folder
-                        val tab = label(if (item.id == 0) ui("全部") else item.title, 15, Color.WHITE, active).apply {
-                            pad(16, 10)
+                        val tab = label(if (item.id == 0) ui("全部") else item.title, 15,
+                            if (active) 0xff173755.toInt() else Color.WHITE, active).apply {
+                            pad(17, 9)
+                            gravity = Gravity.CENTER
                             isSelected = active
-                            alpha = if (active) 1f else 0.72f
-                            if (active) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                            background = round(if (active) 0xffe0efff.toInt() else 0x19ffffff, 10).apply {
+                                if (!active) setStroke(dp(1), 0x40ffffff)
+                            }
+                            elevation = if (active) dp(5).toFloat() else 0f
+                            if (active && switched && motionEnabled()) {
+                                scaleX = 0.95f; scaleY = 0.95f
+                                animate().scaleX(1f).scaleY(1f).setDuration(190).setInterpolator(easing).start()
+                            }
                             setOnClickListener { if (active) list.setSelection(0) else client.selectFolder(item.id) }
                         }
-                        tabs.addView(tab)
-                        if (active) tab.post { strip.smoothScrollTo(tab.left - (strip.width - tab.width) / 2, 0) }
+                        tabs.addView(tab, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4); marginEnd = dp(4) })
+                        if (active) tab.post {
+                            if (tab.parent === tabs) {
+                                val x = tab.left - (strip.width - tab.width) / 2
+                                if (motionEnabled()) strip.smoothScrollTo(x, 0) else strip.scrollTo(x, 0)
+                            }
+                        }
                     }
                 }
             }
@@ -1185,14 +1296,27 @@ class MainActivity : Activity() {
         0xff43966d.toInt(), 0xff31939e.toInt(), 0xff4789c4.toInt(), 0xffc35589.toInt())
     private val pictures by lazy { Pictures(client) }
     private fun viewImage(file: Int, title: String) {
-        val image = pictures.Picture(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        val frame = FrameLayout(this).apply {
+        val viewer = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        val image = pictures.Picture(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(image, fill, resources.displayMetrics.heightPixels * 2 / 3)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = title
+            setOnClickListener { viewer.dismiss() }
         }
-        image.bind(file, 2048) { Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show() }
-        dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(frame)
-            .setNegativeButton(ui("关闭"), null).show()
+        if (client.state.value.selected?.kind == ChatKind.SECRET) viewer.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        viewer.setContentView(image, ViewGroup.LayoutParams(fill, fill))
+        if (!motionEnabled()) viewer.window?.setWindowAnimations(0)
+        viewer.setOnDismissListener { if (dialog === viewer) dialog = null }
+        dialog = viewer
+        viewer.show()
+        if (Build.VERSION.SDK_INT >= 30) viewer.window?.insetsController?.apply {
+            systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsets.Type.systemBars())
+        }
+        image.bind(file, 2048) {
+            viewer.dismiss()
+            Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
+        }
     }
 
     private inner class Avatar(size: Int) : FrameLayout(this@MainActivity) {
@@ -1528,12 +1652,12 @@ class MainActivity : Activity() {
             setText(memory.drafts[id].orEmpty())
             setSelection(length())
         }
-        val attach = tool(android.R.drawable.ic_menu_add, ui("发送附件或收藏贴纸")) { attachments(id) }.apply {
+        val attach = tool(R.drawable.ic_menu_add, ui("发送附件或收藏贴纸")) { attachments(id) }.apply {
             setColorFilter(subtle)
         }
         composer.addView(attach)
         composer.addView(field, flex())
-        val send = tool(android.R.drawable.ic_menu_send, ui("发送")) {
+        val send = tool(R.drawable.ic_menu_send, ui("发送")) {
             val s = client.state.value
             val text = field.text.toString()
             if (canSend(id) && pick == null && text.isNotBlank()) {
@@ -1670,6 +1794,7 @@ class MainActivity : Activity() {
             m.attachment?.let { a ->
                 val state = when {
                     a.kind == MediaKind.PHOTO -> ui("查看大图")
+                    a.kind == MediaKind.VIDEO && !a.downloading -> ui("播放")
                     a.path.isNotBlank() && a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) -> ui("播放")
                     a.path.isNotBlank() -> ui("打开")
                     a.downloading -> ui("下载中…")
@@ -1686,12 +1811,18 @@ class MainActivity : Activity() {
                 media.text = "${a.name.ifBlank { description }}$duration · $state"
                 media.setOnClickListener {
                     if (a.kind == MediaKind.PHOTO) viewImage(a.fileId, ui("图片"))
+                    else if (a.kind == MediaKind.VIDEO) collection?.let {
+                        playVideo(this@MainActivity, client, it, chatId, m)
+                    }
                     else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
                     else if (!a.downloading) client.download(a.fileId)
                 }
             }
             body.visibility = if (m.text.isEmpty()) View.GONE else View.VISIBLE
-            body.text = m.text
+            body.bindLinks(m)
+            if (m.attachment?.kind == MediaKind.VIDEO && m.links.isEmpty() && m.text == "[视频]") {
+                body.visibility = View.GONE
+            }
             stamp.text = if (timestamps) {
                 (DateFormat.format("MM/dd HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
             } else m.status

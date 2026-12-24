@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <application android:name=".NeroApp" android:label="nerogram" android:icon="@drawable/nero_cat"
+    <application android:name=".NeroApp" android:label="nerogram"
+        android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@style/Theme.Nerogram">
         <provider android:name=".MediaProvider" android:authorities="${applicationId}.tdmedia"

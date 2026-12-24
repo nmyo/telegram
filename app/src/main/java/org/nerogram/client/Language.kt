@@ -12,6 +12,9 @@ internal fun Context.ui(text: String): String {
     if (!english) return text
     return when (text) {
         "回到最新消息" -> "Jump to latest message"
+        "缓存上限" -> "Cache limit"
+        "不限制" -> "Unlimited"
+        "超出上限时自动清理较旧的下载缓存，不删除聊天记录。最近使用的文件可能暂时保留。" -> "Older downloads are cleared automatically above this limit. Messages are kept. Recent files may be retained temporarily."
         "语言" -> "Language"
         "简体中文" -> "Simplified Chinese"
         "账号" -> "Account"

@@ -25,10 +25,10 @@ internal class AccountSettings(private val host: Activity, private val client: C
     private fun pick(title: String, labels: List<String>, choice: (Int) -> Unit) {
         show(dialog(title).setItems(labels.map { host.ui(it) }.toTypedArray()) { _, i -> choice(i) }.show())
     }
-    fun privacy() {
+    val privacyLabels = listOf("手机号码", "最后上线时间", "个人头像", "通话", "群组邀请", "个人简介")
+    fun privacy(i: Int) {
         val settings = listOf("ShowPhoneNumber", "ShowStatus", "ShowProfilePhoto", "AllowCalls", "AllowChatInvites", "ShowBio")
-        val labels = listOf("手机号码", "最后上线时间", "个人头像", "通话", "群组邀请", "个人简介")
-        pick("隐私与安全", labels) { i ->
+        val labels = privacyLabels
             val setting = td("userPrivacySetting" + settings[i])
             send(td("getUserPrivacySettingRules", "setting" to setting)) { current ->
                 val rules = current.optJSONArray("rules") ?: return@send
@@ -51,7 +51,6 @@ internal class AccountSettings(private val host: Activity, private val client: C
                         }.show())
                 }.show())
             }
-        }
     }
     fun notifications() {
         val types = listOf("PrivateChats", "GroupChats", "ChannelChats")
@@ -71,12 +70,9 @@ internal class AccountSettings(private val host: Activity, private val client: C
             }
         }
     }
-    fun folders() {
-        val folders = client.state.value.folders.filter { it.id != 0 }
-        show(dialog("聊天文件夹").setItems((listOf(host.ui("新建文件夹")) + folders.map { it.title }).toTypedArray()) { _, i ->
-            if (i == 0) edit(null, td("chatFolder", "color_id" to -1, "exclude_archived" to true))
+    fun folder(folder: ChatFolder?) {
+            if (folder == null) edit(null, td("chatFolder", "color_id" to -1, "exclude_archived" to true))
             else {
-                val folder = folders[i - 1]
                 pick(folder.title, listOf("编辑", "删除")) { action ->
                     if (action == 0) send(td("getChatFolder", "chat_folder_id" to folder.id)) { edit(folder, it) }
                     else show(dialog("删除文件夹？").setMessage(folder.title)
@@ -85,7 +81,6 @@ internal class AccountSettings(private val host: Activity, private val client: C
                         }.show())
                 }
             }
-        }.show())
     }
     private fun edit(info: ChatFolder?, folder: JSONObject) {
         if (folder.type != "chatFolder") return

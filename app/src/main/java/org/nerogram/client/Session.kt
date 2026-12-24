@@ -135,13 +135,34 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    private var limitBytes = 0L
+    private var nextTrim = 0L
+    private var trimming = false
+    fun cacheLimit(account: Int, mib: Int) {
+        if (account != screen.account || mib !in listOf(0, 256, 512, 1024, 2048, 5120, 10240)) return
+        limitBytes = mib * 1024L * 1024L
+        nextTrim = 0L
+    }
+    fun trimCache() {
+        if (limitBytes == 0L || trimming || screen.auth != Auth.READY || loggingOut || nextAccount != null) return
+        val now = System.nanoTime()
+        if (nextTrim != 0L && now - nextTrim < 0L) return
+        nextTrim = now + 900_000_000_000L
+        trimming = true
+        request(optimize(limitBytes)) { result ->
+            trimming = false
+            if (inSettings() && result.type == "storageStatistics") screen = screen.copy(cacheBytes = result.optLong("size"))
+        }
+    }
+    private fun optimize(bytes: Long) = td("optimizeStorage",
+        "size" to bytes, "ttl" to Int.MAX_VALUE, "count" to Int.MAX_VALUE, "immunity_delay" to if (bytes == 0L) 0 else 300,
+        "file_types" to JSONArray(listOf("Photo", "Video", "Document", "VoiceNote", "Audio", "Animation")
+            .map { td("fileType$it") }), "return_deleted_file_statistics" to false, "chat_limit" to 0)
+
     fun storage(clear: Boolean) {
         if (screen.auth != Auth.READY || screen.panel != Panel.SETTINGS) return
         val page = generation
-        val query = if (!clear) td("getStorageStatistics", "chat_limit" to 0) else td("optimizeStorage",
-            "size" to 0, "ttl" to 0, "count" to 0, "immunity_delay" to 0,
-            "file_types" to JSONArray(listOf("Photo", "Video", "Document", "VoiceNote", "Audio", "Animation")
-                .map { td("fileType$it") }), "return_deleted_file_statistics" to false, "chat_limit" to 0)
+        val query = if (!clear) td("getStorageStatistics", "chat_limit" to 0) else optimize(0L)
         request(query) { result ->
             if (generation != page) return@request
             screen = screen.copy(cacheBytes = if (result.type == "storageStatistics") result.optLong("size") else null,

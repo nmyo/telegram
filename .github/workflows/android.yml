@@ -205,8 +205,26 @@ jobs:
           sudo chown "$(id -u)" /dev/kvm
           sudo chmod u+rw /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
-          sdkmanager 'emulator' 'platform-tools' "$image"
-          echo no | avdmanager create avd -n check -k "$image" --device pixel_6
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk_root"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager=$(command -v sdkmanager)
+          elif [[ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          else
+            cli_dir=$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXXXX")
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$cli_dir/tools.zip" \
+              https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $cli_dir/tools.zip" | sha256sum --check
+            unzip -q "$cli_dir/tools.zip" -d "$cli_dir"
+            sdkmanager="$cli_dir/cmdline-tools/bin/sdkmanager"
+          fi
+          # Ignore yes receiving SIGPIPE once sdkmanager finishes reading.
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses) >/dev/null
+          "$sdkmanager" --sdk_root="$sdk_root" 'emulator' 'platform-tools' "$image"
+          export ANDROID_HOME="$sdk_root" PATH="$sdk_root/platform-tools:$PATH"
+          echo no | "$(dirname "$sdkmanager")/avdmanager" create avd -n check -k "$image" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell getprop ro.product.cpu.abilist | grep arm64-v8a

@@ -59,6 +59,13 @@ private fun Attachment.updated(file: JSONObject): Attachment {
         downloading = local.optBoolean("is_downloading_active"))
 }
 
+internal fun Screen.playableVideo(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
+    if (auth != Auth.READY || account != expectedAccount || selected?.id != chatId ||
+        selected.kind == ChatKind.SECRET) return null
+    return messages.firstOrNull { it.id == messageId && it.shareable }?.attachment
+        ?.takeIf { it.kind == MediaKind.VIDEO && it.fileId > 0 }
+}
+
 internal fun Screen.updateFile(file: JSONObject): Screen {
     val id = file.optInt("id")
     if (messages.none { it.attachment?.fileId == id }) return this

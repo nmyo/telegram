@@ -19,7 +19,9 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val kind: ChatKind = ChatKind.PRIVATE, val pinned: Boolean = false, val supergroup: Boolean = false,
     val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null)
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
-    val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "")
+    val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
+    val links: List<MessageLink> = emptyList())
+data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false)
 data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long)
 data class ChatFolder(val id: Int, val title: String)
 data class Screen(
@@ -94,6 +96,7 @@ interface Client {
     fun changeUsername(name: String)
     fun changeAvatar(path: String)
     fun changeBio(bio: String)
+    fun cacheLimit(account: Int, mib: Int)
     fun storage(clear: Boolean)
     fun logout()
 }
