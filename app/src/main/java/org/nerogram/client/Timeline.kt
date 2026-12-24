@@ -74,7 +74,7 @@ internal class Timeline {
         val username = user.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
         val name = (user.optString("first_name") + " " + user.optString("last_name")).trim()
         val person = Person(user.getLong("id"), name.ifBlank { username.ifBlank { "未知用户" } }, username, rank = user.optJSONObject("status").rank(),
-            avatar = user.optJSONObject("profile_photo").portrait())
+            avatar = user.optJSONObject("profile_photo").portrait(), isBot = user.optJSONObject("type")?.type == "userTypeBot")
         users[person.id] = person
         return person
     }
@@ -95,7 +95,12 @@ internal class Timeline {
         return Chat(key, c.getString("title"), if (kind == ChatKind.SECRET) "" else c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
             kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup",
             secretId, secrets[secretId] ?: SecretState.PENDING, c.optJSONObject("last_message")?.optInt("date") ?: 0,
-            c.optJSONObject("photo").portrait())
+            c.optJSONObject("photo").portrait(), when (type?.type) {
+                "chatTypePrivate" -> type.optLong("user_id")
+                "chatTypeBasicGroup" -> type.optLong("basic_group_id")
+                "chatTypeSupergroup" -> type.optLong("supergroup_id")
+                else -> 0L
+            })
     }
 
     private fun JSONObject.mainPosition(): JSONObject? {

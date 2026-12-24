@@ -3,7 +3,7 @@ package org.nerogram.client
 import kotlinx.coroutines.flow.StateFlow
 
 enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS }
-data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null)
+data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false)
 enum class Auth { STARTING, PHONE, CODE, EMAIL, EMAIL_CODE, PASSWORD, READY, UNSUPPORTED, CLOSED }
 internal val Auth.canEditPhone get() = this == Auth.CODE || this == Auth.EMAIL_CODE || this == Auth.EMAIL || this == Auth.PASSWORD
 internal val Screen.loginPage get() = if (editingPhone) Auth.PHONE else auth
@@ -17,7 +17,9 @@ enum class ChatKind { PRIVATE, GROUP, CHANNEL, SECRET }
 enum class SecretState { PENDING, READY, CLOSED }
 data class Chat(val id: Long, val title: String, val preview: String, val unread: Int, val order: Long,
     val kind: ChatKind = ChatKind.PRIVATE, val pinned: Boolean = false, val supergroup: Boolean = false,
-    val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null)
+    val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null,
+    val peerId: Long = 0)
+data class BotCommand(val text: String, val description: String)
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
     val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false)
@@ -98,6 +100,8 @@ data class Screen(
     val error: String? = null,
     val chats: List<Chat> = emptyList(),
     val selected: Chat? = null,
+    val conversationId: Long = 0,
+    val botCommands: List<BotCommand> = emptyList(),
     val messages: List<Message> = emptyList(), // oldest first
     val loadingHistory: Boolean = false,
     val hasOlder: Boolean = true,
@@ -121,6 +125,7 @@ interface Client {
     fun selectFolder(id: Int)
     fun open(chat: Chat)
     fun openMention(chatId: Long, link: MessageLink)
+    fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String)
     fun back()
     fun loadOlder()
     fun send(text: String)

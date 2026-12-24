@@ -90,6 +90,15 @@ internal fun Screen.playableMedia(expectedAccount: Int, chatId: Long, messageId:
         ?.takeIf { it.kind in setOf(MediaKind.AUDIO, MediaKind.VOICE, MediaKind.VIDEO) && it.fileId > 0 }
 }
 
+internal fun Screen.adjacentVideo(key: PlaybackKey, next: Boolean): Message? {
+    if (!key.valid(this) || playableMedia(key.account, key.chat, key.message)?.kind != MediaKind.VIDEO) return null
+    val index = messages.indexOfFirst { it.id == key.message }
+    val range = if (next) index + 1 until messages.size else index - 1 downTo 0
+    return range.asSequence().map { messages[it] }.firstOrNull {
+        it.shareable && it.attachment?.kind == MediaKind.VIDEO && it.attachment.fileId > 0
+    }
+}
+
 internal fun Screen.updateFile(file: JSONObject): Screen {
     val id = file.optInt("id")
     if (messages.none { it.attachment?.fileId == id }) return this

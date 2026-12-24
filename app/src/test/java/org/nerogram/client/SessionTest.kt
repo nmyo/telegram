@@ -28,6 +28,81 @@ class SessionTest {
         assertEquals("", msg.copy(text = "[图片]").bubbleContent().text)
     }
 
+    @Test fun commandsRespectUtf16CaptionsCodeAndUrls() {
+        val text = "😀:/start /help@TestBot https://example.org/path /code /pre /hidden /bad/path /oops@"
+        fun entity(token: String, kind: String) = td("textEntity", "offset" to text.indexOf(token),
+            "length" to token.length, "type" to td("textEntityType$kind"))
+        val entities = JSONArray().put(entity("/start", "BotCommand")).put(entity("/code", "BotCommand"))
+            .put(entity("/code", "Code")).put(entity("/pre", "PreCode")).put(entity("/hidden", "TextUrl"))
+        val content = td("messagePhoto", "caption" to td("formattedText", "text" to text, "entities" to entities))
+        val body = "图片\n$text"
+        val links = content.messageLinks(body)
+        assertEquals(listOf("/start", "/help@TestBot", "https://example.org/path"), links.map { it.url })
+        assertEquals(listOf("/start", "/help@TestBot"), links.filter { it.isCommand }.map { body.substring(it.start, it.end) })
+    }
+
+    private fun commands(name: String) = JSONArray().put(td("botCommand", "command" to name, "description" to "说明"))
+
+    @Test fun privateCommandMenuAndTapsAreScopedAndPreserveDraft() {
+        auth("Ready")
+        client.receive(td("updateUser", "user" to td("user", "id" to 1, "type" to td("userTypeBot"))))
+        val chat = Timeline().readChat(td("chat", "id" to 1, "title" to "bot", "type" to td("chatTypePrivate", "user_id" to 1)))
+        client.open(chat)
+        val stale = wire.last { it.type == "getUserFullInfo" }
+        val previous = client.screen.conversationId
+        client.open(chat)
+        val info = td("userFullInfo", "bot_info" to td("botInfo", "commands" to commands("start")))
+        reply(stale, info)
+        assertTrue(client.screen.botCommands.isEmpty())
+        reply(wire.last { it.type == "getUserFullInfo" }, info)
+        assertEquals(listOf(BotCommand("/start", "说明")), client.screen.botCommands)
+        val page = client.screen.conversationId
+        val count = wire.size
+        client.sendCommand(1, previous, 1, "/start")
+        client.sendCommand(2, page, 1, "/start")
+        client.sendCommand(1, page, 2, "/start")
+        client.sendCommand(1, page, 1, "/start extra")
+        assertEquals(count, wire.size)
+        client.sendCommand(1, page, 1, "/start")
+        assertEquals("sendMessage", wire.last().type)
+        assertEquals("/start", wire.last().getJSONObject("input_message_content").getJSONObject("text").getString("text"))
+        reply(wire.last(), msg(2))
+        assertEquals(0L, client.screen.sentCount)
+        fun update(id: Long) = client.receive(td("updateUserFullInfo", "user_id" to id,
+            "user_full_info" to td("userFullInfo", "bot_info" to td("botInfo", "commands" to commands("help")))))
+        update(2)
+        assertEquals("/start", client.screen.botCommands.single().text)
+        update(1)
+        assertEquals("/help", client.screen.botCommands.single().text)
+        client.back()
+        assertTrue(client.screen.botCommands.isEmpty())
+    }
+
+    @Test fun groupCommandsUseBotHandlesAndRejectLateLookups() {
+        auth("Ready")
+        fun user(id: Int, name: String) = td("user", "id" to id, "usernames" to
+            td("usernames", "active_usernames" to JSONArray().put(name)))
+        client.receive(td("updateUser", "user" to user(7, "AlphaBot")))
+        fun bot(id: Int) = td("botCommands", "bot_user_id" to id, "commands" to commands("help"))
+        for (supergroup in listOf(false, true)) {
+            val key = if (supergroup) "supergroup_id" else "basic_group_id"
+            val kind = if (supergroup) "Supergroup" else "BasicGroup"
+            client.open(Timeline().readChat(td("chat", "id" to -2, "title" to "group",
+                "type" to td("chatType$kind", key to 42))))
+            val query = wire.last { it.type == "get${kind}FullInfo" }
+            assertEquals(42L, query.getLong(key))
+            reply(query, td(if (supergroup) "supergroupFullInfo" else "basicGroupFullInfo",
+                "bot_commands" to JSONArray().put(bot(7)).put(bot(8))))
+            assertEquals("/help@AlphaBot", client.screen.botCommands.single().text)
+            val lookup = wire.last()
+            assertEquals("getUser", lookup.type)
+            if (!supergroup) client.back()
+            reply(lookup, user(8, "BetaBot"))
+            if (!supergroup) assertTrue(client.screen.botCommands.isEmpty())
+            else assertEquals(listOf("/help@AlphaBot", "/help@BetaBot"), client.screen.botCommands.map { it.text })
+        }
+    }
+
     @Test fun internalMentionsRespectEntitiesAndNavigation() {
         val entities = JSONArray().put(linkEntity(0, 3).put("type", td("textEntityTypeMentionName", "user_id" to 55)))
             .put(linkEntity(4, 5).put("type", td("textEntityTypeMention")))
@@ -174,6 +249,20 @@ class SessionTest {
         assertEquals(5, screen.playableMedia(1, 7, 3)?.fileId)
         assertNull(screen.playableMedia(2, 7, 3))
         assertNull(screen.copy(messages = listOf(voice.copy(shareable = false))).playableMedia(1, 7, 3))
+    }
+
+    @Test fun swipeVideos() {
+        fun clip(id: Long) = Message(id, "", false, 1, shareable = true, attachment = Attachment(id.toInt(), MediaKind.VIDEO, ""))
+        val screen = Screen(auth = Auth.READY, selected = Chat(7, "", "", 0, 0), messages = listOf(
+            clip(1), clip(2).copy(shareable = false), clip(3).copy(attachment = null), clip(4),
+            clip(5).copy(attachment = Attachment(5, MediaKind.AUDIO, "")), clip(6)))
+        val key = PlaybackKey(1, 7, 4, 4)
+        assertEquals(clip(6), screen.adjacentVideo(key, true))
+        assertEquals(clip(1), screen.adjacentVideo(key, false))
+        assertNull(screen.adjacentVideo(key.copy(account = 2), false))
+        assertNull(screen.adjacentVideo(key.copy(fileId = 9), true))
+        assertNull(screen.adjacentVideo(PlaybackKey(1, 7, 6, 6), true))
+        assertNull(screen.adjacentVideo(PlaybackKey(1, 7, 1, 1), false))
     }
 
     @Test fun audioDocumentsAndMusicAreVisible() {

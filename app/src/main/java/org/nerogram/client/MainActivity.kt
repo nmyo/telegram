@@ -71,7 +71,6 @@ class MainActivity : Activity() {
     private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
     private lateinit var root: LinearLayout
     private lateinit var error: TextView
-    private val playback = kotlinx.coroutines.SupervisorJob()
     private var collection: Job? = null
     private data class Page(val account: Int, val auth: Auth, val panel: Panel, val chat: Long?) {
         val canGoBack get() = auth.canEditPhone || auth == Auth.READY && (chat != null || panel != Panel.CHATS)
@@ -158,7 +157,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        playback.cancel()
         cancelPick()
         pictures.clear()
         unregisterBack?.invoke()
@@ -2014,6 +2012,11 @@ class MainActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
+    private fun sendCommand(id: Long, account: Int, conversationId: Long, command: String) {
+        if (canSend(id) && pick == null && copying == null)
+            client.sendCommand(account, conversationId, id, command)
+    }
+
     private fun conversation(id: Long) {
         val header = toolbar()
         val icon = Avatar(17)
@@ -2123,6 +2126,20 @@ class MainActivity : Activity() {
             setColorFilter(subtle)
         }
         composer.addView(attach)
+        val commands = action("命令") {
+            val state = client.state.value
+            val items = state.botCommands
+            if (canSend(id) && items.isNotEmpty()) {
+                val labels = items.map { listOf(it.text, it.description).filter(String::isNotBlank).joinToString("  ·  ") }
+                dialog = MaterialAlertDialogBuilder(this).setTitle(ui("机器人命令"))
+                    .setItems(labels.toTypedArray()) { _, index ->
+                        val item = items[index]
+                        if (item in client.state.value.botCommands)
+                            sendCommand(id, state.account, state.conversationId, item.text)
+                    }.setNegativeButton(ui("取消"), null).show()
+            }
+        }
+        composer.addView(commands)
         composer.addView(field, flex())
         val send = tool(R.drawable.ic_menu_send, ui("发送")) {
             val s = client.state.value
@@ -2169,6 +2186,8 @@ class MainActivity : Activity() {
             }
             empty.text = if (s.loadingHistory) ui("正在读取消息…") else ui("打个招呼吧  ฅ^•ﻌ•^ฅ")
             if (id !in memory.drafts && field.length() > 0) field.text.clear()
+            commands.visibility = if (s.botCommands.isEmpty()) View.GONE else View.VISIBLE
+            commands.available(!s.sending && copying == null)
             attach.available(!s.sending && copying == null)
             attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("发送附件或收藏贴纸")
             send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
@@ -2387,7 +2406,7 @@ class MainActivity : Activity() {
                 } else duration.trim().ifBlank { description }
                 media.setOnClickListener {
                     if (!file) collection?.let {
-                        playMedia(this@MainActivity, client, playback, chatId, m)
+                        playMedia(this@MainActivity, client, chatId, m)
                     }
                     else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
                     else if (!a.downloading) client.download(a.fileId)
@@ -2400,7 +2419,16 @@ class MainActivity : Activity() {
             }
             body.maxWidth = if (video && !joinedTop && !joinedBottom) dp(size.first) else Int.MAX_VALUE
             body.visibility = if (content.text.isBlank()) View.GONE else View.VISIBLE
-            body.bindLinks(content) { if (it.isTag) searchTag(it.url) else client.openMention(chatId, it) }
+            val state = client.state.value
+            val account = state.account
+            val conversationId = state.conversationId
+            body.bindLinks(content) {
+                when {
+                    it.isCommand -> sendCommand(chatId, account, conversationId, it.url)
+                    it.isTag -> searchTag(it.url)
+                    else -> client.openMention(chatId, it)
+                }
+            }
             val overlay = visual.visibility == View.VISIBLE && (above || body.visibility != View.VISIBLE) && info.visibility != View.VISIBLE
             stamp.background = if (overlay) round(0x66000000, 10) else null
             stamp.setTextColor(if (overlay) Color.WHITE else muted)

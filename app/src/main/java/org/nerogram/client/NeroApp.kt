@@ -149,6 +149,9 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun resendCode() { actions.add { resendCode() } }
     override fun back() { actions.add { back() } }
     override fun loadOlder() { actions.add { loadOlder() } }
+    override fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
+        actions.add { sendCommand(account, conversationId, chatId, command) }
+    }
     override fun send(text: String) { actions.add { send(text) } }
     override fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int) { actions.add { sendFile(chatId, kind, path, width, height, duration) } }
     override fun loadStickers() { actions.add { loadStickers() } }

@@ -11,11 +11,12 @@ import android.os.Looper
 // Only the main thread changes the desired service types. TDLib reports aggregate activity.
 internal class Transfers(private val app: NeroApp) {
     private val main = Handler(Looper.getMainLooper())
-    private val players = mutableSetOf<PlaybackDialog>()
+    internal val player = MediaPlayback(app)
+    private var playing = false
     private var downloading = false
     private var timedOut = false
     var service: TransferService? = null
-    val types get() = (if (downloading && !timedOut) DOWNLOAD else 0) or (if (players.isNotEmpty()) PLAY else 0)
+    val types get() = (if (downloading && !timedOut) DOWNLOAD else 0) or (if (playing) PLAY else 0)
 
     fun downloads(active: Boolean) {
         main.post {
@@ -23,8 +24,10 @@ internal class Transfers(private val app: NeroApp) {
             reconcile()
         }
     }
-    fun playback(owner: PlaybackDialog, active: Boolean) {
-        if (if (active) players.add(owner) else players.remove(owner)) reconcile()
+    fun playback(active: Boolean) {
+        if (playing == active) return
+        playing = active
+        reconcile()
     }
     fun timeout() {
         timedOut = true
@@ -70,7 +73,7 @@ class TransferService : Service() {
         }
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(channel, "Nerogram", NotificationManager.IMPORTANCE_LOW))
-        val open = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = Intent(this, if (types and PLAY != 0) PlaybackActivity::class.java else MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val labels = buildList {
             if (types and PLAY != 0) add(ui("播放"))
             if (types and DOWNLOAD != 0) add(ui("下载中…"))
@@ -78,7 +81,9 @@ class TransferService : Service() {
         val note = Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_popup_sync)
             .setContentTitle("Nerogram").setContentText(labels.joinToString(" · "))
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
-            .setOnlyAlertOnce(true).setOngoing(true).build()
+            .setOnlyAlertOnce(true).setOngoing(true).apply {
+                if (types and PLAY != 0) work.player.session?.sessionToken?.let { setStyle(Notification.MediaStyle().setMediaSession(it)) }
+            }.build()
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, types) else startForeground(1, note)
         } catch (_: RuntimeException) {

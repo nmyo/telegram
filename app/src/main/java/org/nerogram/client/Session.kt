@@ -217,6 +217,15 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 }
             }
             screen = store.update(screen, event, deferChats)
+            val chat = screen.selected ?: return
+            when (event.type) {
+                "updateUserFullInfo" -> if (chat.kind == ChatKind.PRIVATE && event.optLong("user_id") == chat.peerId)
+                    event.optJSONObject("user_full_info")?.let { readCommands(chat, it) }
+                "updateBasicGroupFullInfo" -> if (chat.kind == ChatKind.GROUP && !chat.supergroup && event.optLong("basic_group_id") == chat.peerId)
+                    event.optJSONObject("basic_group_full_info")?.let { readCommands(chat, it) }
+                "updateSupergroupFullInfo" -> if (chat.kind == ChatKind.GROUP && chat.supergroup && event.optLong("supergroup_id") == chat.peerId)
+                    event.optJSONObject("supergroup_full_info")?.let { readCommands(chat, it) }
+            }
         }
     }
 
@@ -367,9 +376,76 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun open(chat: Chat) {
         if (screen.auth != Auth.READY) return
         closeConversation()
-        screen = screen.copy(selected = chat, searching = false)
+        screen = screen.copy(selected = chat, searching = false, conversationId = generation)
         write(td("openChat", "chat_id" to chat.id))
+        loadCommands(chat)
         loadOlder()
+    }
+
+    private var commandRevision = 0L
+    private fun loadCommands(chat: Chat) {
+        val query = when (chat.kind) {
+            ChatKind.PRIVATE -> {
+                val userId = chat.peerId.takeIf { it > 0 } ?: chat.id
+                if (userId <= 0 || store.person(userId)?.isBot == false) return
+                td("getUserFullInfo", "user_id" to userId)
+            }
+            ChatKind.GROUP -> {
+                if (chat.peerId <= 0) return
+                if (chat.supergroup) td("getSupergroupFullInfo", "supergroup_id" to chat.peerId)
+                else td("getBasicGroupFullInfo", "basic_group_id" to chat.peerId)
+            }
+            else -> return
+        }
+        val page = generation
+        val revision = commandRevision
+        request(query) { full ->
+            if (page == generation && revision == commandRevision && full.type != "error") readCommands(chat, full)
+        }
+    }
+
+    private fun readCommands(chat: Chat, full: JSONObject) {
+        val revision = ++commandRevision
+        val page = generation
+        val items = mutableListOf<BotCommand>()
+        fun append(info: JSONObject, suffix: String) {
+            val commands = info.optJSONArray("commands") ?: return
+            for (i in 0 until commands.length()) {
+                val command = commands.optJSONObject(i) ?: continue
+                val name = command.optString("command")
+                if ('@' in name || !botCommand.matches("/$name")) continue
+                items.add(BotCommand("/$name$suffix", command.optString("description")))
+            }
+        }
+        fun publish() {
+            screen = screen.copy(botCommands = items.distinctBy { it.text })
+        }
+        if (chat.kind == ChatKind.PRIVATE) full.optJSONObject("bot_info")?.let { append(it, "") }
+        else full.optJSONArray("bot_commands")?.let { bots ->
+            for (i in 0 until bots.length()) {
+                val info = bots.optJSONObject(i) ?: continue
+                val id = info.optLong("bot_user_id")
+                if (id <= 0) continue
+                val handle = "@" + store.person(id)?.username.orEmpty()
+                if (publicHandle.matches(handle)) append(info, handle)
+                else request(td("getUser", "user_id" to id)) user@{ user ->
+                    if (page != generation || revision != commandRevision || user.type != "user" || user.optLong("id") != id) return@user
+                    val resolved = "@" + store.readUser(user).username
+                    if (publicHandle.matches(resolved)) {
+                        append(info, resolved)
+                        publish()
+                    }
+                }
+            }
+        }
+        publish()
+    }
+
+    fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
+        val chat = screen.selected ?: return
+        if (screen.auth != Auth.READY || screen.account != account || generation != conversationId || chat.id != chatId ||
+            chat.kind !in setOf(ChatKind.PRIVATE, ChatKind.GROUP) || !botCommand.matches(command)) return
+        sendContent(chatId, textContent(command))
     }
 
     fun back() {
@@ -383,7 +459,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun closeConversation() {
         generation++
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
-        screen = screen.copy(selected = null, messages = emptyList(), loadingHistory = false,
+        screen = screen.copy(selected = null, botCommands = emptyList(), messages = emptyList(), loadingHistory = false,
             hasOlder = true, sending = false, error = null)
     }
 

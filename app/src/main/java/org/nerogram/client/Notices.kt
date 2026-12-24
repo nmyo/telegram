@@ -22,8 +22,10 @@ internal class Notices(private val context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     @Volatile var powerSaving = prefs.getBoolean("power", false)
     private var toast: Toast? = null
-    fun start() { visible = true }
+    private var started = 0
+    fun start() { started++; visible = true }
     fun stop() {
+        if (--started > 0) return
         visible = false
         main.removeCallbacksAndMessages(null)
         toast?.cancel()

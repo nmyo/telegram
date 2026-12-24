@@ -11,6 +11,10 @@
         android:theme="@style/Theme.Nerogram">
         <service android:name=".TransferService" android:exported="false"
             android:foregroundServiceType="dataSync|mediaPlayback" />
+        <activity android:name=".PlaybackActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:supportsPictureInPicture="true" android:launchMode="singleTop"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
         <provider android:name=".MediaProvider" android:authorities="${applicationId}.tdmedia"
             android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
