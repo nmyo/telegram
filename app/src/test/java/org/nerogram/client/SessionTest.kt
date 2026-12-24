@@ -35,6 +35,20 @@ class SessionTest {
         assertNull(listOf(me, me.copy(slot = 3)).freeAccount(1))
     }
 
+    @Test fun dialCodeSelectionAndInternationalPaste() {
+        val countries = listOf("86;CN;China", "852;HK;Hong Kong", "1;CA;Canada", "1;US;USA", "1242;BS;Bahamas")
+            .map { DialCountry.parse(it) }
+        assertEquals("CN", countries.forCode("86", "US")?.iso)
+        assertEquals("HK", countries.forCode("852", "CN")?.iso)
+        assertNull(countries.forCode("85", "CN"))
+        assertNull(countries.forCode("", "CN"))
+        assertEquals("CA", countries.forCode("1", "CA")?.iso)
+        assertEquals("US", countries.forCode("1", "CN")?.iso)
+        assertEquals(countries.last() to "5550100", countries.splitPhone("+1 (242) 555-0100", "US"))
+        assertEquals(countries.first() to "13800000000", countries.splitPhone("+86 138 0000 0000", "US"))
+        assertNull(countries.splitPhone("+999123456", "US"))
+    }
+
     @Test fun countrySearchAndPhoneEntry() {
         val country = DialCountry.parse("86;CN;China;XXX XXXX XXXX")
         assertTrue(country.matches("+86")); assertTrue(country.matches("china"))

@@ -338,21 +338,47 @@ class MainActivity : Activity() {
                 background = outline(); gravity = Gravity.CENTER_VERTICAL; pad(14, 0)
                 minimumHeight = dp(56); isClickable = true; isFocusable = true
             }
-            val code = label("", 17, ink).apply { pad(14, 0) }
+            val code = input("区号").apply {
+                contentDescription = "国家或地区区号"
+                background = null
+                setSingleLine()
+                inputType = InputType.TYPE_CLASS_NUMBER
+                filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+                imeOptions = EditorInfo.IME_ACTION_NEXT
+                setSelectAllOnFocus(true)
+                pad(4, 0)
+            }
+            var preferred = java.util.Locale.getDefault().country
+            fun display(c: DialCountry?) {
+                prefix = c?.code.orEmpty()
+                country.text = (c?.name ?: "请选择国家或地区") + "  ▾"
+                field.hint = c?.pattern?.takeIf { it.isNotBlank() } ?: "手机号码"
+            }
             fun choose(c: DialCountry) {
-                prefix = c.code
-                country.text = c.name + "  ▾"
-                code.text = "+" + prefix
-                field.hint = c.pattern.ifBlank { "手机号码" }
+                preferred = c.iso
+                if (code.text.toString() != c.code) code.setText(c.code)
+                display(c)
             }
-            val digits = client.state.value.phone.removePrefix("+")
-            val local = countries.firstOrNull { it.iso == java.util.Locale.getDefault().country }
-            val matched = countries.filter { digits.startsWith(it.code) }.maxByOrNull { it.code.length }
-            choose(local?.takeIf { matched == null || it.code == matched.code } ?: matched ?: countries.first { it.iso == "CN" })
-            if (digits.isNotBlank()) {
-                field.setText(if (matched != null) digits.removePrefix(prefix) else "+$digits")
-                field.setSelection(field.length())
+            fun EditText.onEdit(change: (String) -> Unit) {
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: android.text.Editable?) = change(s.toString())
+                })
             }
+            code.onEdit { display(countries.forCode(it, preferred)) }
+            field.onEdit { raw ->
+                if (raw.trimStart().startsWith('+')) {
+                    countries.splitPhone(raw, preferred)?.let { (region, national) ->
+                        choose(region)
+                        field.setText(national)
+                        field.setSelection(field.length())
+                    }
+                }
+            }
+            choose(countries.find { it.iso == preferred } ?: countries.first { it.iso == "CN" })
+            field.setText(client.state.value.phone)
+            field.setSelection(field.length())
             val pick = View.OnClickListener {
                 val content = column().apply { pad(18, 10) }
                 val search = input("搜索国家、地区或区号").apply { setSingleLine() }
@@ -369,19 +395,21 @@ class MainActivity : Activity() {
                         choose(choices[index]); picker.dismiss(); field.requestFocus()
                     }
                 }
-                search.addTextChangedListener(object : android.text.TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                    override fun afterTextChanged(s: android.text.Editable?) = filter(s.toString())
-                })
+                search.onEdit(::filter)
                 filter("")
             }
             country.setOnClickListener(pick)
-            code.setOnClickListener(pick)
             body.addView(country, fill, wrap)
-            row.addView(code, wrap, dp(48))
-            code.gravity = Gravity.CENTER
-            row.addView(View(this).apply { setBackgroundColor(muted) }, dp(1), dp(24))
+            row.background = null
+            val dial = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = outline()
+                addView(label("+", 17, ink).apply { setPadding(dp(10), 0, 0, 0) })
+                addView(code, flex())
+            }
+            row.addView(dial, LinearLayout.LayoutParams(dp(88), wrap).apply { rightMargin = dp(10) })
+            field.background = outline()
+            field.contentDescription = "手机号码，不含区号"
         }
         row.addView(field, flex())
         body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
@@ -394,8 +422,8 @@ class MainActivity : Activity() {
             val value = if (auth == Auth.PASSWORD) raw else raw.trim()
             if (value.isEmpty()) field.error = "请先填写此项"
             else if (auth == Auth.PHONE) {
-                val number = phoneNumber(prefix, value)
-                if (number == null) field.error = "请检查手机号码"
+                val number = if (prefix.isEmpty() || value.startsWith('+')) null else phoneNumber(prefix, value)
+                if (number == null) field.error = if (prefix.isEmpty()) "请检查国家或地区区号" else "请检查手机号码"
                 else dialog = MaterialAlertDialogBuilder(this).setTitle("手机号码正确吗？")
                     .setMessage(number).setNegativeButton("编辑", null)
                     .setPositiveButton("确认") { _, _ -> submit(number) }.show()
