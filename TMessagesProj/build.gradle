@@ -132,9 +132,16 @@ android {
     ndkVersion "27.2.12479018"
 
 
-    externalNativeBuild {
-        cmake {
-            path 'jni/CMakeLists.txt'
+    if (project.hasProperty('personalNativeDir')) {
+        if (!project.hasProperty('personalArm64') || !project.hasProperty('personalAndroid')) {
+            throw new GradleException('Prebuilt JNI requires the personal ARM64 build')
+        }
+        sourceSets.main.jniLibs.srcDir(project.property('personalNativeDir'))
+    } else {
+        externalNativeBuild {
+            cmake {
+                path 'jni/CMakeLists.txt'
+            }
         }
     }
 

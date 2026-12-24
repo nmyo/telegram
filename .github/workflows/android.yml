@@ -46,8 +46,27 @@ jobs:
           PERSONAL_FIREBASE_JSON: ${{ secrets.PERSONAL_FIREBASE_JSON }}
         run: python3 .github/scripts/configure-personal-android.py
 
+      - name: Identify native build inputs
+        id: native
+        run: bash .github/scripts/native-release.sh key
+
+      - name: Cache exact ARM64 shared libraries
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/native-release
+          key: ${{ steps.native.outputs.key }}
+
+      - name: Check native libraries or bootstrap from pinned release
+        id: libs
+        run: bash .github/scripts/native-release.sh restore
+
       - name: Fetch pinned submodules
-        run: git submodule update --init --recursive --depth=1 --jobs 4
+        env:
+          REUSE: ${{ steps.libs.outputs.ready }}
+        run: |
+          paths=()
+          if [[ "$REUSE" == true ]]; then paths=(TMessagesProj_Modules); fi
+          git submodule update --init --recursive --depth=1 --jobs 4 -- "${paths[@]}"
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -56,6 +75,7 @@ jobs:
           cache: gradle
 
       - name: Cache native compiler outputs
+        if: steps.libs.outputs.ready != 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -66,8 +86,10 @@ jobs:
       - name: Install Android build tools
         shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y nasm ccache
+          if [[ "${{ steps.libs.outputs.ready }}" != true ]]; then
+            sudo apt-get update
+            sudo apt-get install -y nasm ccache
+          fi
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
           mkdir -p "$sdk_root"
           if command -v sdkmanager >/dev/null 2>&1; then
@@ -89,19 +111,16 @@ jobs:
             'ndk;27.2.12479018' 'cmake;3.22.1'
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
 
-      - name: Compile Java before native build
+      - name: Compile Java and build unsigned APK
+        env:
+          REUSE: ${{ steps.libs.outputs.ready }}
         run: |
+          native=(-PpersonalNativeCache)
+          if [[ "$REUSE" == true ]]; then native=("-PpersonalNativeDir=$RUNNER_TEMP/native-release"); fi
           ./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain \
-            -PpersonalAndroid -PpersonalArm64 -PpersonalNativeCache \
+            -PpersonalAndroid -PpersonalArm64 "${native[@]}" \
             -PAPP_VERSION_CODE="$RELEASE_CODE" -PAPP_VERSION_NAME="$RELEASE_VERSION" \
-            :TMessagesProj:compileStandaloneJavaWithJavac
-
-      - name: Build unsigned APK
-        run: |
-          ./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain \
-            -PpersonalAndroid -PpersonalArm64 -PpersonalNativeCache \
-            -PAPP_VERSION_CODE="$RELEASE_CODE" -PAPP_VERSION_NAME="$RELEASE_VERSION" \
-            :TMessagesProj_AppStandalone:assembleAfatStandalone
+            :TMessagesProj:compileStandaloneJavaWithJavac :TMessagesProj_AppStandalone:assembleAfatStandalone
 
       - name: Native cache statistics
         if: always()
@@ -123,6 +142,11 @@ jobs:
           grep -Eq "^native-code:[[:space:]]*'arm64-v8a'[[:space:]]*$" <<< "$badging"
           grep -Fq "versionCode='$((RELEASE_CODE * 10 + 9))'" <<< "$badging"
           grep -Fq "versionName='$RELEASE_VERSION'" <<< "$badging"
+          if [[ "${{ steps.libs.outputs.ready }}" == true ]]; then
+            bash .github/scripts/native-release.sh verify "$apk"
+          else
+            bash .github/scripts/native-release.sh extract "$apk"
+          fi
           echo "UNSIGNED_APK=$apk" >> "$GITHUB_ENV"
 
       - name: Transfer unsigned APK for signing
