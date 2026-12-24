@@ -177,6 +177,77 @@ class SessionTest {
         assertEquals(999L, Timeline().readChat(td("chat", "id" to 999, "title" to "hidden")).id)
     }
 
+    private fun challenge(timeout: Int = 0, next: Boolean = true) {
+        val info = td("authenticationCodeInfo", "phone_number" to "8612345678901", "timeout" to timeout,
+            "type" to td("authenticationCodeTypeTelegramMessage", "length" to 5))
+        if (next) info.put("next_type", td("authenticationCodeTypeSms"))
+        client.receive(td("updateAuthorizationState", "authorization_state" to
+            td("authorizationStateWaitCode", "code_info" to info)))
+    }
+
+    @Test fun resendRequiresServerPermissionAndAvoidsDuplicates() {
+        challenge(next = false)
+        client.resendCode()
+        challenge(90)
+        assertTrue(client.screen.hint.contains("Telegram"))
+        val code = client.screen.loginCode!!
+        assertEquals("短信", code.next)
+        assertEquals(1L, code.secondsLeft(code.deadline - 1))
+        assertEquals(0L, code.secondsLeft(code.deadline))
+        client.resendCode()
+        client.authenticate("123")
+        assertTrue(wire.isEmpty())
+        challenge()
+        client.resendCode()
+        client.resendCode()
+        assertEquals("resendAuthenticationCode", wire.single().type)
+        reply(wire.single(), td("error", "code" to 429))
+        client.resendCode()
+        assertEquals(1, wire.size)
+    }
+
+    @Test fun backEditsNumberWithoutLoggingOutOrRequestingAnotherCode() {
+        challenge()
+        client.back()
+        assertEquals(Auth.PHONE, client.screen.loginPage)
+        assertEquals("+8612345678901", client.screen.phone)
+        client.authenticate(client.screen.phone)
+        assertEquals(Auth.CODE, client.screen.loginPage)
+        assertTrue(wire.isEmpty())
+        client.back()
+        client.authenticate("+123456789")
+        assertEquals("+123456789", wire.single().getString("phone_number"))
+        reply(wire.single(), td("error", "message" to "PHONE_NUMBER_INVALID"))
+        assertEquals(Auth.PHONE, client.screen.loginPage)
+        assertNull(client.screen.loginCode)
+    }
+
+    @Test fun backDuringCheckSurvivesLateErrorAndExpiredCodeCanBeRequestedAgain() {
+        challenge()
+        client.authenticate("12345")
+        client.back()
+        reply(wire.single(), td("error", "message" to "PHONE_CODE_INVALID"))
+        assertEquals(Auth.PHONE, client.screen.loginPage)
+        client.authenticate(client.screen.phone)
+        client.authenticate("12345")
+        reply(wire.last(), td("error", "message" to "PHONE_CODE_EXPIRED"))
+        assertEquals(Auth.PHONE, client.screen.loginPage)
+        client.authenticate(client.screen.phone)
+        assertEquals("setAuthenticationPhoneNumber", wire.last().type)
+    }
+
+    @Test fun emailCodeAllowsReturnToPhone() {
+        auth("WaitPhoneNumber")
+        client.authenticate("+123456789")
+        auth("WaitEmailAddress")
+        auth("WaitEmailCode")
+        client.back()
+        assertEquals(Auth.PHONE, client.screen.loginPage)
+        assertEquals("+123456789", client.screen.phone)
+        client.authenticate(client.screen.phone)
+        assertEquals(Auth.EMAIL_CODE, client.screen.loginPage)
+    }
+
     @Test fun authTracksUpdatesNotLateReplies() {
         auth("WaitTdlibParameters")
         assertEquals("setTdlibParameters", wire.last().type)

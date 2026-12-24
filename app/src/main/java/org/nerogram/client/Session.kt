@@ -137,6 +137,18 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    private var submittedPhone = ""
+    private fun JSONObject.channel() = when (type.removePrefix("authenticationCodeType")) {
+        "TelegramMessage" -> "其他已登录设备上的 Telegram 消息"
+        "Sms", "SmsWord", "SmsPhrase" -> "短信"
+        "Call" -> "语音电话"
+        "FlashCall" -> "来电号码"
+        "MissedCall" -> "未接来电号码末尾数字"
+        "Fragment" -> "Fragment"
+        "FirebaseAndroid", "FirebaseIos" -> "需官方客户端验证的短信"
+        else -> "Telegram 提供的验证方式"
+    }
+
     private fun authorization(state: JSONObject) {
         if (nextAccount != null && state.type != "authorizationStateClosed") return
         val auth = when (state.type) {
@@ -152,14 +164,33 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             "authorizationStateClosed" -> Auth.CLOSED
             else -> Auth.UNSUPPORTED
         }
+        val info = state.optJSONObject("code_info")
+        val method = info?.optJSONObject("type")
+        val phone = if (auth.canEditPhone || auth == Auth.PHONE) {
+            info?.optString("phone_number")?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
+                ?.let { "+$it" } ?: submittedPhone.ifBlank { screen.phone }
+        } else ""
+        val keepEditing = screen.editingPhone && submittedPhone.isEmpty()
+        submittedPhone = ""
+        val code = when (auth) {
+            Auth.CODE -> LoginCode(method?.optInt("length") ?: 0,
+                method?.type !in listOf("authenticationCodeTypeSmsWord", "authenticationCodeTypeSmsPhrase"),
+                info?.optJSONObject("next_type")?.channel().orEmpty(),
+                monotonicMs() + (info?.optInt("timeout") ?: 0).coerceAtLeast(0) * 1000L)
+            Auth.EMAIL_CODE -> LoginCode(info?.optInt("length") ?: 0, true, "邮箱", monotonicMs() + 60000L)
+            else -> null
+        }
         val hint = when (auth) {
+            Auth.CODE -> listOfNotNull(phone.takeIf { it.isNotBlank() }, method?.channel()).joinToString(" · ")
             Auth.PASSWORD -> state.optString("password_hint")
             Auth.EMAIL_CODE -> state.optJSONObject("code_info")?.optString("email_address_pattern").orEmpty()
             Auth.UNSUPPORTED -> "当前版本暂不支持该验证步骤或新账号注册"
             else -> ""
         }
         pending.clear()
-        screen = Screen(auth = auth, hint = hint, previews = screen.previews, timestamps = screen.timestamps,
+        screen = Screen(auth = auth, hint = hint, phone = phone, loginCode = code,
+            editingPhone = keepEditing && auth.canEditPhone,
+            previews = screen.previews, timestamps = screen.timestamps,
             account = screen.account)
         if (state.type == "authorizationStateWaitTdlibParameters") authRequest(parameters())
         if (auth == Auth.READY) {
@@ -173,15 +204,43 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun authRequest(query: JSONObject) {
         screen = screen.copy(busy = true, error = null)
         request(query) {
+            if (it.type == "error") submittedPhone = ""
+            if (it.type == "error" && it.optString("message") in setOf("PHONE_CODE_EXPIRED", "EMAIL_CODE_EXPIRED")) {
+                screen = screen.copy(auth = Auth.PHONE, editingPhone = false, loginCode = null, hint = "")
+            }
             screen = screen.copy(busy = false, error = it.errorMessage())
         }
+    }
+
+    fun resendCode() {
+        val code = screen.loginCode ?: return
+        if (screen.busy || screen.editingPhone || code.next.isEmpty() || code.secondsLeft() > 0) return
+        screen = screen.copy(loginCode = code.copy(deadline = monotonicMs() + 60000L))
+        authRequest(td("resendAuthenticationCode", "reason" to td("resendCodeReasonUserRequest")))
     }
 
     fun authenticate(value: String) {
         if (screen.busy || value.isEmpty()) return
         val input = value.trim()
+        if (screen.editingPhone || screen.auth == Auth.PHONE) {
+            if (input.isEmpty()) return
+            if (screen.editingPhone && input == screen.phone) {
+                screen = screen.copy(editingPhone = false, error = null)
+                return
+            }
+            submittedPhone = input
+            // TDLib clears the old challenge as soon as a different number is submitted.
+            if (screen.editingPhone) screen = screen.copy(auth = Auth.PHONE, phone = input,
+                editingPhone = false, loginCode = null, hint = "")
+            authRequest(td("setAuthenticationPhoneNumber", "phone_number" to input))
+            return
+        }
+        val code = screen.loginCode
+        if (code != null && code.length > 0 && input.length != code.length) {
+            screen = screen.copy(error = "请输入 ${code.length} 位验证码")
+            return
+        }
         authRequest(when (screen.auth) {
-            Auth.PHONE -> td("setAuthenticationPhoneNumber", "phone_number" to input)
             Auth.CODE -> td("checkAuthenticationCode", "code" to input)
             Auth.EMAIL -> td("setAuthenticationEmailAddress", "email_address" to input)
             Auth.EMAIL_CODE -> td("checkAuthenticationEmailCode", "code" to td("emailAddressAuthenticationCode", "code" to input))
@@ -214,6 +273,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun back() {
+        if (screen.auth.canEditPhone) {
+            screen = screen.copy(editingPhone = true, error = null)
+            return
+        }
         if (screen.selected != null) closeConversation() else showPanel(Panel.CHATS)
     }
 
@@ -476,7 +539,8 @@ private fun JSONObject.errorMessage(): String? {
     return when (optString("message")) {
         "PHONE_NUMBER_INVALID" -> "请检查手机号和国家区号"
         "PHONE_CODE_INVALID", "EMAIL_CODE_INVALID" -> "验证码不正确"
-        "PHONE_CODE_EXPIRED" -> "验证码已过期"
+        "PHONE_CODE_EXPIRED", "EMAIL_CODE_EXPIRED" -> "验证码已过期，请重新获取"
+        "PHONE_NUMBER_FLOOD" -> "验证码请求过于频繁，请稍后再试"
         "PASSWORD_HASH_INVALID" -> "两步验证密码不正确"
         else -> if (optInt("code") == 429) "操作过于频繁，请稍后重试" else "请求失败（${optInt("code")}）"
     }

@@ -70,7 +70,7 @@ class MainActivity : Activity() {
     private lateinit var error: TextView
     private var collection: Job? = null
     private data class Page(val account: Int, val auth: Auth, val panel: Panel, val chat: Long?) {
-        val canGoBack get() = auth == Auth.READY && (chat != null || panel != Panel.CHATS)
+        val canGoBack get() = auth.canEditPhone || auth == Auth.READY && (chat != null || panel != Panel.CHATS)
     }
     private var page: Page? = null
     private var update: (Screen) -> Unit = {}
@@ -158,6 +158,10 @@ class MainActivity : Activity() {
     private fun goBack() {
         cancelPick()
         hideKeyboard()
+        if (page?.auth?.canEditPhone == true) {
+            client.back()
+            return
+        }
         val previous = returnAccount()
         if (previous != null) client.switchAccount(previous) else client.back()
     }
@@ -168,7 +172,7 @@ class MainActivity : Activity() {
 
     private fun render(s: Screen) {
         val id = s.selected?.id.takeIf { s.auth == Auth.READY }
-        val key = Page(s.account, s.auth, s.panel, id)
+        val key = Page(s.account, s.loginPage, s.panel, id)
         if (memory.account != s.account) memory = Memory(s.account)
         if (page != key) {
             searchJob?.cancel()
@@ -198,7 +202,7 @@ class MainActivity : Activity() {
             root.addView(error, fill, wrap)
             if (s.auth != Auth.READY) {
                 memory = Memory(s.account)
-                login(s.auth, s.account)
+                login(key.auth, s.account)
             } else if (id != null) conversation(id) else when (s.panel) {
                 Panel.CHATS -> chats()
                 Panel.CONTACTS -> contacts()
@@ -273,7 +277,7 @@ class MainActivity : Activity() {
         val (title, prompt) = when (auth) {
             Auth.STARTING -> "正在连接" to "正在连接 Telegram…"
             Auth.PHONE -> "你的手机号码" to "请选择国家或地区，然后输入你的手机号码。"
-            Auth.CODE -> "输入验证码" to "请查看 Telegram 或短信中的验证码"
+            Auth.CODE -> "输入验证码" to "请按下方提示查收验证码。"
             Auth.EMAIL -> "验证邮箱" to "请输入用于接收验证码的邮箱地址"
             Auth.EMAIL_CODE -> "输入邮箱验证码" to "请查看收件箱和垃圾邮件文件夹"
             Auth.PASSWORD -> "两步验证" to "请输入 Telegram 云密码"
@@ -281,7 +285,7 @@ class MainActivity : Activity() {
             Auth.CLOSED -> "连接已关闭" to "请等待重新登录，若未恢复请重启应用。"
             Auth.READY -> return
         }
-        if (returnAccount() != null) bar().addView(action("‹ 返回") { goBack() })
+        if (auth.canEditPhone || returnAccount() != null) bar().addView(action(if (auth.canEditPhone) "‹ 修改号码" else "‹ 返回") { goBack() })
         val frame = FrameLayout(this)
         root.addView(frame, weight())
         val body = column().apply {
@@ -341,8 +345,14 @@ class MainActivity : Activity() {
                 code.text = "+" + prefix
                 field.hint = c.pattern.ifBlank { "手机号码" }
             }
-            choose(countries.firstOrNull { it.iso == java.util.Locale.getDefault().country }
-                ?: countries.first { it.iso == "CN" })
+            val digits = client.state.value.phone.removePrefix("+")
+            val local = countries.firstOrNull { it.iso == java.util.Locale.getDefault().country }
+            val matched = countries.filter { digits.startsWith(it.code) }.maxByOrNull { it.code.length }
+            choose(local?.takeIf { matched == null || it.code == matched.code } ?: matched ?: countries.first { it.iso == "CN" })
+            if (digits.isNotBlank()) {
+                field.setText(if (matched != null) digits.removePrefix(prefix) else "+$digits")
+                field.setSelection(field.length())
+            }
             val pick = View.OnClickListener {
                 val content = column().apply { pad(18, 10) }
                 val search = input("搜索国家、地区或区号").apply { setSingleLine() }
@@ -377,7 +387,7 @@ class MainActivity : Activity() {
         body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
         fun submit(value: String) {
             val state = client.state.value
-            if (!state.busy && state.account == account && state.auth == auth) client.authenticate(value)
+            if (!state.busy && state.account == account && state.loginPage == auth) client.authenticate(value)
         }
         val next = action("→", true) {
             val raw = field.text.toString()
@@ -400,8 +410,38 @@ class MainActivity : Activity() {
         field.setOnEditorActionListener { _, code, _ ->
             if (code == EditorInfo.IME_ACTION_DONE) { next.performClick(); true } else false
         }
+        val resend = if (auth == Auth.CODE || auth == Auth.EMAIL_CODE) {
+            action("重新获取验证码") { client.resendCode() }.also { body.addView(it, fill, wrap) }
+        } else null
+        var lastCode: LoginCode? = null
+        val tick = object : Runnable {
+            override fun run() {
+                val state = client.state.value
+                if (resend == null || resend.parent !== body || frame.parent !== root || state.account != account || state.loginPage != auth || collection == null) return
+                val code = state.loginCode ?: return
+                val left = code.secondsLeft()
+                resend.available(!state.busy && left == 0L && code.next.isNotEmpty())
+                resend.text = when {
+                    code.next.isEmpty() -> "Telegram 暂未提供重发方式"
+                    left > 0 -> "${left} 秒后可重新获取"
+                    else -> "重新获取（${code.next}）"
+                }
+                if (left > 0) resend.postDelayed(this, 1000)
+            }
+        }
         update = {
-            hint.text = it.hint
+            hint.text = if (it.editingPhone) "确认原号码可继续验证，也可修改号码。" else it.hint
+            if (resend != null) {
+                val code = it.loginCode
+                if (code != null && code != lastCode) {
+                    if (lastCode != null && !it.busy && it.error == null) field.text.clear()
+                    lastCode = code
+                    field.inputType = if (code.numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+                    field.hint = if (code.length > 0) "${code.length} 位验证码" else "验证码"
+                }
+                resend.removeCallbacks(tick)
+                tick.run()
+            }
             next.available(!it.busy)
             next.text = if (it.busy) "…" else "→"
         }

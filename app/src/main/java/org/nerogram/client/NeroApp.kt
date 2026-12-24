@@ -113,9 +113,16 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         }
     }
 
-    override fun authenticate(value: String) { actions.add { authenticate(value) } }
+    override fun authenticate(value: String) {
+        val expected = state.value
+        actions.add {
+            if (screen.account == expected.account && screen.loginPage == expected.loginPage &&
+                screen.loginCode == expected.loginCode) authenticate(value)
+        }
+    }
     override fun loadChats() { actions.add { loadChats() } }
     override fun open(chat: Chat) { actions.add { open(chat) } }
+    override fun resendCode() { actions.add { resendCode() } }
     override fun back() { actions.add { back() } }
     override fun loadOlder() { actions.add { loadOlder() } }
     override fun send(text: String) { actions.add { send(text) } }

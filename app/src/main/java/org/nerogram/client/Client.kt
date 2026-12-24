@@ -5,6 +5,14 @@ import kotlinx.coroutines.flow.StateFlow
 enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS }
 data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0)
 enum class Auth { STARTING, PHONE, CODE, EMAIL, EMAIL_CODE, PASSWORD, READY, UNSUPPORTED, CLOSED }
+internal val Auth.canEditPhone get() = this == Auth.CODE || this == Auth.EMAIL_CODE || this == Auth.EMAIL || this == Auth.PASSWORD
+internal val Screen.loginPage get() = if (editingPhone) Auth.PHONE else auth
+internal fun monotonicMs() = System.nanoTime() / 1_000_000L
+
+data class LoginCode(val length: Int, val numeric: Boolean, val next: String, val deadline: Long) {
+    fun secondsLeft(now: Long = monotonicMs()) = (deadline - now).coerceAtLeast(0L).let { (it + 999) / 1000 }
+}
+
 enum class ChatKind { PRIVATE, GROUP, CHANNEL, SECRET }
 enum class SecretState { PENDING, READY, CLOSED }
 data class Chat(val id: Long, val title: String, val preview: String, val unread: Int, val order: Long,
@@ -24,6 +32,9 @@ data class Screen(
     val cacheBytes: Long? = null,
     val auth: Auth = Auth.STARTING,
     val hint: String = "",
+    val phone: String = "",
+    val loginCode: LoginCode? = null,
+    val editingPhone: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
     val chats: List<Chat> = emptyList(),
@@ -46,6 +57,7 @@ data class Screen(
 interface Client {
     val state: StateFlow<Screen>
     fun authenticate(value: String)
+    fun resendCode()
     fun loadChats()
     fun open(chat: Chat)
     fun back()
