@@ -48,6 +48,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.DialogObject;
@@ -2122,7 +2123,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             .setMultilineText(true)
             .setTextAlign(Layout.Alignment.ALIGN_CENTER)
             .setJoint(0, 37 - 8);
-        CharSequence text = AndroidUtilities.replaceTags(LocaleController.getString(R.string.StoriesPremiumHint2).replace('\n', ' '));
+        CharSequence text = AndroidUtilities.replaceTags(LocaleController.getString(BuildVars.TELEGRAM_PREMIUM_ENABLED ? R.string.StoriesPremiumHint2 : R.string.StoryUnavailable).replace('\n', ' '));
         premiumHint.setMaxWidthPx(HintView2.cutInFancyHalf(text, premiumHint.getTextPaint()));
         premiumHint.setText(text);
         premiumHint.setPadding(dp(8), dp(24), dp(8), 0);

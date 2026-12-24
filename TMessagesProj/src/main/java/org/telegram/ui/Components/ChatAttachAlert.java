@@ -2794,8 +2794,10 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                         showPollLayout(true, null);
                     }
                 } else if (num == 11) {
+                    if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) return;
                     openQuickRepliesLayout();
                 } else if (num == 12) {
+                    if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) return;
                     if (!todoEnabled && checkCanRemoveRestrictionsByBoosts()) {
                         return;
                     }
@@ -4550,6 +4552,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             return;
         }
         if (layout == todoLayout && !UserConfig.getInstance(currentAccount).isPremium()) {
+            if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) return;
             new PremiumFeatureBottomSheet(baseFragment, PremiumPreviewFragment.PREMIUM_FEATURE_TODO, false).show();
             return;
         }
@@ -8481,7 +8484,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     naturalWidths.put(position, (int) attachButton.glassTabView.measureAttachTabWidth());
                     attachButton.glassTabView.setAdditionalWidth(getAdditionalWidth(position));
                     attachButton.glassTabView.setCounter(err ? "!" : null, err, false);
-                    attachButton.glassTabView.setPremiumBadge(needPremium && !UserConfig.getInstance(currentAccount).isPremium());
+                    attachButton.glassTabView.setPremiumBadge(BuildVars.TELEGRAM_PREMIUM_ENABLED && needPremium && !UserConfig.getInstance(currentAccount).isPremium());
                     // a recycled button (a rebind of all, e.g. after a permission prompt) takes this tab's selection
                     attachButton.updateCheckedState(false);
                     break;
@@ -8614,10 +8617,10 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     contactButton = buttonsCount++;
                 }
                 musicButton = buttonsCount++;
-                if (todoEnabled) {
+                if (BuildVars.TELEGRAM_PREMIUM_ENABLED && todoEnabled) {
                     todoButton = buttonsCount++;
                 }
-                if (baseFragment instanceof ChatActivity && ((ChatActivity) baseFragment).getChatMode() == 0 && user != null && !paidUser && !user.bot && QuickRepliesController.getInstance(currentAccount).hasReplies()) {
+                if (BuildVars.TELEGRAM_PREMIUM_ENABLED && baseFragment instanceof ChatActivity && ((ChatActivity) baseFragment).getChatMode() == 0 && user != null && !paidUser && !user.bot && QuickRepliesController.getInstance(currentAccount).hasReplies()) {
                     quickRepliesButton = buttonsCount++;
                 }
 

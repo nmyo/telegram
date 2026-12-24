@@ -12040,6 +12040,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                         }
 
                         if (emoji == null || !MessageObject.isFreeEmoji(emoji)) {
+                            if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                                BulletinFactory.of(parentFragment).createErrorBulletin(getString(R.string.DialogNotAvailable)).show();
+                                return true;
+                            }
                             BulletinFactory.of(parentFragment)
                                 .createEmojiBulletin(
                                     emoji,

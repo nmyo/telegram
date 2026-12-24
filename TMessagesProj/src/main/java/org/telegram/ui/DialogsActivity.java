@@ -3214,7 +3214,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         fragmentSearchField.setPadding(dp(4), dp(4), dp(4), dp(4));
         fragmentSearchField.setPivotX(0);
         fragmentSearchField.setPivotY(0);
-        if (initialDialogsType == DIALOGS_TYPE_DEFAULT) {
+        if (BuildVars.TELEGRAM_PREMIUM_ENABLED && initialDialogsType == DIALOGS_TYPE_DEFAULT) {
             speedItem = menu.addItem(-47, R.drawable.avd_speed);
             AndroidUtilities.removeFromParent(speedItem);
             speedItem.setOnClickListener(v -> showDialog(new PremiumFeatureBottomSheet(DialogsActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_DOWNLOAD_SPEED, true)));
@@ -3481,7 +3481,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 protected void onDefaultTabMoved() {
-                    if (!getMessagesController().premiumFeaturesBlocked()) {
+                    if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !getMessagesController().premiumFeaturesBlocked()) {
                         try {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
                         } catch (Exception ignore) {}
@@ -5144,7 +5144,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
                     final String key = NotificationsController.getSharedPrefKey(dialogId, 0);
                     boolean muted = !NotificationsCustomSettingsActivity.areStoriesNotMuted(currentAccount, dialogId);
-                    boolean isPremiumBlocked = MessagesController.getInstance(currentAccount).premiumFeaturesBlocked();
+                    boolean isPremiumBlocked = !BuildVars.TELEGRAM_PREMIUM_ENABLED || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked();
                     boolean isPremium = UserConfig.getInstance(currentAccount).isPremium();
                     boolean isUnread = MessagesController.getInstance(currentAccount).getStoriesController().hasUnreadStories(dialogId);
                     boolean isLive = MessagesController.getInstance(currentAccount).getStoriesController().hasLiveStory(dialogId);
@@ -13320,7 +13320,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
                 AndroidUtilities.removeFromParent(storyPremiumHint);
             }
-            CharSequence text = AndroidUtilities.replaceTags(LocaleController.getString(R.string.StoriesPremiumHint2).replace('\n', ' '));
+            CharSequence text = AndroidUtilities.replaceTags(LocaleController.getString(BuildVars.TELEGRAM_PREMIUM_ENABLED ? R.string.StoriesPremiumHint2 : R.string.StoryUnavailable).replace('\n', ' '));
             storyPremiumHint = new HintView2(getContext(), HintView2.DIRECTION_RIGHT)
                 .setRounding(8)
                 .setDuration(8_000)
@@ -13935,6 +13935,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void checkUi_itemSpeedVisibility() {
+        if (speedItem == null) return;
         final float factor1 = animatorSearchVisible.getFloatValue();
         final float factor2 = 1f - getRightSlidingProgress();
         final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
