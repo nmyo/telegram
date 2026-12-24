@@ -49,8 +49,12 @@ class TelegramBuildAppPlugin : Plugin<Project> {
             val baseVersionCode = project.extensions.getByType(ApplicationExtension::class.java)
                 .defaultConfig.versionCode
                 ?: error("defaultConfig.versionCode is not set in ${project.path}")
+            val releaseCode = if (project.path == ":TMessagesProj_AppStandalone" &&
+                variant.name == "afatStandalone" && project.hasProperty("personalArm64")) {
+                project.providers.gradleProperty("nerogramVersionCode").orNull?.toInt()
+            } else null
             (variant as ApplicationVariant).outputs.forEach { output ->
-                output.versionCode.set(baseVersionCode * 10 + abiVersionCode)
+                output.versionCode.set(releaseCode ?: (baseVersionCode * 10 + abiVersionCode))
                 if (telegramApp.apkName.isPresent) {
                     output.outputFileName.set(telegramApp.apkName)
                 }
