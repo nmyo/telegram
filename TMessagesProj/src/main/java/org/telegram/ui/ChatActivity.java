@@ -16297,12 +16297,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
 
-            final ImageView replyIconImageView = replyLayout.current().icon;
             final BackupImageView replyImageView = replyLayout.current().image;
-            final SimpleTextView replyNameTextView = replyLayout.current().name;
-            final SimpleTextView replyObjectTextView = replyLayout.current().obj;
-            final SimpleTextView replyObjectHintTextView = replyLayout.current().objHint;
-
             MessageObject thumbMediaMessageObject;
             if (messageObjectToReply != null) {
                 thumbMediaMessageObject = messageObjectToReply;
@@ -16315,10 +16310,6 @@ public class ChatActivity extends BaseFragment implements
             } else {
                 thumbMediaMessageObject = null;
             }
-
-            FrameLayout.LayoutParams layoutParams1 = (FrameLayout.LayoutParams) replyNameTextView.getLayoutParams();
-            FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) replyObjectTextView.getLayoutParams();
-            FrameLayout.LayoutParams layoutParams3 = (FrameLayout.LayoutParams) replyObjectHintTextView.getLayoutParams();
 
             int cacheType = 1;
             int size = 0;
@@ -16350,12 +16341,11 @@ public class ChatActivity extends BaseFragment implements
                 replyImageLocation = null;
                 replyImageLocationObject = null;
                 replyImageView.setVisibility(View.INVISIBLE);
-                layoutParams1.leftMargin = layoutParams2.leftMargin = layoutParams3.leftMargin = AndroidUtilities.dp(52);
             } else {
                 if (thumbMediaMessageObject.isRoundVideo()) {
                     replyImageView.setRoundRadius(AndroidUtilities.dp(17));
                 } else {
-                    replyImageView.setRoundRadius(AndroidUtilities.dp(2));
+                    replyImageView.setRoundRadius(AndroidUtilities.dp(9));
                 }
                 replyImageSize = size;
                 replyImageCacheType = cacheType;
@@ -16366,11 +16356,8 @@ public class ChatActivity extends BaseFragment implements
                 replyLayout.current().hasSpoiler = hasSpoiler;
                 replyImageView.setImage(ImageLocation.getForObject(replyImageLocation, photoSizeObject), hasSpoiler ? "5_5_b" : "50_50", ImageLocation.getForObject(thumbPhotoSize, photoSizeObject), hasSpoiler ? "5_5_b" : "50_50_b", null, size, cacheType, thumbMediaMessageObject);
                 replyImageView.setVisibility(View.VISIBLE);
-                layoutParams1.leftMargin = layoutParams2.leftMargin = layoutParams3.leftMargin = AndroidUtilities.dp(96);
             }
-            replyNameTextView.setLayoutParams(layoutParams1);
-            replyObjectTextView.setLayoutParams(layoutParams2);
-            replyObjectTextView.setLayoutParams(layoutParams3);
+            replyLayout.current().setHasThumbnail(replyImageView.getVisibility() == View.VISIBLE);
             chatActivityEnterView.showTopView(true, openKeyboard);
         } else {
             fieldPanelShown = 0;

@@ -5,6 +5,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -104,6 +105,11 @@ public class ChatReplyContainer extends FrameLayout {
 
         private final Theme.ResourcesProvider resourcesProvider;
 
+        private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int accentColor;
+        private int cardColor;
+        private final int start = LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT;
+
         public ImageView icon;
         public SimpleTextView name;
         public SimpleTextView obj;
@@ -119,23 +125,26 @@ public class ChatReplyContainer extends FrameLayout {
 
             icon = new ImageView(context);
             icon.setScaleType(ImageView.ScaleType.CENTER);
-            addView(icon, LayoutHelper.createFrame(52, 46, Gravity.TOP | Gravity.LEFT));
+            addView(icon, LayoutHelper.createFrame(52, 46, Gravity.TOP | start));
 
             name = new SimpleTextView(context);
             name.setTextSize(14);
             name.setTypeface(AndroidUtilities.bold());
-            addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 6, 0, 0));
+            name.setGravity(start | Gravity.TOP);
+            addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | start, 0, 5, 0, 0));
 
             obj = new SimpleTextView(context);
             obj.setTextSize(14);
             NotificationCenter.listenEmojiLoading(obj);
-            addView(obj, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
+            obj.setGravity(start | Gravity.TOP);
+            addView(obj, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | start, 0, 23, 0, 0));
 
             objHint = new SimpleTextView(context);
             objHint.setTextSize(14);
             objHint.setText(LocaleController.getString(R.string.TapForForwardingOptions));
             objHint.setAlpha(0f);
-            addView(objHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
+            objHint.setGravity(start | Gravity.TOP);
+            addView(objHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | start, 0, 23, 0, 0));
 
             SpoilerEffect replySpoilerEffect = new SpoilerEffect();
             image = new BackupImageView(context) {
@@ -148,7 +157,8 @@ public class ChatReplyContainer extends FrameLayout {
                     if (hasSpoiler) {
                         path.rewind();
                         AndroidUtilities.rectTmp.set(imageReceiver.getImageX(), imageReceiver.getImageY(), imageReceiver.getImageX2(), imageReceiver.getImageY2());
-                        path.addRoundRect(AndroidUtilities.rectTmp, dp(2), dp(2), Path.Direction.CW);
+                        int radius = getRoundRadius()[0];
+                        path.addRoundRect(AndroidUtilities.rectTmp, radius, radius, Path.Direction.CW);
 
                         canvas.save();
                         canvas.clipPath(path);
@@ -163,10 +173,32 @@ public class ChatReplyContainer extends FrameLayout {
                     }
                 }
             };
-            image.setRoundRadius(dp(6));
-            addView(image, LayoutHelper.createFrame(34, 34, Gravity.TOP | Gravity.LEFT, 52, 6, 0, 0));
+            image.setRoundRadius(dp(9));
+            addView(image, LayoutHelper.createFrame(34, 34, Gravity.TOP | start,
+                    LocaleController.isRTL ? 0 : 52, 6, LocaleController.isRTL ? 52 : 0, 0));
+            setHasThumbnail(false);
 
             updateColors();
+        }
+
+        public void setHasThumbnail(boolean visible) {
+            final int inset = dp(visible ? 94 : 52);
+            for (SimpleTextView line : new SimpleTextView[]{name, obj, objHint}) {
+                FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) line.getLayoutParams();
+                params.leftMargin = LocaleController.isRTL ? dp(10) : inset;
+                params.rightMargin = LocaleController.isRTL ? inset : dp(10);
+                line.setLayoutParams(params);
+            }
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            cardPaint.setColor(cardColor);
+            canvas.drawRoundRect(dp(4), dp(2), getWidth() - dp(4), getHeight() - dp(2), dp(14), dp(14), cardPaint);
+            final float x = LocaleController.isRTL ? getWidth() - dp(26) : dp(26);
+            cardPaint.setColor(ColorUtils.setAlphaComponent(accentColor, 32));
+            canvas.drawCircle(x, dp(23), dp(17), cardPaint);
+            super.dispatchDraw(canvas);
         }
 
         @Override
@@ -177,16 +209,19 @@ public class ChatReplyContainer extends FrameLayout {
 
         @Override
         public void updateColors() {
-            icon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_replyPanelIcons, resourcesProvider), PorterDuff.Mode.MULTIPLY));
-            name.setTextColor(Theme.getColor(Theme.key_chat_replyPanelName, resourcesProvider));
+            final int surface = Theme.getColor(Theme.key_chat_messagePanelBackground, resourcesProvider);
+            accentColor = NeroStyle.accent(surface);
+            cardColor = NeroStyle.tint(surface);
+            icon.setColorFilter(new PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN));
+            name.setTextColor(accentColor);
+            invalidate();
             obj.setTextColor(Theme.getColor(Theme.key_glass_defaultText, resourcesProvider));
             obj.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
             objHint.setTextColor(Theme.getColor(Theme.key_glass_defaultText, resourcesProvider));
         }
         @Override
         public void addColorKeys(HashSet<Integer> colors) {
-            colors.add(Theme.key_chat_replyPanelIcons);
-            colors.add(Theme.key_chat_replyPanelName);
+            colors.add(Theme.key_chat_messagePanelBackground);
             colors.add(Theme.key_glass_defaultText);
             colors.add(Theme.key_chat_messageLinkIn);
         }

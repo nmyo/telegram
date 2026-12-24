@@ -346,6 +346,15 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         listView = new RecyclerListView(context);
         searchListViewAdapter = new SearchAdapter(listView, context, ignoreUsers, selectedContacts, allowUsernameSearch, false, false, allowBots, allowSelf, true, 0, resourceProvider) {
             @Override
+            public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+                RecyclerView.ViewHolder holder = super.onCreateViewHolder(parent, viewType);
+                if (holder.itemView instanceof ProfileSearchCell) {
+                    ((ProfileSearchCell) holder.itemView).setRectangularAvatar(true);
+                }
+                return holder;
+            }
+
+            @Override
             protected void onSearchProgressChanged() {
                 if (!searchInProgress() && getItemCount() == 0) {
                     emptyView.showProgress(false, true);
@@ -388,10 +397,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 return result;
             }
         };
+        // User-only pickers start directly with an alphabetic section.
+        listViewAdapter.includeSearch = !onlyUsers || inviteViaLink != 0;
         listViewAdapter.setSortType(sortItem != null ? (sortByName ? 1 : 2) : 0, false);
-        listViewAdapter.setSectionLetterTextSize(17);
+        listViewAdapter.setSectionLetterTextSize(14);
         listViewAdapter.setDisableSections(disableSections);
-        listViewAdapter.includeSearch = false;
 
         fragmentView = contentView = new SizeNotifierFrameLayout(context) {
             @Override
@@ -411,7 +421,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 checkUi_floatingButtonPosition();
             }
         };
-        listView.setSections();
+        listView.setSections(dp(12), dp(22), false);
         ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, getResourceProvider());
 
         FlickerLoadingView flickerLoadingView = new FlickerLoadingView(context);
@@ -503,12 +513,15 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                     AlertsCreator.createContactInviteDialog(ContactsActivity.this, contact.first_name, contact.last_name, contact.phones.get(0));
                 }
             } else {
-                if (listViewAdapter.includeSearch) {
-                    if (position == 0) return;
-                    position--;
-                }
                 int section = listViewAdapter.getSectionForPosition(position);
                 int row = listViewAdapter.getPositionInSectionForPosition(position);
+                if (listViewAdapter.includeSearch && section == 0) {
+                    if (row == 0) {
+                        simpleActionBar.openSearchField(true);
+                        return;
+                    }
+                    row--;
+                }
 
                 if (row < 0 || section < 0) {
                     return;

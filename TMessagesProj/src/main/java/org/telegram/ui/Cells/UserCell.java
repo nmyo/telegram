@@ -14,6 +14,7 @@ import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Typeface;
@@ -55,6 +56,7 @@ import org.telegram.ui.Components.ChatSearchTabs;
 import org.telegram.ui.Components.CheckBox2;
 import org.telegram.ui.Components.CheckBoxSquare;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.NeroStyle;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.UItem;
@@ -341,6 +343,11 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
 
     public void setData(Object object, TLRPC.EncryptedChat ec, CharSequence name, CharSequence status, int resId, boolean divider) {
         if (object == null && name == null && status == null) {
+            if (contactPaint != null) {
+                contactOnline = false;
+                needDivider = false;
+                invalidate();
+            }
             currentStatus = null;
             currentName = null;
             storiable = false;
@@ -461,6 +468,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
                 checkBox.setVisibility(VISIBLE);
             }
             checkBox.setChecked(checked, animated);
+            if (contactPaint != null) invalidate();
         } else if (checkBoxBig != null) {
             if (checkBoxBig.getVisibility() != VISIBLE) {
                 checkBoxBig.setVisibility(VISIBLE);
@@ -477,6 +485,18 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         }
     }
 
+
+    private Paint contactPaint;
+    private boolean contactOnline;
+
+    public void setContactStyle() {
+        contactPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        refreshStatusColors();
+        statusTextView.setTextSize(13);
+        ((LayoutParams) statusTextView.getLayoutParams()).topMargin = dp(35);
+        ((LayoutParams) avatarImageView.getLayoutParams()).topMargin = dp(9);
+        ((LayoutParams) checkBox.getLayoutParams()).topMargin = dp(37);
+    }
 
     private boolean callCellStyle;
 
@@ -498,7 +518,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(
             MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(dp(callCellStyle ? 56 : 58) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY));
+            MeasureSpec.makeMeasureSpec(dp(contactPaint != null ? 64 : callCellStyle ? 56 : 58) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY));
     }
 
     private boolean customStatusColors;
@@ -508,7 +528,9 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             return;
         }
         statusColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
-        statusOnlineColor = Theme.getColor(Theme.key_telegram_color_text, resourcesProvider);
+        statusOnlineColor = contactPaint != null
+                ? NeroStyle.accent(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider))
+                : Theme.getColor(Theme.key_telegram_color_text, resourcesProvider);
     }
 
     public void setStatusColors(int color, int onlineColor) {
@@ -616,7 +638,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             avatarImageView.setImage(null, "50_50", avatarDrawable);
             currentStatus = "";
         } else {
-            ((LayoutParams) nameTextView.getLayoutParams()).topMargin = dp(10);
+            ((LayoutParams) nameTextView.getLayoutParams()).topMargin = dp(contactPaint != null ? 12 : 10);
             if (currentUser != null) {
                 if (selfAsSavedMessages && UserObject.isUserSelf(currentUser)) {
                     nameTextView.setText(getString(R.string.SavedMessages), true);
@@ -712,6 +734,11 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             nameTextView.setRightDrawable(null);
             nameTextView.setRightDrawableTopPadding(0);
         }
+        if (contactPaint != null) {
+            contactOnline = false;
+            refreshStatusColors();
+            invalidate();
+        }
         if (currentStatus != null) {
             statusTextView.setTextColor(statusColor);
             CharSequence status = currentStatus;
@@ -729,6 +756,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
                 }
             } else {
                 if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
+                    contactOnline = contactPaint != null;
                     statusTextView.setTextColor(statusOnlineColor);
                     statusTextView.setText(getString(R.string.Online));
                 } else {
@@ -752,10 +780,24 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             avatarImageView.setImageDrawable(avatarDrawable);
         }
 
-        avatarImageView.setRoundRadius(isCommunity ? dp(46 * 20 / 72f) :
+        avatarImageView.setRoundRadius(contactPaint != null ? dp(16) : isCommunity ? dp(46 * 20 / 72f) :
                 (currentChat != null && currentChat.forum ? dp(14) : dp(24)));
 
         ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        if (contactPaint != null && contactOnline && !checkBox.isChecked()) {
+            int surface = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+            float x = LocaleController.isRTL ? avatarImageView.getLeft() + dp(4) : avatarImageView.getRight() - dp(4);
+            float y = avatarImageView.getBottom() - dp(4);
+            contactPaint.setColor(surface);
+            canvas.drawCircle(x, y, dp(7), contactPaint);
+            contactPaint.setColor(NeroStyle.accent(surface));
+            canvas.drawCircle(x, y, dp(5), contactPaint);
+        }
     }
 
     @Override
@@ -812,7 +854,10 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (needDivider) {
+        if (needDivider && contactPaint != null) {
+            canvas.drawLine(LocaleController.isRTL ? dp(28) : nameTextView.getLeft(), getHeight() - 1,
+                    LocaleController.isRTL ? nameTextView.getRight() : getWidth() - dp(28), getHeight() - 1, Theme.dividerPaint);
+        } else if (needDivider) {
             canvas.drawLine(LocaleController.isRTL ? 0 : dp(68), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(68) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
         }
     }

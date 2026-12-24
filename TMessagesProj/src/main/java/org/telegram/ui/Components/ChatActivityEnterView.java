@@ -3996,6 +3996,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         addView(textFieldContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM, 0, 1, 0, 0));
 
         FrameLayout frameLayout = messageEditTextContainer = new FrameLayout(context) {
+            private final Paint fieldPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
@@ -4033,6 +4035,22 @@ public class ChatActivityEnterView extends FrameLayout implements
             @Override
             protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
                 if (child != null && child == messageEditText) {
+                    // Follow the editor's animated bounds without changing the voice or attachment hit areas.
+                    if (isChat && !recordingAudioVideo && !newVoiceActive && child.getVisibility() == VISIBLE
+                            && (recordedAudioPanel == null || recordedAudioPanel.getVisibility() != VISIBLE)) {
+                        final int surface = getThemedColor(Theme.key_chat_messagePanelBackground);
+                        final int fill = NeroStyle.tint(surface);
+                        final float left = Math.max(dp(3), child.getX() - dp(7));
+                        final float right = Math.min(getWidth() - dp(3), child.getX() + child.getWidth() + dp(7));
+                        final float top = child.getY() + animatedTop + dp(2);
+                        final float bottom = child.getY() + child.getHeight() - dp(2);
+                        final float radius = Math.min(dp(16), (bottom - top) / 2f);
+                        if (right > left && radius > 0) {
+                            fieldPaint.setColor(fill);
+                            fieldPaint.setAlpha(Math.round(Color.alpha(fill) * child.getAlpha() * 0.82f));
+                            canvas.drawRoundRect(left, top, right, bottom, radius, radius, fieldPaint);
+                        }
+                    }
                     return drawMessageEditText(canvas, () -> super.drawChild(canvas, child, drawingTime));
                 }
                 if (shouldDrawRecordedAudioPanelInParent && child == recordedAudioPanel) {
@@ -8422,7 +8440,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         updateFieldHint(false);
         messageEditText.setSingleLine(false);
         messageEditText.setMaxLines(6);
-        messageEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        messageEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, isChat ? 17 : 18);
         messageEditText.setGravity(Gravity.BOTTOM);
         messageEditText.setPadding(0, dp(9), 0, dp(10));
         messageEditText.setBackgroundDrawable(null);

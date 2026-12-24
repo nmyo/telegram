@@ -100,6 +100,7 @@ import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AvatarDrawable;
+import org.telegram.ui.Components.NeroStyle;
 import org.telegram.ui.Components.BubbleCounterPath;
 import org.telegram.ui.Components.ButtonBounce;
 import org.telegram.ui.Components.CanvasButton;
@@ -172,6 +173,19 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     public ShareDialogCell.RepostStoryDrawable repostStoryDrawable;
     public int avatarStart = 11;
     public int messagePaddingStart = 72;
+    private Paint neroPaint;
+    private TextPaint neroSummary;
+
+    public void enableNeroListStyle() {
+        avatarStart = 16;
+        messagePaddingStart = 80;
+        neroPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        neroSummary = new TextPaint();
+    }
+
+    private int neroSurface() {
+        return Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+    }
     public int heightDefault = 70;
     public int heightThreeLines = 76;
     public int addHeightForTags = 3;
@@ -2824,6 +2838,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
 
         try {
+            if (neroSummary != null && currentDialogFolderId == 0 && currentMessagePaint == Theme.dialogs_messagePaint[paintIndex]) {
+                neroSummary.set(currentMessagePaint);
+                neroSummary.setTextSize(dp(15));
+                currentMessagePaint = neroSummary;
+            }
             CharSequence messageStringFinal;
             // Removing links and bold spans to get rid of underlining and boldness
             if (messageString instanceof Spannable) {
@@ -4310,6 +4329,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 } else {
                     Theme.dialogs_messagePaint[paintIndex].setColor(Theme.dialogs_messagePaint[paintIndex].linkColor = Theme.getColor(Theme.key_chats_message, resourcesProvider));
                 }
+                if (neroSummary != null && messageLayout.getPaint() == neroSummary) {
+                    boolean emphasized = (unreadCount > 0 || markUnread) && !isCounterMuted();
+                    int color = ColorUtils.blendARGB(neroSurface(), Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), emphasized ? 0.86f : 0.64f);
+                    neroSummary.setColor(neroSummary.linkColor = color);
+                }
                 float top;
                 float typingAnimationOffset = dp(14);
                 if (updateHelper.typingOutToTop) {
@@ -4811,6 +4835,16 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
 
         if (drawAvatar && (!(isTopic && forumTopic != null && forumTopic.id == 1) || archivedChatsDrawable == null || !archivedChatsDrawable.isDraw())) {
+            if (neroPaint != null && !drawMonoforumAvatar && !drawCommunityAvatar && !isForumCell() && !isFolderCell()) {
+                RectF avatar = storyParams.originalAvatarRect;
+                int surface = neroSurface();
+                int halo = NeroStyle.tint(surface);
+                if ((unreadCount > 0 || markUnread) && !isCounterMuted()) {
+                    halo = ColorUtils.blendARGB(halo, NeroStyle.accent(surface), 0.32f);
+                }
+                neroPaint.setColor(halo);
+                canvas.drawCircle(avatar.centerX(), avatar.centerY(), avatar.width() / 2f + dp(3), neroPaint);
+            }
             if (drawMonoforumAvatar) {
                 if (bubbleClip == null) {
                     bubbleClip = new PhotoBubbleClip();
@@ -5342,11 +5376,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     private void drawCounter(Canvas canvas, boolean drawCounterMuted, int countTop, int countLeftLocal, int countLeftOld, float globalScale, boolean outline) {
         final boolean drawBubble = isForumCell() || isFolderCell();
+        final int radius = dp(neroPaint != null ? 7 : 11.5f);
         if (drawCount && drawCount2 || countChangeProgress != 1f) {
             final float progressFinal = (unreadCount == 0 && !markUnread) ? 1f - countChangeProgress : countChangeProgress;
             Paint paint;
             int fillPaintAlpha = 255;
             boolean restoreCountTextPaint = false;
+            final int originalTextColor = Theme.dialogs_countTextPaint2.getColor();
             if (outline) {
                 if (counterPaintOutline == null) {
                     counterPaintOutline = new Paint();
@@ -5374,6 +5410,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 restoreCountTextPaint = true;
             } else {
                 paint = drawCounterMuted || currentDialogFolderId != 0 ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
+                if (neroPaint != null && !drawCounterMuted && currentDialogFolderId == 0) {
+                    paint = neroPaint;
+                    int accent = NeroStyle.accent(neroSurface());
+                    paint.setColor(accent);
+                    Theme.dialogs_countTextPaint2.setColor(ColorUtils.calculateLuminance(accent) > 0.179 ? Color.BLACK : Color.WHITE);
+                    restoreCountTextPaint = true;
+                }
             }
 
             if (countOldLayout == null || unreadCount == 0) {
@@ -5409,9 +5452,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         canvas.drawPath(counterPath, counterPaintOutline);
                     }
                 } else {
-                    canvas.drawRoundRect(rect, dp(11.5f), dp(11.5f), paint);
+                    canvas.drawRoundRect(rect, radius, radius, paint);
                     if (outline) {
-                        canvas.drawRoundRect(rect, dp(11.5f), dp(11.5f), counterPaintOutline);
+                        canvas.drawRoundRect(rect, radius, radius, counterPaintOutline);
                     }
                 }
                 if (drawLayout != null) {
@@ -5461,9 +5504,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         canvas.drawPath(counterPath, counterPaintOutline);
                     }
                 } else {
-                    canvas.drawRoundRect(rect, dp(11.5f), dp(11.5f), paint);
+                    canvas.drawRoundRect(rect, radius, radius, paint);
                     if (outline) {
-                        canvas.drawRoundRect(rect, dp(11.5f), dp(11.5f), counterPaintOutline);
+                        canvas.drawRoundRect(rect, radius, radius, counterPaintOutline);
                     }
                 }
                 if (countAnimationStableLayout != null) {
@@ -5498,7 +5541,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 canvas.restore();
             }
             if (restoreCountTextPaint) {
-                Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterText));
+                Theme.dialogs_countTextPaint2.setColor(neroPaint != null ? originalTextColor : Theme.getColor(Theme.key_chats_unreadCounterText));
             }
         }
     }

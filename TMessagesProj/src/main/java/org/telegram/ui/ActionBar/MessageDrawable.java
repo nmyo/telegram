@@ -616,7 +616,6 @@ public class MessageDrawable extends Drawable {
             rad = dp(SharedConfig.bubbleRadius);
             nearRad = dp(Math.min(6, SharedConfig.bubbleRadius));
         }
-        int smallRad = dp(6);
 
         Paint p = paintToUse == null ? paint : paintToUse;
 
@@ -633,7 +632,7 @@ public class MessageDrawable extends Drawable {
             drawFullBottom = true;
             drawFullTop = true;
         } else {
-            drawFullBottom = true; //currentType == TYPE_MEDIA ? topY + bounds.bottom - smallRad * 2 < currentBackgroundHeight : topY + bounds.bottom - rad < currentBackgroundHeight;
+            drawFullBottom = true;
             drawFullTop = true; // topY + rad * 2 >= 0;
         }
         Path path;
@@ -646,7 +645,7 @@ public class MessageDrawable extends Drawable {
             invalidatePath = true;
         }
         if (invalidatePath || overrideRoundRadius != 0) {
-            generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, paintToUse != null);
+            generatePath(path, bounds, padding, rad, nearRad, top, drawFullBottom, drawFullTop, paintToUse != null);
         }
 
         canvas.drawPath(path, p);
@@ -699,13 +698,16 @@ public class MessageDrawable extends Drawable {
             invalidatePath = true;
         }
         if (invalidatePath || overrideRoundRadius != 0) {
-            generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, true);
+            generatePath(path, bounds, padding, rad, nearRad, top, drawFullBottom, drawFullTop, true);
         }
         return path;
     }
 
-    private void generatePath(Path path, Rect bounds, int padding, int rad, int smallRad, int nearRad, int top, boolean drawFullBottom, boolean drawFullTop, boolean customPaint) {
+    private void generatePath(Path path, Rect bounds, int padding, int rad, int nearRad, int top, boolean drawFullBottom, boolean drawFullTop, boolean customPaint) {
         path.rewind();
+        // Keep the existing gutter for timestamps and reactions, but close the
+        // sender-side corner with a short radius instead of a pointed tail.
+        final int corner = Math.min(rad, nearRad);
         int heightHalf = (bounds.height() - padding) >> 1;
         if (rad > heightHalf) {
             rad = heightHalf;
@@ -717,7 +719,7 @@ public class MessageDrawable extends Drawable {
                 if (currentType == TYPE_MEDIA) {
                     path.moveTo(bounds.right - dp(8) - radToUse, bounds.bottom - padding);
                 } else {
-                    path.moveTo(bounds.right - dp(2.6f), bounds.bottom - padding);
+                    path.moveTo(bounds.right - dp(8) - corner, bounds.bottom - padding);
                 }
                 path.lineTo(bounds.left + padding + radToUse, bounds.bottom - padding);
                 rect.set(bounds.left + padding, bounds.bottom - padding - radToUse * 2, bounds.left + padding + radToUse * 2, bounds.bottom - padding);
@@ -766,9 +768,9 @@ public class MessageDrawable extends Drawable {
                 }
             } else {
                 if (drawFullBubble || currentType == TYPE_PREVIEW || customPaint || drawFullBottom) {
-                    path.lineTo(bounds.right - dp(8), bounds.bottom - padding - smallRad - dp(3));
-                    rect.set(bounds.right - dp(8), bounds.bottom - padding - smallRad * 2 - dp(9), bounds.right - dp(7) + smallRad * 2, bounds.bottom - padding - dp(1));
-                    path.arcTo(rect, 180, -83, false);
+                    path.lineTo(bounds.right - dp(8), bounds.bottom - padding - corner);
+                    path.quadTo(bounds.right - dp(8), bounds.bottom - padding,
+                            bounds.right - dp(8) - corner, bounds.bottom - padding);
                 } else {
                     path.lineTo(bounds.right - dp(8), top - topY + currentBackgroundHeight);
                 }
@@ -780,7 +782,7 @@ public class MessageDrawable extends Drawable {
                 if (currentType == TYPE_MEDIA) {
                     path.moveTo(bounds.left + dp(8) + radToUse, bounds.bottom - padding);
                 } else {
-                    path.moveTo(bounds.left + dp(2.6f), bounds.bottom - padding);
+                    path.moveTo(bounds.left + dp(8) + corner, bounds.bottom - padding);
                 }
                 path.lineTo(bounds.right - padding - radToUse, bounds.bottom - padding);
                 rect.set(bounds.right - padding - radToUse * 2, bounds.bottom - padding - radToUse * 2, bounds.right - padding, bounds.bottom - padding);
@@ -823,9 +825,9 @@ public class MessageDrawable extends Drawable {
                 }
             } else {
                 if (drawFullBubble || currentType == TYPE_PREVIEW || customPaint || drawFullBottom) {
-                    path.lineTo(bounds.left + dp(8), bounds.bottom - padding - smallRad - dp(3));
-                    rect.set(bounds.left + dp(7) - smallRad * 2, bounds.bottom - padding - smallRad * 2 - dp(9), bounds.left + dp(8), bounds.bottom - padding - dp(1));
-                    path.arcTo(rect, 0, 83, false);
+                    path.lineTo(bounds.left + dp(8), bounds.bottom - padding - corner);
+                    path.quadTo(bounds.left + dp(8), bounds.bottom - padding,
+                            bounds.left + dp(8) + corner, bounds.bottom - padding);
                 } else {
                     path.lineTo(bounds.left + dp(8), top - topY + currentBackgroundHeight);
                 }

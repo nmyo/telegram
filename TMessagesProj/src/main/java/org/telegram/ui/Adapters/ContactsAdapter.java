@@ -12,12 +12,15 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.collection.LongSparseArray;
@@ -46,6 +49,7 @@ import org.telegram.ui.Cells.UserCell;
 import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.ContactsEmptyView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.NeroStyle;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.ArrayList;
@@ -250,6 +254,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public boolean isEnabled(RecyclerView.ViewHolder holder, int section, int row) {
+        if (includeSearch && section == 0) {
+            if (row == 0) return true;
+            row--;
+        }
         if (isEmptyWithMainTabs) {
             return section == 1 && row > 1;
         }
@@ -404,7 +412,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
         if (view == null) {
-            view = new LetterSectionCell(mContext);
+            view = new ContactLetter();
             letterCells.add((LetterSectionCell) view);
         }
         LetterSectionCell cell = (LetterSectionCell) view;
@@ -434,6 +442,79 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         return view;
     }
 
+    private int contactSurface() {
+        return Theme.getColor(Theme.key_windowBackgroundWhite, fragment.getResourceProvider());
+    }
+
+    private class ContactLetter extends LetterSectionCell {
+        private final TextView label;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ContactLetter() {
+            super(ContactsAdapter.this.mContext);
+            label = (TextView) getChildAt(0);
+            label.setLayoutParams(LayoutHelper.createFrame(32, 32, Gravity.CENTER));
+            setLayoutParams(new ViewGroup.LayoutParams(dp(68), dp(64)));
+        }
+
+        @Override
+        public void setLetterProgress(float progress) {
+            super.setLetterProgress(progress);
+            if (LocaleController.isRTL) label.setTranslationX(dp(10) * (1f - progress));
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (label.length() == 0) return;
+            int surface = contactSurface();
+            int accent = NeroStyle.accent(surface);
+            if (label.getCurrentTextColor() != accent) label.setTextColor(accent);
+            fill.setColor(NeroStyle.tint(surface));
+            fill.setAlpha(Math.round(255 * label.getAlpha()));
+            canvas.drawCircle(label.getX() + label.getWidth() / 2f, getHeight() / 2f,
+                    dp(16) * label.getScaleX(), fill);
+            super.dispatchDraw(canvas);
+        }
+    }
+
+    private class ContactSearchRow extends TextView {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Drawable icon;
+        private int lastAccent;
+
+        ContactSearchRow() {
+            super(ContactsAdapter.this.mContext);
+            setGravity(Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT));
+            setTextSize(15);
+            setSingleLine();
+            setEllipsize(android.text.TextUtils.TruncateAt.END);
+            setPadding(dp(30), 0, dp(30), 0);
+            setCompoundDrawablePadding(dp(10));
+            icon = getResources().getDrawable(R.drawable.outline_header_search).mutate();
+            icon.setBounds(0, 0, dp(21), dp(21));
+            setCompoundDrawables(LocaleController.isRTL ? null : icon, null, LocaleController.isRTL ? icon : null, null);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(dp(60), MeasureSpec.EXACTLY));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int surface = Theme.getColor(Theme.key_windowBackgroundGray, fragment.getResourceProvider());
+            int accent = NeroStyle.accent(surface);
+            if (lastAccent != accent) {
+                lastAccent = accent;
+                icon.setTint(accent);
+                setTextColor(accent);
+            }
+            fill.setColor(NeroStyle.tint(surface));
+            canvas.drawRoundRect(dp(12), dp(6), getWidth() - dp(12), getHeight() - dp(10), dp(22), dp(22), fill);
+            super.onDraw(canvas);
+        }
+    }
+
     public static final int ID_SEARCH = 9;
 
     private static final int USER_CELL = 0;
@@ -460,22 +541,14 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                 break;
             }
             case SEARCH_CELL: {
-                view = new View(mContext) {
-                    @Override
-                    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                        super.onMeasure(
-                            MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
-                            MeasureSpec.makeMeasureSpec(dp(52), MeasureSpec.EXACTLY)
-                        );
-                    }
-                };
+                view = new ContactSearchRow();
                 view.setId(ID_SEARCH);
                 view.setTag(RecyclerListView.TAG_NOT_SECTION);
                 break;
             }
             case USER_CELL: {
-                UserCell cell = new UserCell(mContext, 58, 1, false);
-                cell.setCallCellStyle(58);
+                UserCell cell = new UserCell(mContext, 0, 1, false, fragment.getResourceProvider());
+                cell.setContactStyle();
                 view = cell;
                 break;
             }
@@ -541,7 +614,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
     @Override
     public void onBindViewHolder(int section, int position, RecyclerView.ViewHolder holder) {
         if (section == 0 && includeSearch) {
-            if (position == 0) return;
+            if (position == 0) {
+                ((TextView) holder.itemView).setText(getString(isEmpty ? R.string.SearchPeopleByUsername : R.string.SearchContacts));
+                return;
+            }
             position--;
         }
         switch (holder.getItemViewType()) {
@@ -559,7 +635,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
             case USER_CELL:
                 UserCell userCell = (UserCell) holder.itemView;
                 userCell.storyParams.drawSegments = false;
-                userCell.setAvatarPadding(sortType == SORT_TYPE_BY_TIME || disableSections ? 7 : 58, 1);
+                userCell.setAvatarPadding(sortType == SORT_TYPE_BY_TIME || disableSections ? 9 : 49, 3);
                 ArrayList<TLRPC.TL_contact> arr;
                 if (sortType == SORT_TYPE_BY_TIME) {
                     arr = onlineContacts;
@@ -569,7 +645,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                     arr = usersSectionsDict.get(sortedUsersSectionsArray.get(section - (onlyUsers != 0 && !isAdmin ? 0 : 1)));
                 }
                 TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(arr.get(position).user_id);
-                userCell.setData(user, null, null, 0);
+                userCell.setData(user, null, null, 0, position + 1 < arr.size());
                 userCell.setChecked(selectedContacts.indexOfKey(user.id) >= 0, false);
                 if (ignoreUsers != null) {
                     if (ignoreUsers.indexOfKey(user.id) >= 0) {
@@ -717,11 +793,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public String getLetter(int position) {
-        if (includeSearch) {
-            if (position == 0) return null;
-            position--;
-        }
-        if (sortType == SORT_TYPE_BY_TIME || isEmpty) {
+        if (sortType == SORT_TYPE_BY_TIME || disableSections || isEmpty) {
             return null;
         }
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;

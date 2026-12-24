@@ -189,6 +189,7 @@ import org.telegram.ui.Components.DialogsActivityTopBubblesFadeView;
 import org.telegram.ui.Components.DialogsActivityTopPanelLayout;
 import org.telegram.ui.Components.FragmentFloatingButton;
 import org.telegram.ui.Components.FragmentSearchField;
+import org.telegram.ui.Components.NeroStyle;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.PermissionRequest;
 import org.telegram.ui.Components.UItem;
@@ -3185,7 +3186,32 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateProxyButton(false, false);
         }
 
+        final boolean neroSearch = useNeroListStyle();
         fragmentSearchField = new FragmentSearchField(context, resourceProvider) {
+            private final Paint fieldPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            public void updateColors() {
+                super.updateColors();
+                if (neroSearch) {
+                    int surface = DialogsActivity.this.getThemedColor(Theme.key_windowBackgroundWhite);
+                    editText.setCursorColor(NeroStyle.accent(surface));
+                    editText.setHintTextColor(ColorUtils.blendARGB(surface,
+                            DialogsActivity.this.getThemedColor(Theme.key_windowBackgroundWhiteBlackText), 0.62f));
+                }
+            }
+
+            @Override
+            protected void dispatchDraw(Canvas canvas) {
+                if (neroSearch) {
+                    int surface = DialogsActivity.this.getThemedColor(Theme.key_windowBackgroundWhite);
+                    fieldPaint.setColor(NeroStyle.tint(surface));
+                    canvas.drawRoundRect(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(),
+                            getHeight() - getPaddingBottom(), dp(14), dp(14), fieldPaint);
+                }
+                super.dispatchDraw(canvas);
+            }
+
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
                 if (ev.getAction() == MotionEvent.ACTION_DOWN && getAlpha() < 0.25f) {
@@ -3194,6 +3220,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 return super.dispatchTouchEvent(ev);
             }
         };
+        if (neroSearch) {
+            fragmentSearchField.editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        }
         fragmentSearchField.setPadding(dp(4), dp(4), dp(4), dp(4));
         fragmentSearchField.setPivotX(0);
         fragmentSearchField.setPivotY(0);
@@ -5239,7 +5268,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             contentView.addView(animatedStatusView, LayoutHelper.createFrame(20, 20, Gravity.LEFT | Gravity.TOP));
         }
         if (fragmentSearchField != null) {
-            contentView.addView(fragmentSearchField, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP, 7, -2, 7, 0));
+            int searchMargin = neroSearch ? 12 : 7;
+            contentView.addView(fragmentSearchField, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP, searchMargin, -2, searchMargin, 0));
         }
 
 
@@ -11318,6 +11348,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     public void setInitialSearchString(String initialSearchString) {
         this.initialSearchString = initialSearchString;
+    }
+
+    public boolean useNeroListStyle() {
+        return isMainDialogList() && !onlySelect && folderId == 0 && communityId == 0
+                && (initialDialogsType == DIALOGS_TYPE_DEFAULT || initialDialogsType == DIALOGS_TYPE_FOLDER1 || initialDialogsType == DIALOGS_TYPE_FOLDER2);
     }
 
     public boolean isMainDialogList() {
