@@ -59,7 +59,7 @@ internal class Timeline {
         val secretId = type?.optInt("secret_chat_id") ?: 0
         return Chat(key, c.getString("title"), if (kind == ChatKind.SECRET) "" else c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
             kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup",
-            secretId, secrets[secretId] ?: SecretState.PENDING)
+            secretId, secrets[secretId] ?: SecretState.PENDING, c.optJSONObject("last_message")?.optInt("date") ?: 0)
     }
 
     private fun Chat.reposition(pos: JSONObject?) = copy(order = pos?.order() ?: 0, pinned = pos?.optBoolean("is_pinned") == true)
@@ -114,7 +114,14 @@ internal class Timeline {
         return screen.copy(messages = (rest + msg).sortedBy { it.id })
     }
 
-    fun update(screen: Screen, event: JSONObject): Screen {
+    private var chatsChanged = false
+    fun flushChats(screen: Screen): Screen {
+        if (!chatsChanged) return screen
+        chatsChanged = false
+        return if (screen.auth == Auth.READY) screen.copy(chats = visible.toList()) else screen
+    }
+
+    fun update(screen: Screen, event: JSONObject, deferChats: Boolean = false): Screen {
         val id = event.optLong("chat_id")
         val changed = when (event.type) {
             "updateSecretChat" -> {
@@ -164,7 +171,8 @@ internal class Timeline {
                 when (event.type) {
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"))
-                    "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview()).reposition(event.mainPosition())
+                    "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview(),
+                        lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0).reposition(event.mainPosition())
                     "updateChatDraftMessage" -> chat.reposition(event.mainPosition())
                     "updateChatPosition" -> {
                         val pos = event.getJSONObject("position")
@@ -181,6 +189,8 @@ internal class Timeline {
         if (changed.order > 0) visible.add(changed)
         val selected = if (screen.selected?.id == changed.id) changed else screen.selected
         if (changed.order <= 0 && (previous == null || previous.order <= 0) && selected == screen.selected) return screen
-        return screen.copy(chats = visible.toList(), selected = selected)
+        chatsChanged = true
+        val result = if (selected == screen.selected) screen else screen.copy(selected = selected)
+        return if (deferChats) result else flushChats(result)
     }
 }

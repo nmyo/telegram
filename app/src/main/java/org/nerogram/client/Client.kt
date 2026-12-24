@@ -17,7 +17,7 @@ enum class ChatKind { PRIVATE, GROUP, CHANNEL, SECRET }
 enum class SecretState { PENDING, READY, CLOSED }
 data class Chat(val id: Long, val title: String, val preview: String, val unread: Int, val order: Long,
     val kind: ChatKind = ChatKind.PRIVATE, val pinned: Boolean = false, val supergroup: Boolean = false,
-    val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING)
+    val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0)
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "")
 data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long)

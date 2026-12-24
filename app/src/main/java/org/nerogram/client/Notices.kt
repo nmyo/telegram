@@ -17,7 +17,8 @@ internal fun JSONObject.shouldRemind(openChat: Long?): Boolean {
 
 internal class Notices(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
-    @Volatile private var visible = false
+    @Volatile var visible = false
+        private set
     private var toast: Toast? = null
     fun start() { visible = true }
     fun stop() {

@@ -78,10 +78,12 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                         screens.value = session.screen
                         // Bound bursts so input is serviced even during a large initial sync.
                         for (index in 0 until 32) {
-                            val raw = JsonClient.receive(if (index == 0) 0.1 else 0.0) ?: break
+                            if (actions.isNotEmpty() && session.nextAccount == null) break
+                            val wait = if (index != 0) 0.0 else if (notices.visible) 0.016 else 0.1
+                            val raw = JsonClient.receive(wait) ?: break
                             val update = JSONObject(raw)
                             if (update.optInt("@client_id") == id) {
-                                session.receive(update)
+                                session.receive(update, deferChats = true)
                                 if (update.type == "updateAuthorizationState" && session.nextAccount == null) {
                                     val key = "identity-$account"
                                     when (session.screen.auth) {
@@ -94,6 +96,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                                 if (session.screen.auth == Auth.READY) notices.update(update, session.screen.selected?.id)
                             }
                         }
+                        session.flushChats()
                     }
                     MediaProvider.clear()
                     actions.clear()

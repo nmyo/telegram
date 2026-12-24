@@ -172,6 +172,28 @@ class SessionTest {
         assertEquals(6, wire.last().getJSONArray("file_types").length())
     }
 
+    @Test fun burstPublishesOneSortedSnapshotAndKeepsLatestMessageTime() {
+        auth("Ready")
+        chat(1, "3")
+        chat(2, "4")
+        val before = client.screen.chats
+        repeat(31) { n ->
+            client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to n + 1), deferChats = true)
+            assertSame(before, client.screen.chats)
+        }
+        client.receive(td("updateChatLastMessage", "chat_id" to 1, "last_message" to msg(10).put("date", 12345),
+            "positions" to JSONArray().put(position("5"))), deferChats = true)
+        assertSame(before, client.screen.chats)
+        client.flushChats()
+        val published = client.screen.chats
+        assertEquals(listOf(1L, 2L), published.map { it.id })
+        assertEquals(31, published.first().unread)
+        assertEquals(12345, published.first().lastDate)
+        assertEquals("m10", published.first().preview)
+        client.flushChats()
+        assertSame(published, client.screen.chats)
+    }
+
     @Test fun incrementalIndexMatchesFullSortAndSkipsInvisibleChanges() {
         auth("Ready")
         val expected = mutableMapOf<Long, Long>()

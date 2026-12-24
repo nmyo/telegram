@@ -121,7 +121,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun start() = write(td("getOption", "name" to "version"))
     fun dismissError() { screen = screen.copy(error = null) }
 
-    fun receive(event: JSONObject) {
+    fun flushChats() { screen = store.flushChats(screen) }
+
+    fun receive(event: JSONObject, deferChats: Boolean = false) {
         val key = event.optLong("@extra", -1)
         if (key != -1L) {
             pending.remove(key)?.invoke(event)
@@ -133,7 +135,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             if (event.type == "updateUser" && ownId != 0L) {
                 event.optJSONObject("user")?.takeIf { it.optLong("id") == ownId }?.let(::remember)
             }
-            screen = store.update(screen, event)
+            screen = store.update(screen, event, deferChats)
         }
     }
 

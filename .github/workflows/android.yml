@@ -87,7 +87,7 @@ jobs:
           if unzip -Z1 "$apk" | grep -E 'lib(tmessages|twidget|tgnet)'; then exit 1; fi
           stat -c '%s bytes' "$apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.4'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.5'
         with:
           name: unsigned-arm64
           path: app/build/outputs/apk/release/app-release-unsigned.apk
@@ -101,7 +101,7 @@ jobs:
           if-no-files-found: error
 
   sign:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.4'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.5'
     needs: android
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -121,7 +121,7 @@ jobs:
           if [[ ! -x "$tools/apksigner" ]]; then sdkmanager 'build-tools;36.0.0'; fi
           apks=(incoming/app-release-unsigned.apk)
           badging=$("$tools/aapt" dump badging "${apks[0]}")
-          grep -Fq "package: name='org.personal.telegram.web' versionCode='200004' versionName='2.0.4'" <<< "$badging"
+          grep -Fq "package: name='org.personal.telegram.web' versionCode='200005' versionName='2.0.5'" <<< "$badging"
           keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
