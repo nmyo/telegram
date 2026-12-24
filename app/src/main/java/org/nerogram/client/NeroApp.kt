@@ -12,6 +12,12 @@ import kotlin.concurrent.thread
 
 class NeroApp : Application() {
     private val network by lazy { NetworkMonitor(this) }
+    internal val transfers by lazy { Transfers(this) }
+    internal fun foreground() {
+        network.foreground()
+        notices.start()
+        transfers.retry()
+    }
     internal val notices by lazy { Notices(this) }
     lateinit var client: Client
         private set
@@ -28,7 +34,7 @@ class NeroApp : Application() {
             }
             edit.putBoolean("accountIndex", true).apply()
         }
-        client = TdClient(prefs, notices, network, filesDir) { account ->
+        client = TdClient(prefs, notices, network, transfers, filesDir) { account ->
             val suffix = if (account == 1) "" else "-$account"
             td("setTdlibParameters",
                 "database_directory" to noBackupFilesDir.resolve("td$suffix").absolutePath,
@@ -44,7 +50,7 @@ class NeroApp : Application() {
 }
 
 // One owner for TDLib's process-wide receive queue. All session mutations are serialized here.
-private class TdClient(private val prefs: android.content.SharedPreferences, private val notices: Notices, private val network: NetworkMonitor, private val filesDir: java.io.File, parameters: (Int) -> JSONObject) : Client {
+private class TdClient(private val prefs: android.content.SharedPreferences, private val notices: Notices, private val network: NetworkMonitor, private val transfers: Transfers, private val filesDir: java.io.File, parameters: (Int) -> JSONObject) : Client {
     private val screens = MutableStateFlow(Screen())
     override val state = screens.asStateFlow()
     private val actions = ConcurrentLinkedQueue<Session.() -> Unit>()
@@ -58,6 +64,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     val id = JsonClient.createClientId()
                     val session = Session({ parameters(account) }) { JsonClient.send(id, it.toString()) }
                     session.configure(account)
+                    session.downloadActivity = transfers::downloads
                     session.otherCache = {
                         (1..3).filter { it != account }.sumOf { slot ->
                             val dir = filesDir.resolve(if (slot == 1) "media" else "media-$slot")
@@ -107,6 +114,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                         session.flushChats()
                         session.trimCache()
                     }
+                    transfers.downloads(false)
                     MediaProvider.clear()
                     actions.clear()
                     val next = session.nextAccount ?: if (session.loggingOut) prefs.accounts().firstOrNull()?.slot else null
@@ -121,6 +129,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                 screens.value = Screen(auth = Auth.CLOSED, error = "无法加载 ARM64 TDLib")
             } catch (_: Exception) {
                 screens.value = Screen(auth = Auth.CLOSED, error = "连接已停止，请重新启动应用")
+            } finally {
+                transfers.downloads(false)
             }
         }
     }

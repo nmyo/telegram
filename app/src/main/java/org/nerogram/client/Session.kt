@@ -44,6 +44,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (account !in 1..3 || account == screen.account || nextAccount != null || loggingOut) return
         nextAccount = account
         generation++
+        clearDownloads()
         pending.clear()
         screen = Screen(account = screen.account)
         write(td("close"))
@@ -271,6 +272,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
         resolving.values.forEach { waiters -> waiters.forEach { it.complete(null) } }
         resolving.clear()
+        clearDownloads()
         pending.clear()
         screen = Screen(auth = auth, connection = screen.connection, hint = hint, phone = phone, loginCode = code,
             editingPhone = keepEditing && auth.canEditPhone,
@@ -645,6 +647,19 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         sendContent(chatId, td("inputMessageSticker", "sticker" to input, "emoji" to sticker.emoji))
     }
 
+    var downloadActivity: (Boolean) -> Unit = {}
+    private var transfers = 0
+    private fun clearDownloads() {
+        if (transfers > 0) downloadActivity(false)
+        transfers = 0
+    }
+    private fun transfer(query: JSONObject, reply: (JSONObject) -> Unit) {
+        if (++transfers == 1) downloadActivity(true)
+        request(query) { response ->
+            if (--transfers == 0) downloadActivity(false)
+            reply(response)
+        }
+    }
     private val resolving = mutableMapOf<Int, MutableList<kotlinx.coroutines.CompletableDeferred<String?>>>()
     fun resolve(account: Int, fileId: Int, priority: Int, result: kotlinx.coroutines.CompletableDeferred<String?>) {
         if (screen.account != account || screen.auth != Auth.READY || fileId <= 0 || !result.isActive) {
@@ -653,7 +668,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
         resolving[fileId]?.let { it.add(result); return }
         resolving[fileId] = mutableListOf(result)
-        request(td("downloadFile", "file_id" to fileId, "priority" to priority, "offset" to 0,
+        // Automatic thumbnails must not start a foreground service.
+        val submit = if (priority > 6) ::transfer else ::request
+        submit(td("downloadFile", "file_id" to fileId, "priority" to priority, "offset" to 0,
             "limit" to 0, "synchronous" to true)) { response ->
             val path = response.optJSONObject("local")?.takeIf { it.optBoolean("is_downloading_completed") }
                 ?.optString("path")?.takeIf { it.isNotBlank() }
@@ -677,9 +694,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun download(fileId: Int) {
         if (screen.messages.none { it.attachment?.fileId == fileId }) return
         val page = generation
-        request(td("downloadFile", "file_id" to fileId, "priority" to 16, "offset" to 0,
+        transfer(td("downloadFile", "file_id" to fileId, "priority" to 16, "offset" to 0,
             "limit" to 0, "synchronous" to true)) { result ->
-            if (page != generation) return@request
+            if (page != generation) return@transfer
             if (result.type != "error" || result.optInt("code") != 200)
                 screen = screen.updateFile(result).copy(error = result.errorMessage())
         }

@@ -25,6 +25,13 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing && attachment != null && other.attachment != null
 data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false, val userId: Long = 0)
+// Cross a neighbour's midpoint with the leading edge, even for unequal tab widths.
+internal inline fun folderDropIndex(from: Int, left: Float, width: Int, count: Int, center: (Int) -> Float): Int {
+    var target = from
+    while (target > 0 && left < center(target - 1)) target--
+    if (target == from) while (target + 1 < count && left + width > center(target + 1)) target++
+    return target
+}
 internal fun List<ChatFolder>.inLocalOrder(saved: String?): List<ChatFolder> {
     if (saved.isNullOrEmpty()) return this
     val ids = saved.split(',').mapNotNull { it.toIntOrNull() }

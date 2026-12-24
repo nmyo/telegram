@@ -9,7 +9,7 @@ import android.os.Handler
 import android.os.Looper
 
 // The default route can change between two networks of the same type.
-internal data class Link(val handle: Long?, val kind: String) {
+internal data class Link(val handle: Long?, val kind: String, val resume: Long = 0) {
     fun query() = td("setNetworkType", "type" to td("networkType$kind"))
 }
 
@@ -30,7 +30,9 @@ internal class NetworkMonitor(context: Context) {
         refreshRoute()
     }
 
-    private fun refreshRoute() {
+    fun foreground() = refreshRoute(route.resume + 1)
+
+    private fun refreshRoute(resume: Long = route.resume) {
         val manager = connectivity ?: return
         val net = manager.activeNetwork
         val caps = manager.getNetworkCapabilities(net)
@@ -41,6 +43,6 @@ internal class NetworkMonitor(context: Context) {
                 if (Build.VERSION.SDK_INT >= 28 && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)) "MobileRoaming" else "Mobile"
             else -> "Other"
         }
-        route = Link(net?.networkHandle, type)
+        route = Link(net?.networkHandle, type, resume)
     }
 }

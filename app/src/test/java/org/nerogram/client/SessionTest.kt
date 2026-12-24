@@ -44,6 +44,16 @@ class SessionTest {
         assertEquals(4L, client.screen.selected?.id)
     }
 
+    @Test fun folderDragCrossesVariableWidthNeighboursInBothDirections() {
+        val centers = listOf(30f, 110f, 180f, 240f)
+        fun drop(x: Float) = folderDropIndex(1, x, 100, centers.size) { centers[it] }
+        assertEquals(1, drop(60f))
+        assertEquals(0, drop(29f))
+        assertEquals(2, drop(81f))
+        assertEquals(3, drop(170f))
+        assertEquals(1, drop(60f))
+    }
+
     @Test fun folderOrderIncludesMainAndNewFolders() {
         val folders = (0..3).map { ChatFolder(it, it.toString()) }
         assertEquals(listOf(2, 0, 1, 3), folders.inLocalOrder("2,9,0,1").map { it.id })
@@ -604,6 +614,36 @@ class SessionTest {
         val photo = td("messagePhoto", "photo" to td("photo", "sizes" to JSONArray().put(size(1280)).put(size(320)).put(size(90))))
         assertEquals(320, photo.attachment()?.previewId)
         assertEquals(1280, photo.attachment()?.fileId)
+    }
+
+    @Test fun resumeResendsTheSameRouteWithoutSimulatingOffline() {
+        val link = Link(51, "WiFi")
+        val resumed = link.copy(resume = 1)
+        assertFalse(link == resumed)
+        assertEquals("networkTypeWiFi", resumed.query().getJSONObject("type").type)
+        assertEquals("networkTypeNone", Link(null, "None", 2).query().getJSONObject("type").type)
+    }
+
+    @Test fun concurrentDownloadsHoldServiceUntilLastReplyOrSwitch() {
+        auth("Ready")
+        val events = mutableListOf<Boolean>()
+        client.downloadActivity = { events.add(it) }
+        fun fetch(id: Int, priority: Int = 24): JSONObject {
+            client.resolve(1, id, priority, kotlinx.coroutines.CompletableDeferred())
+            return wire.last()
+        }
+        val thumb = fetch(10, 6)
+        assertTrue(events.isEmpty())
+        val first = fetch(11)
+        val second = fetch(12)
+        reply(first, td("error", "code" to 400))
+        assertEquals(listOf(true), events)
+        reply(second, td("file"))
+        assertEquals(listOf(true, false), events)
+        reply(thumb, td("file"))
+        fetch(13)
+        client.switchAccount(2)
+        assertEquals(listOf(true, false, true, false), events)
     }
 
     @Test fun avatarUpdatesAndRequestsStayWithAccount() {

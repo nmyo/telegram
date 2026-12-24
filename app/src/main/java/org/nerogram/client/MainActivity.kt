@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
     private lateinit var root: LinearLayout
     private lateinit var error: TextView
+    private val playback = kotlinx.coroutines.SupervisorJob()
     private var collection: Job? = null
     private data class Page(val account: Int, val auth: Auth, val panel: Panel, val chat: Long?) {
         val canGoBack get() = auth.canEditPhone || auth == Auth.READY && (chat != null || panel != Panel.CHATS)
@@ -135,7 +136,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        (application as NeroApp).notices.start()
+        (application as NeroApp).foreground()
         collection = CoroutineScope(Dispatchers.Default).launch {
             val job = coroutineContext.job
             val queued = java.util.concurrent.atomic.AtomicBoolean()
@@ -157,6 +158,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        playback.cancel()
         cancelPick()
         pictures.clear()
         unregisterBack?.invoke()
@@ -692,8 +694,15 @@ class MainActivity : Activity() {
     }
 
     private fun settings(account: Int) {
-        val heading = label(ui("设置"), 20, Color.WHITE, true).apply { pad(12, 0) }
-        toolbar().addView(heading, flex())
+        val heading = label(ui("设置"), 20, Color.WHITE, true).line().apply { pad(20, 0) }
+        val actionBar = toolbar().apply { addView(heading, flex()) }
+        val english = ui("设置") == "Settings"
+        fun showTitle(title: String?) {
+            heading.text = ui(title ?: "设置")
+            actionBar.elevation = if (title == null) 0f else dp(2).toFloat()
+            val nav = root.getChildAt(root.childCount - 1)
+            if (nav is BottomNavigationView) nav.visibility = if (title == null) View.VISIBLE else View.GONE
+        }
         val headerColor = toolbarColor
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
         val body = column()
@@ -718,17 +727,18 @@ class MainActivity : Activity() {
             }, flex())
         }, fill, wrap)
 
-        fun section(title: String) {
-            body.addView(label(ui(title), 15, blue, true).apply {
-                setBackgroundColor(white)
-                setPadding(dp(16), dp(13), dp(16), dp(4))
-            }, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(9) })
-        }
         var container = body
+        fun section(title: String, translation: String = ui(title)) {
+            val gap = if (container.childCount == 0) 0 else dp(12)
+            container.addView(label(if (english) translation else title, 15, blue, true).apply {
+                setBackgroundColor(white)
+                setPadding(dp(21), dp(15), dp(21), dp(5))
+            }, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = gap })
+        }
         fun divider() {
             val strip = FrameLayout(this).apply { setBackgroundColor(white) }
             strip.addView(View(this).apply { setBackgroundColor(if (dark) 0x12ffffff else 0x0a000000) },
-                FrameLayout.LayoutParams(fill, 1).apply { marginStart = dp(64) })
+                FrameLayout.LayoutParams(fill, 1).apply { marginStart = dp(71) })
             container.addView(strip, fill, wrap)
         }
         fun row(icon: Int, title: String, end: View? = null, destructive: Boolean = false,
@@ -737,7 +747,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(50)
                 setBackgroundColor(white)
-                pad(16, 5)
+                pad(21, 5)
                 val attr = android.util.TypedValue()
                 if (this@MainActivity.theme.resolveAttribute(android.R.attr.selectableItemBackground, attr, true) && attr.resourceId != 0) {
                     foreground = this@MainActivity.getDrawable(attr.resourceId)
@@ -748,7 +758,7 @@ class MainActivity : Activity() {
                     alpha = if (destructive) 1f else 0.78f
                 }, dp(24), dp(24))
                 addView(label(ui(title), 16, if (destructive) danger else ink).apply {
-                    setPadding(dp(24), 0, dp(8), 0)
+                    setPadding(dp(26), 0, dp(8), 0)
                 }, flex())
                 if (end != null) addView(end, wrap, wrap)
                 setOnClickListener { click() }
@@ -830,22 +840,22 @@ class MainActivity : Activity() {
             sections[title] = {
                 val (group, bind) = page
                 val previous = scroll.getChildAt(0)
-                val previousTitle = memory.settingsTitle.takeUnless { previous === body }
+                val previousPath = memory.settingsTitle.takeUnless { previous === body }
                 val previousClose = closeSettings
                 val previousRender = renderPage
                 val position = scroll.scrollY
                 renderPage = bind
                 bind(client.state.value)
-                memory.settingsTitle = title
-                heading.text = ui(title)
+                memory.settingsTitle = if (previousPath == null) title else "$previousPath/$title"
+                showTitle(title)
                 scroll.removeAllViews()
                 scroll.addView(group, fill, wrap)
                 scroll.scrollTo(0, 0)
                 group.enter(x = 24)
                 closeSettings = {
                     closeSettings = previousClose
-                    memory.settingsTitle = previousTitle
-                    heading.text = ui(previousTitle ?: "设置")
+                    memory.settingsTitle = previousPath
+                    showTitle(previousPath?.substringAfterLast('/'))
                     renderPage = previousRender
                     renderPage(client.state.value)
                     scroll.removeAllViews()
@@ -855,8 +865,9 @@ class MainActivity : Activity() {
                 }
                 onOpen()
             }
-            row(icon, title, value("›")) { sections.getValue(title).invoke() }
-            divider()
+            if (sections.size > 1) divider()
+            val detail = if (title == "语言") value(if (english) "English" else "简体中文") else null
+            row(icon, title, detail) { sections.getValue(title).invoke() }
         }
         fun choice(icon: Int, key: String, title: String, items: Array<String>) {
             val index = if (key == "size") fontIndex else appearance.getInt(key, 0).coerceIn(items.indices)
@@ -869,9 +880,8 @@ class MainActivity : Activity() {
                             appearance.edit().putInt(key, selected).apply()
                             recreate()
                         }
-                    }.setNegativeButton("取消", null).show()
+                    }.setNegativeButton(ui("取消"), null).show()
             }
-            divider()
         }
         fun toggle(icon: Int, title: String): MaterialSwitch {
             val control = MaterialSwitch(this).apply {
@@ -897,13 +907,19 @@ class MainActivity : Activity() {
             }
         }
         category(R.drawable.ic_dialog_email, "聊天") {
+            section("外观", "Appearance")
             choice(R.drawable.ic_menu_day, "theme", "主题", arrayOf("跟随系统", "浅色", "深色"))
-            choice(R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
-            choice(R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
-            choice(R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
-            choice(R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
-            val previews = toggle(R.drawable.ic_dialog_email, "聊天列表显示消息预览")
             divider()
+            choice(R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
+            divider()
+            choice(R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
+            divider()
+            choice(R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
+            section("聊天列表", "Chat list")
+            choice(R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
+            divider()
+            val previews = toggle(R.drawable.ic_dialog_email, "聊天列表显示消息预览")
+            section("会话", "Conversations")
             val timestamps = toggle(R.drawable.ic_menu_recent_history, "会话气泡显示时间")
             var binding = false
             val save = CompoundButton.OnCheckedChangeListener { _, _ ->
@@ -920,25 +936,28 @@ class MainActivity : Activity() {
             ::bind
         }
         category(R.drawable.ic_lock_lock, "隐私与安全") {
-            row(R.drawable.ic_lock_lock, "两步验证状态", value("›")) { accountSettings.security() }
-            row(R.drawable.ic_menu_manage, "设备", value("›")) { sections["设备"]?.invoke() }
-            accountSettings.privacyLabels.forEach { title ->
-                divider()
-                row(R.drawable.ic_lock_lock, title, value("›")) { accountSettings.privacy(title) }
-            }
+            section("安全", "Security")
+            row(R.drawable.ic_lock_lock, "两步验证状态") { accountSettings.security() }
             divider()
-            row(R.drawable.ic_menu_recent_history, "离线多久后自动删除账号", value("›")) { accountSettings.accountTtl() }
+            row(R.drawable.ic_menu_manage, "设备") { sections.getValue("设备").invoke() }
+            section("隐私", "Privacy")
+            accountSettings.privacyLabels.forEachIndexed { index, title ->
+                if (index > 0) divider()
+                row(R.drawable.ic_lock_lock, title) { accountSettings.privacy(title) }
+            }
+            section("自动删除账号", "Delete my account")
+            row(R.drawable.ic_menu_recent_history, "离线多久后自动删除账号") { accountSettings.accountTtl() }
             noUpdate
         }
         category(R.drawable.ic_dialog_info, "通知") {
-            row(R.drawable.ic_menu_manage, "私聊、群组和频道", value("›")) { accountSettings.notifications() }
-            divider()
+            section("聊天通知", "Notifications for chats")
+            row(R.drawable.ic_menu_manage, "私聊、群组和频道") { accountSettings.notifications() }
+            section("应用内通知", "In-app notifications")
             localToggle(R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
             noUpdate
         }
         category(R.drawable.ic_menu_save, "数据与存储", onOpen = { client.storage(false) }) {
-            localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
-            divider()
+            section("存储用量", "Storage usage")
             val limits = CACHE_LIMITS
             val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }.toTypedArray()
             val key = "appCacheLimitGiB"
@@ -966,6 +985,8 @@ class MainActivity : Activity() {
             row(R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
                 confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
             }
+            section("自动下载媒体", "Automatic media download")
+            localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
             var lastBytes: Long? = null
             cache.text = ui("未知")
             fun bind(s: Screen) {
@@ -975,7 +996,17 @@ class MainActivity : Activity() {
             }
             ::bind
         }
+        category(R.drawable.ic_lock_idle_low_battery, "省电") {
+            val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")
+            power.isChecked = appearance.getBoolean("power", false)
+            power.setOnCheckedChangeListener { _, enabled ->
+                appearance.edit().putBoolean("power", enabled).apply()
+                (application as NeroApp).notices.powerSaving = enabled
+            }
+            noUpdate
+        }
         category(R.drawable.ic_menu_agenda, "聊天文件夹") {
+            section("聊天文件夹")
             row(R.drawable.ic_menu_add, "新建文件夹") { accountSettings.folder(null) }
             val folderRows = column()
             container.addView(folderRows, fill, wrap)
@@ -1010,6 +1041,7 @@ class MainActivity : Activity() {
             ::bind
         }
         category(R.drawable.ic_menu_manage, "设备", onOpen = { client.devices() }) {
+            section("登录设备", "Active sessions")
             val deviceValue = value()
             val devices = column()
             val deviceStatus = label("", 14, muted).apply { pad(16, 8) }
@@ -1031,12 +1063,12 @@ class MainActivity : Activity() {
                 error = s.error
                 refresh.available(!s.loadingDevices)
                 deviceValue.text = when {
-                    s.loadingDevices -> "正在处理…"
+                    s.loadingDevices -> ui("正在处理…")
                     s.devices == null -> ui("查看")
-                    else -> "${s.devices.size} 台"
+                    else -> ui("%d 台").format(s.devices.size)
                 }
                 deviceStatus.text = when {
-                    s.loadingDevices -> "正在处理…"
+                    s.loadingDevices -> ui("正在处理…")
                     !s.error.isNullOrBlank() -> s.error
                     s.devices.isNullOrEmpty() -> ui("暂无设备信息")
                     else -> ""
@@ -1056,13 +1088,13 @@ class MainActivity : Activity() {
                             addView(column().apply {
                                 addView(label(model, 15, ink, true))
                                 if (device.app.isNotBlank()) addView(label(device.app, 13, muted))
-                                if (device.active > 0) addView(label(ui("最近活跃") + " · " + date, 12, muted))
+                                if (device.active > 0) addView(label(if (english) "Last active · $date" else "最近活跃 · $date", 12, muted))
                             }, flex())
                         }
-                        if (device.current) details.addView(label(ui("当前设备"), 13, blue, true))
+                        if (device.current) details.addView(label(if (english) "This device" else "当前设备", 13, blue, true))
                         else {
-                            val exit = action(ui("退出")) {
-                                confirm("退出 $model？", ui("该设备需要重新登录。不会退出当前设备。"), ui("退出")) { client.terminate(device) }
+                            val exit = action(ui("注销")) {
+                                confirm(ui("退出 %s？").format(model), ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
                             }.apply {
                                 contentDescription = ui("退出此设备") + " " + model
                                 textSize = 13f; pad(10, 0); insetTop = dp(8); insetBottom = dp(8)
@@ -1079,18 +1111,23 @@ class MainActivity : Activity() {
             }
             ::bind
         }
-        category(R.drawable.ic_lock_idle_low_battery, "省电") {
-            val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")
-            power.isChecked = appearance.getBoolean("power", false)
-            power.setOnCheckedChangeListener { _, enabled ->
-                appearance.edit().putBoolean("power", enabled).apply()
-                (application as NeroApp).notices.powerSaving = enabled
-            }
-            divider()
-            noUpdate
-        }
         category(R.drawable.ic_menu_sort_alphabetically, "语言") {
-            choice(R.drawable.ic_menu_sort_alphabetically, "language", "语言", arrayOf("简体中文", "English", "跟随系统"))
+            section("应用语言", "App language")
+            val selected = appearance.getInt("language", 0)
+            listOf("简体中文", "English", ui("跟随系统")).forEachIndexed { index, language ->
+                if (index > 0) divider()
+                val check = RadioButton(this).apply {
+                    isChecked = index == selected
+                    isClickable = false
+                    isFocusable = false
+                }
+                row(R.drawable.ic_menu_sort_alphabetically, "", check) {
+                    if (selected != index) {
+                        appearance.edit().putInt("language", index).apply()
+                        recreate()
+                    }
+                }.apply { (getChildAt(1) as TextView).text = language }
+            }
             noUpdate
         }
         container = body
@@ -1115,7 +1152,7 @@ class MainActivity : Activity() {
                 if (info.slot == account && me != null) info.copy(name = me.name) else info
             }
             val current = accounts.firstOrNull { it.slot == account }
-            val title = me?.name?.ifBlank { "未设置姓名" } ?: current?.title
+            val title = me?.name?.ifBlank { ui("未设置姓名") } ?: current?.title
             if (accounts != shownAccounts) {
                 shownAccounts = accounts
                 if (accountList.visibility == View.VISIBLE) showAccounts()
@@ -1123,7 +1160,7 @@ class MainActivity : Activity() {
             avatar.bind(me?.id ?: 0L, title ?: "…", me?.avatar)
             name.text = title ?: ui("正在获取个人资料…")
             identity.text = listOfNotNull(current?.phone, me?.handle()).filter { it.isNotBlank() }
-                .joinToString("  ·  ").ifBlank { if (me == null) "" else "未设置用户名" }
+                .joinToString("  ·  ").ifBlank { if (me == null) "" else ui("未设置用户名") }
             displayName.text = title.orEmpty()
             bio.text = me?.bio?.ifBlank { ui("暂无简介") }
             username.text = me?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ui("未设置")
@@ -1133,7 +1170,10 @@ class MainActivity : Activity() {
             editBio.available(editable && s.bioLoaded)
         }
         update = { renderPage(it) }
-        sections[memory.settingsTitle]?.invoke()
+        val path = memory.settingsTitle?.split('/')
+        memory.settingsTitle = null
+        path?.forEach { sections[it]?.invoke() }
+        if (path != null) scroll.post { if (scroll.parent === root) showTitle(memory.settingsTitle?.substringAfterLast('/')) }
     }
 
 
@@ -1250,6 +1290,7 @@ class MainActivity : Activity() {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = blue }
             private val line = android.graphics.RectF()
             private var slide: android.animation.ValueAnimator? = null
+            var dragging = false
             init { pad(6, 0) }
             fun highlight(tab: View, animate: Boolean) {
                 slide?.cancel()
@@ -1273,7 +1314,7 @@ class MainActivity : Activity() {
             override fun dispatchDraw(canvas: android.graphics.Canvas) {
                 super.dispatchDraw(canvas)
                 val radius = dp(2).toFloat()
-                canvas.drawRoundRect(line, radius, radius, paint)
+                if (!dragging) canvas.drawRoundRect(line, radius, radius, paint)
             }
             override fun onDetachedFromWindow() {
                 slide?.cancel()
@@ -1288,6 +1329,96 @@ class MainActivity : Activity() {
             addView(tabs)
         }
         var folders = emptyList<ChatFolder>()
+        fun enableDrag(tab: View, from: Int) {
+            var pointer = 0f
+            var start = 0f
+            var target = from
+            var initialScroll = 0
+            var active = false
+            val account = client.state.value.account
+            val original = folders
+            val frame = object : Runnable {
+                override fun run() {
+                    if (!active || tab.parent !== tabs || !tab.isAttachedToWindow) return
+                    val x = tab.left + pointer - start - initialScroll
+                    val edge = dp(32)
+                    val step = when {
+                        x + tab.width / 2 < edge -> -dp(6)
+                        x + tab.width / 2 > strip.width - edge -> dp(6)
+                        else -> 0
+                    }
+                    if (step != 0) strip.scrollBy(step, 0)
+                    val left = (x + strip.scrollX).coerceIn(0f, (tabs.width - tab.width).toFloat())
+                    tab.translationX = left - tab.left
+                    val next = folderDropIndex(from, left, tab.width, tabs.childCount) { i ->
+                        val other = tabs.getChildAt(i)
+                        (other.left + other.right) / 2f
+                    }
+                    if (next != target) {
+                        target = next
+                        for (i in 0 until tabs.childCount) if (i != from) {
+                            val offset = when {
+                                i in target until from -> tab.width
+                                i in (from + 1)..target -> -tab.width
+                                else -> 0
+                            }.toFloat()
+                            val other = tabs.getChildAt(i)
+                            if (motionEnabled()) other.animate().translationX(offset).setDuration(150).start()
+                            else other.translationX = offset
+                        }
+                    }
+                    tab.postOnAnimation(this)
+                }
+            }
+            fun finish(save: Boolean) {
+                active = false
+                tabs.dragging = false
+                tab.removeCallbacks(frame)
+                strip.requestDisallowInterceptTouchEvent(false)
+                tab.translationZ = 0f
+                tab.background = null
+                for (i in 0 until tabs.childCount) tabs.getChildAt(i).apply {
+                    animate().cancel(); translationX = 0f
+                }
+                tabs.invalidate()
+                val now = client.state.value
+                if (save && target != from && now.account == account && now.panel == Panel.CHATS &&
+                    now.selected == null && now.orderedFolders() == original) {
+                    val moved = original.toMutableList().apply { add(target, removeAt(from)) }
+                    accountPrefs.edit().putString("folderOrder-$account", moved.joinToString(",") { it.id.toString() }).apply()
+                    update(now)
+                }
+            }
+            tab.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) { if (active) finish(false) }
+            })
+            tab.setOnLongClickListener {
+                if (tabs.dragging || tab.parent !== tabs) return@setOnLongClickListener false
+                active = true
+                tabs.dragging = true
+                target = from
+                initialScroll = strip.scrollX
+                start = pointer
+                strip.requestDisallowInterceptTouchEvent(true)
+                tab.translationZ = dp(5).toFloat()
+                tab.background = round(ice, 12)
+                frame.run()
+                true
+            }
+            tab.setOnTouchListener { _, event ->
+                pointer = event.rawX
+                if (!active) false else {
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_UP -> {
+                            tab.removeCallbacks(frame); frame.run(); finish(true)
+                        }
+                        android.view.MotionEvent.ACTION_CANCEL, android.view.MotionEvent.ACTION_POINTER_DOWN -> finish(false)
+                    }
+                    false // Let View clear its pressed/long-click state on UP and CANCEL.
+                }
+            }
+        }
         var folder = -1
         var composeButton: View? = null
         var priorFirst = 0
@@ -1321,9 +1452,7 @@ class MainActivity : Activity() {
         list.setOnItemLongClickListener { _, _, position, _ ->
             val chat = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
             val option = if (chat.pinned) ui("取消置顶") else ui("置顶")
-            dialog = MaterialAlertDialogBuilder(this).setTitle(chat.displayTitle())
-                .setItems(arrayOf(option)) { _, _ -> client.pin(chat.id, !chat.pinned) }
-                .setNegativeButton(ui("取消"), null).show()
+            actionSheet(chat.displayTitle(), listOf(option)) { client.pin(chat.id, !chat.pinned) }
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
@@ -1431,13 +1560,14 @@ class MainActivity : Activity() {
                         folders = ordered
                         strip.visibility = if (folders.size > 1) View.VISIBLE else View.GONE
                         tabs.removeAllViews()
-                        for (item in folders) {
+                        tabs.dragging = false
+                        for ((index, item) in folders.withIndex()) {
                             val tab = label(if (item.id == 0) ui("全部") else item.title, 15, muted, true).apply {
                                 pad(16, 0)
                                 gravity = Gravity.CENTER
                                 setSingleLine()
                                 setOnClickListener { if (item.id == folder) list.setSelection(0) else client.selectFolder(item.id) }
-                                setOnLongClickListener { moveFolder(item); true }
+                                enableDrag(this, index)
                             }
                             tabs.addView(tab, wrap, dp(46))
                         }
@@ -1565,20 +1695,37 @@ class MainActivity : Activity() {
             (s.selected.kind != ChatKind.SECRET || s.selected.secretState == SecretState.READY)
     }
 
+    private fun actionSheet(title: String, items: List<String>, destructive: Int = -1, choose: (Int) -> Unit) {
+        val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(this)
+        val content = column().apply {
+            setBackgroundColor(chrome)
+            addView(View(this@MainActivity).apply { background = round(muted, 2) },
+                LinearLayout.LayoutParams(dp(34), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(9) })
+            addView(label(title, 15, subtle, true).line().apply { pad(20, 14) }, fill, wrap)
+            items.forEachIndexed { i, name ->
+                val color = if (i != destructive) ink else if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
+                addView(label(name, 16, color).apply {
+                    gravity = Gravity.CENTER_VERTICAL; pad(20, 10); minimumHeight = dp(50)
+                    background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(ice), null, round(white, 0))
+                    setOnClickListener { sheet.dismiss(); choose(i) }
+                }, fill, wrap)
+            }
+        }
+        sheet.setContentView(ScrollView(this).apply { addView(content, fill, wrap) })
+        dialog = sheet
+        sheet.show()
+    }
+
     private fun attachments(id: Long) {
         if (!canSend(id) || pick != null) return
         hideKeyboard()
         val kinds = listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE, MediaKind.DOCUMENT, MediaKind.STICKER)
-        dialog = MaterialAlertDialogBuilder(this).setTitle("发送附件（最多 ${AttachmentPicker.LIMIT_MIB} MiB）")
-            .setItems(arrayOf(ui("图片"), ui("视频"), ui("音频"), ui("语音（OGG Opus）"), ui("文档"), ui("收藏贴纸"))) { _, index ->
-                if (!canSend(id) || pick != null) return@setItems
-                val kind = kinds[index]
-                if (kind == MediaKind.STICKER) {
-                    stickers(id)
-                } else {
-                    chooseFile(id, kind)
-                }
-            }.show()
+        actionSheet("发送附件（最多 ${AttachmentPicker.LIMIT_MIB} MiB）",
+            listOf(ui("图片"), ui("视频"), ui("音频"), ui("语音（OGG Opus）"), ui("文档"), ui("收藏贴纸"))) { index ->
+            if (!canSend(id) || pick != null) return@actionSheet
+            val kind = kinds[index]
+            if (kind == MediaKind.STICKER) stickers(id) else chooseFile(id, kind)
+        }
     }
 
     private fun chooseFile(id: Long, kind: MediaKind) {
@@ -1717,7 +1864,9 @@ class MainActivity : Activity() {
                 val item = tabs.getChildAt(i) as TextView
                 item.isSelected = item.tag == selected
                 item.setTextColor(if (item.isSelected) blue else muted)
-                item.background = if (item.isSelected) round(ice, 16) else null
+                item.background = if (item.isSelected) android.graphics.drawable.LayerDrawable(arrayOf(round(blue, 2))).apply {
+                    setLayerInset(0, dp(10), dp(41), dp(10), 0)
+                } else null
             }
         }
         if (tag == null) {
@@ -1790,15 +1939,14 @@ class MainActivity : Activity() {
             ChatKind.CHANNEL -> "频道"
         }
         val options = arrayOf(ui("加入"), ui("退出"))
-        dialog = MaterialAlertDialogBuilder(this).setTitle(chat.displayTitle())
-            .setItems(options) { _, index ->
+        actionSheet(chat.displayTitle(), options.toList(), destructive = 1) { index ->
                 val verb = options[index]
                 dialog = MaterialAlertDialogBuilder(this).setTitle("确认$verb$type？")
                     .setMessage(chat.title.ifBlank { ui("未命名会话") })
                     .setPositiveButton(verb) { _, _ ->
                         if (client.state.value.selected?.id == chat.id) client.membership(chat.id, index == 0)
                     }.setNegativeButton("取消", null).show()
-            }.setNegativeButton("取消", null).show()
+        }
     }
 
     private fun messageMenu(id: Long, message: Message) {
@@ -1822,9 +1970,7 @@ class MainActivity : Activity() {
                     if (client.state.value.selected?.id == id) client.delete(id, message.id)
                 }.setNegativeButton("取消", null).show()
         }
-        dialog = MaterialAlertDialogBuilder(this).setTitle(ui("消息操作"))
-            .setItems(actions.keys.toTypedArray()) { _, index -> actions.values.elementAt(index)() }
-            .setNegativeButton("取消", null).show()
+        actionSheet(ui("消息操作"), actions.keys.toList(), actions.size - 1) { actions.values.elementAt(it)() }
     }
 
     private fun messageInput(id: Long, message: Message, editing: Boolean) {
@@ -2220,7 +2366,7 @@ class MainActivity : Activity() {
                 } else duration.trim().ifBlank { description }
                 media.setOnClickListener {
                     if (!file) collection?.let {
-                        playMedia(this@MainActivity, client, it, chatId, m)
+                        playMedia(this@MainActivity, client, playback, chatId, m)
                     }
                     else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
                     else if (!a.downloading) client.download(a.fileId)

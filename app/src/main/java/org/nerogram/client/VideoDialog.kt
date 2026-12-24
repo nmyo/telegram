@@ -22,7 +22,7 @@ import android.widget.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
-// Called on the UI thread. The parent job must be cancelled in Activity.onStop.
+// Called on the UI thread. The parent survives onStop and is cancelled in onDestroy.
 internal fun playMedia(activity: Activity, client: Client, parent: Job, chatId: Long, message: Message) {
     if (!parent.isActive || activity.isFinishing || activity.isDestroyed) return
     val screen = client.state.value
@@ -59,6 +59,7 @@ internal fun playMedia(activity: Activity, client: Client, parent: Job, chatId: 
 
 internal class PlaybackDialog(private val host: Activity) :
     Dialog(host, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
+    private val transfers = (host.application as NeroApp).transfers
     private val surface = PlayerView(host).apply {
         useController = false
         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
@@ -182,6 +183,7 @@ internal class PlaybackDialog(private val host: Activity) :
     }
     override fun onStart() {
         super.onStart()
+        transfers.playback(this, true)
         window?.setLayout(MATCH_PARENT, MATCH_PARENT)
         if (Build.VERSION.SDK_INT >= 30) window?.insetsController?.apply {
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -200,10 +202,12 @@ internal class PlaybackDialog(private val host: Activity) :
             engine = player
             surface.player = player
             player.setAudioAttributes(AudioAttributes.DEFAULT, true)
+            player.setWakeMode(C.WAKE_MODE_LOCAL)
             player.setHandleAudioBecomingNoisy(true)
             player.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
                     val playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+                    transfers.playback(this@PlaybackDialog, playing && player.playbackState != Player.STATE_IDLE && isShowing)
                     toggle.setImageResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
                     toggle.contentDescription = host.ui(if (playing) "暂停" else "播放")
                     if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) || player.playbackState == Player.STATE_ENDED) showControls()
@@ -219,6 +223,7 @@ internal class PlaybackDialog(private val host: Activity) :
         } catch (_: Exception) { failed() }
     }
     private fun failed() {
+        transfers.playback(this, false)
         status.text = host.ui("播放失败，文件可能已损坏或不支持此格式")
         surface.visibility = View.GONE
         showControls()
@@ -231,6 +236,7 @@ internal class PlaybackDialog(private val host: Activity) :
         surface.player = null
         engine?.release()
         engine = null
+        transfers.playback(this, false)
         super.onStop()
     }
 }
