@@ -19,6 +19,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private var generation = 0L
     private val pending = mutableMapOf<Long, (JSONObject) -> Unit>()
     private val store = Timeline()
+    var identity: (AccountInfo) -> Unit = {}
+    private var ownId = 0L
+    private fun remember(user: JSONObject) {
+        if (user.type != "user" || user.optLong("id") == 0L) return
+        ownId = user.getLong("id")
+        identity(AccountInfo.fromUser(screen.account, user))
+    }
 
     private fun request(query: JSONObject, reply: (JSONObject) -> Unit) {
         pending[++sequence] = reply
@@ -123,6 +130,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (event.type == "updateAuthorizationState") {
             authorization(event.getJSONObject("authorization_state"))
         } else if (screen.auth == Auth.READY) {
+            if (event.type == "updateUser" && ownId != 0L) {
+                event.optJSONObject("user")?.takeIf { it.optLong("id") == ownId }?.let(::remember)
+            }
             screen = store.update(screen, event)
         }
     }
@@ -153,6 +163,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             account = screen.account)
         if (state.type == "authorizationStateWaitTdlibParameters") authRequest(parameters())
         if (auth == Auth.READY) {
+            request(td("getMe"), ::remember)
             write(td("setOption", "name" to "notification_group_count_max",
                 "value" to td("optionValueInteger", "value" to 10)))
             loadChats()
@@ -237,6 +248,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     screen = screen.copy(searching = false, error = user.errorMessage())
                     return@request
                 }
+                remember(user)
                 val person = store.readUser(user)
                 screen = screen.copy(profile = person, firstName = user.optString("first_name"), lastName = user.optString("last_name"))
                 request(td("getUserFullInfo", "user_id" to person.id)) detail@{ info ->

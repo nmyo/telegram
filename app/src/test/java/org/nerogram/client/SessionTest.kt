@@ -18,6 +18,32 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun accountMenuUsesOnlySelfAndFindsAvailableDatabase() {
+        val saved = mutableListOf<AccountInfo>()
+        client.configure(2)
+        client.identity = { saved.add(it) }
+        auth("Ready")
+        val user = td("user", "id" to 18, "first_name" to "测试", "phone_number" to "12345678",
+            "profile_photo" to td("profilePhoto", "minithumbnail" to td("minithumbnail", "data" to "AQI=")))
+        reply(wire.first { it.type == "getMe" }, user)
+        val me = AccountInfo(2, "测试", "+12345678", "AQI=")
+        assertEquals(me, saved.single())
+        client.receive(td("updateUser", "user" to td("user", "id" to 19, "first_name" to "其他")))
+        assertEquals(1, saved.size)
+        assertEquals(1, saved.freeAccount(2))
+        assertEquals(3, saved.freeAccount(1))
+        assertNull(listOf(me, me.copy(slot = 3)).freeAccount(1))
+    }
+
+    @Test fun countrySearchAndPhoneEntry() {
+        val country = DialCountry.parse("86;CN;China;XXX XXXX XXXX")
+        assertTrue(country.matches("+86")); assertTrue(country.matches("china"))
+        assertEquals("+8613800000000", phoneNumber(country.code, "138 0000 0000"))
+        assertEquals("+12025550123", phoneNumber(country.code, "+1 (202) 555-0123"))
+        assertNull(phoneNumber("86", "12+345"))
+        assertNull(phoneNumber("86", "123456789012345"))
+    }
+
     @Test fun reconnectTracksRouteNotJustType() {
         val wifi = Link(1L, "WiFi")
         assertNotEquals(wifi, Link(2L, "WiFi"))

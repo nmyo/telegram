@@ -19,7 +19,16 @@ class NeroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         network.observe()
-        client = TdClient(getSharedPreferences("display", MODE_PRIVATE), notices, network) { account ->
+        val prefs = getSharedPreferences("display", MODE_PRIVATE)
+        if (!prefs.contains("accountIndex")) {
+            val edit = prefs.edit()
+            for (slot in 1..3) {
+                val dir = noBackupFilesDir.resolve(if (slot == 1) "td" else "td-$slot")
+                if (!dir.list().isNullOrEmpty()) edit.putString("identity-$slot", AccountInfo(slot, "恢复已有账号", "", "").encode())
+            }
+            edit.putBoolean("accountIndex", true).apply()
+        }
+        client = TdClient(prefs, notices, network) { account ->
             val suffix = if (account == 1) "" else "-$account"
             td("setTdlibParameters",
                 "database_directory" to noBackupFilesDir.resolve("td$suffix").absolutePath,
@@ -49,6 +58,11 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     val id = JsonClient.createClientId()
                     val session = Session({ parameters(account) }) { JsonClient.send(id, it.toString()) }
                     session.configure(account)
+                    session.identity = { info ->
+                        val key = "identity-$account"
+                        val value = info.encode()
+                        if (prefs.getString(key, null) != value) prefs.edit().putString(key, value).apply()
+                    }
                     session.preferences(prefs.getBoolean("previews", true), prefs.getBoolean("timestamps", true))
                     var lastLink: Link? = null
                     session.start()
@@ -68,6 +82,14 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                             val update = JSONObject(raw)
                             if (update.optInt("@client_id") == id) {
                                 session.receive(update)
+                                if (update.type == "updateAuthorizationState" && session.nextAccount == null) {
+                                    val key = "identity-$account"
+                                    when (session.screen.auth) {
+                                        Auth.READY -> if (!prefs.contains(key)) prefs.edit().putString(key, "{}").apply()
+                                        Auth.PHONE -> prefs.edit().remove(key).apply()
+                                        else -> if (session.loggingOut) prefs.edit().remove(key).apply()
+                                    }
+                                }
                                 if (session.screen.auth == Auth.CLOSED) break
                                 if (session.screen.auth == Auth.READY) notices.update(update, session.screen.selected?.id)
                             }
@@ -75,7 +97,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     }
                     MediaProvider.clear()
                     actions.clear()
-                    val next = session.nextAccount
+                    val next = session.nextAccount ?: if (session.loggingOut) prefs.accounts().firstOrNull()?.slot else null
                     if (next != null) {
                         account = next
                         prefs.edit().putInt("account", account).apply()

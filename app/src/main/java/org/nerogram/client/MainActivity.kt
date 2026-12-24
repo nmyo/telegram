@@ -152,13 +152,14 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (page?.canGoBack == true) goBack() else super.onBackPressed()
+        if (page?.canGoBack == true || returnAccount() != null) goBack() else super.onBackPressed()
     }
 
     private fun goBack() {
         cancelPick()
         hideKeyboard()
-        client.back()
+        val previous = returnAccount()
+        if (previous != null) client.switchAccount(previous) else client.back()
     }
 
     private fun hideKeyboard() {
@@ -179,13 +180,14 @@ class MainActivity : Activity() {
             updateStickers = null
             unregisterBack?.invoke()
             unregisterBack = null
-            if (Build.VERSION.SDK_INT >= 33 && key.canGoBack) {
+            if (Build.VERSION.SDK_INT >= 33 && (key.canGoBack || returnAccount() != null)) {
                 val callback = OnBackInvokedCallback { goBack() }
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
                 unregisterBack = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback) }
             }
             page = key
             root.removeAllViews()
+            root.setBackgroundColor(if (s.auth == Auth.READY) sky else white)
             if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             error = label("", 14, 0xff952e3e.toInt()).apply {
@@ -217,31 +219,60 @@ class MainActivity : Activity() {
         updateStickers?.invoke(s.stickers)
     }
 
-    private fun accountSlots(current: Int) = column().apply {
-        pad(0, 12)
-        addView(label("独立账号槽位 · 只有当前槽位在线", 14, muted))
-        val row = LinearLayout(this@MainActivity)
-        for (account in 1..3) {
-            val active = account == current
-            val button = action(if (active) "当前 $account" else "槽位 $account", active) {
-                dialog = MaterialAlertDialogBuilder(this@MainActivity)
-                    .setTitle("切换到槽位 $account？")
-                    .setMessage("只有当前槽位在线。切换后槽位 $current 将离线，未发送的本地草稿会清除。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("切换") { _, _ ->
-                        if (client.state.value.account == current) client.switchAccount(account)
-                    }.show()
-            }
-            button.isEnabled = !active
-            row.addView(button, flex())
+    private val accountPrefs by lazy { getSharedPreferences("display", MODE_PRIVATE) }
+    private fun returnAccount(): Int? {
+        val state = client.state.value
+        if (state.auth == Auth.READY || state.auth == Auth.STARTING || state.auth == Auth.CLOSED) return null
+        val others = accountPrefs.accounts().filter { it.slot != state.account }
+        return (others.find { it.slot == accountPrefs.getInt("previousAccount", 0) } ?: others.firstOrNull())?.slot
+    }
+
+    private fun accountMenu(current: Int, accounts: List<AccountInfo>) = column().apply {
+        fun switch(slot: Int, title: String) {
+            dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(title)
+                .setMessage("当前账号会暂时离线，未发送的本地草稿会清除。")
+                .setNegativeButton("取消", null).setPositiveButton("继续") { _, _ ->
+                    val now = client.state.value
+                    if (now.account == current && now.auth == Auth.READY) {
+                        accountPrefs.edit().putInt("previousAccount", current).apply()
+                        client.switchAccount(slot)
+                    }
+                }.show()
         }
-        addView(row, fill, wrap)
+        for (info in accounts.sortedByDescending { it.slot == current }) {
+            val item = LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL; pad(10, 10)
+                background = round(white, 14)
+            }
+            val bitmap = if (info.avatar.isEmpty()) null else runCatching {
+                val bytes = android.util.Base64.decode(info.avatar, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+            val icon = if (bitmap == null) label(info.title.substring(0, info.title.offsetByCodePoints(0, 1)), 18, blue, true).apply {
+                gravity = Gravity.CENTER; background = round(ice, 22)
+            } else ImageView(this@MainActivity).apply {
+                background = round(ice, 22); clipToOutline = true; scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(bitmap)
+            }
+            item.addView(icon, dp(44), dp(44))
+            item.addView(column().apply {
+                pad(12, 0)
+                addView(label(info.title, 16, ink, true).line())
+                if (info.phone.isNotEmpty() && info.phone != info.title) addView(label(info.phone, 14, muted))
+            }, flex())
+            if (info.slot == current) item.addView(label("当前", 14, blue))
+            else item.setOnClickListener { switch(info.slot, "切换到 "+info.title+"？") }
+            addView(item, fill, wrap)
+        }
+        accounts.freeAccount(current)?.let { slot ->
+            addView(action("＋ 添加账号") { switch(slot, "添加账号？") }, fill, wrap)
+        }
     }
 
     private fun login(auth: Auth, account: Int) {
         val (title, prompt) = when (auth) {
-            Auth.STARTING -> "正在连接" to "小猫正在准备你的消息…"
-            Auth.PHONE -> "欢迎来到 NeroGram" to "请输入带国家或地区代码的手机号"
+            Auth.STARTING -> "正在连接" to "正在连接 Telegram…"
+            Auth.PHONE -> "你的手机号码" to "请选择国家或地区，然后输入你的手机号码。"
             Auth.CODE -> "输入验证码" to "请查看 Telegram 或短信中的验证码"
             Auth.EMAIL -> "验证邮箱" to "请输入用于接收验证码的邮箱地址"
             Auth.EMAIL_CODE -> "输入邮箱验证码" to "请查看收件箱和垃圾邮件文件夹"
@@ -250,19 +281,18 @@ class MainActivity : Activity() {
             Auth.CLOSED -> "连接已关闭" to "请等待重新登录，若未恢复请重启应用。"
             Auth.READY -> return
         }
+        if (returnAccount() != null) bar().addView(action("‹ 返回") { goBack() })
+        val frame = FrameLayout(this)
+        root.addView(frame, weight())
         val body = column().apply {
-            gravity = Gravity.CENTER
-            pad(22, 24)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(28), dp(32), dp(28), dp(96))
         }
-        root.addView(ScrollView(this).apply {
-            isFillViewport = true
-            addView(body, fill, wrap)
-        }, weight())
-        body.addView(accountSlots(account), fill, wrap)
-        body.addView(cat(92))
-        body.addView(label(title, 24, ink, true).apply { pad(0, 14); gravity = Gravity.CENTER })
-        body.addView(label(prompt, 15, muted).apply { gravity = Gravity.CENTER })
-        val hint = label("", 14, blue).apply { pad(0, 10); gravity = Gravity.CENTER }
+        val scroll = ScrollView(this).apply { addView(body, fill, wrap) }
+        frame.addView(scroll, FrameLayout.LayoutParams(minOf(dp(460), resources.displayMetrics.widthPixels), fill, Gravity.CENTER_HORIZONTAL))
+        body.addView(label(title, 20, ink, true).apply { gravity = Gravity.CENTER })
+        body.addView(label(prompt, 15, muted).apply { pad(0, 12); gravity = Gravity.CENTER })
+        val hint = label("", 14, blue).apply { pad(0, 6); gravity = Gravity.CENTER }
         body.addView(hint)
         val type = when (auth) {
             Auth.PHONE -> InputType.TYPE_CLASS_PHONE
@@ -276,10 +306,14 @@ class MainActivity : Activity() {
             update = { hint.text = it.hint }
             return
         }
-        val card = column().apply { background = round(white, 24); pad(16, 16) }
-        body.addView(card, fill, wrap)
+        fun outline() = round(white, 10).apply { setStroke(dp(1), muted) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = outline()
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
         val field = input(when (auth) {
-            Auth.PHONE -> "+86  手机号"
+            Auth.PHONE -> "手机号码"
             Auth.EMAIL -> "邮箱地址"
             Auth.PASSWORD -> "云密码"
             else -> "验证码"
@@ -289,21 +323,87 @@ class MainActivity : Activity() {
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        card.addView(field, fill, wrap)
-        val next = action("继续", true) {
+        field.background = null
+        field.minimumHeight = dp(56)
+        var prefix = ""
+        if (auth == Auth.PHONE) {
+            val countries = assets.open("countries.txt").bufferedReader().useLines { lines ->
+                lines.filter { it.isNotBlank() }.map { DialCountry.parse(it) }.toList().sortedBy { it.english }
+            }
+            val country = label("", 17, ink).apply {
+                background = outline(); gravity = Gravity.CENTER_VERTICAL; pad(14, 0)
+                minimumHeight = dp(56); isClickable = true; isFocusable = true
+            }
+            val code = label("", 17, ink).apply { pad(14, 0) }
+            fun choose(c: DialCountry) {
+                prefix = c.code
+                country.text = c.name + "  ▾"
+                code.text = "+" + prefix
+                field.hint = c.pattern.ifBlank { "手机号码" }
+            }
+            choose(countries.firstOrNull { it.iso == java.util.Locale.getDefault().country }
+                ?: countries.first { it.iso == "CN" })
+            val pick = View.OnClickListener {
+                val content = column().apply { pad(18, 10) }
+                val search = input("搜索国家、地区或区号").apply { setSingleLine() }
+                val list = ListView(this)
+                content.addView(search, fill, wrap)
+                content.addView(list, weight())
+                val picker = MaterialAlertDialogBuilder(this).setTitle("选择国家或地区")
+                    .setView(content).setNegativeButton("取消", null).show()
+                dialog = picker
+                fun filter(q: String) {
+                    val choices = countries.filter { it.matches(q.trim()) }
+                    list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, choices)
+                    list.setOnItemClickListener { _, _, index, _ ->
+                        choose(choices[index]); picker.dismiss(); field.requestFocus()
+                    }
+                }
+                search.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: android.text.Editable?) = filter(s.toString())
+                })
+                filter("")
+            }
+            country.setOnClickListener(pick)
+            code.setOnClickListener(pick)
+            body.addView(country, fill, wrap)
+            row.addView(code, wrap, dp(48))
+            code.gravity = Gravity.CENTER
+            row.addView(View(this).apply { setBackgroundColor(muted) }, dp(1), dp(24))
+        }
+        row.addView(field, flex())
+        body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
+        fun submit(value: String) {
+            val state = client.state.value
+            if (!state.busy && state.account == account && state.auth == auth) client.authenticate(value)
+        }
+        val next = action("→", true) {
             val raw = field.text.toString()
             val value = if (auth == Auth.PASSWORD) raw else raw.trim()
             if (value.isEmpty()) field.error = "请先填写此项"
-            else if (!client.state.value.busy && client.state.value.auth == auth) client.authenticate(value)
+            else if (auth == Auth.PHONE) {
+                val number = phoneNumber(prefix, value)
+                if (number == null) field.error = "请检查手机号码"
+                else dialog = MaterialAlertDialogBuilder(this).setTitle("手机号码正确吗？")
+                    .setMessage(number).setNegativeButton("编辑", null)
+                    .setPositiveButton("确认") { _, _ -> submit(number) }.show()
+            } else submit(value)
+        }.apply {
+            contentDescription = "下一步"; textSize = 26f; pad(0, 0)
+            insetTop = 0; insetBottom = 0; cornerRadius = dp(28)
         }
-        card.addView(next, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(14) })
+        frame.addView(next, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+            marginEnd = dp(20); bottomMargin = dp(20)
+        })
         field.setOnEditorActionListener { _, code, _ ->
             if (code == EditorInfo.IME_ACTION_DONE) { next.performClick(); true } else false
         }
         update = {
             hint.text = it.hint
             next.available(!it.busy)
-            next.text = if (it.busy) "验证中…" else "继续"
+            next.text = if (it.busy) "…" else "→"
         }
     }
 
@@ -410,7 +510,9 @@ class MainActivity : Activity() {
             addView(rename, flex())
             addView(editBio, flex())
         }, fill, wrap)
-        body.addView(accountSlots(account), fill, wrap)
+        val accountList = column()
+        body.addView(accountList, fill, wrap)
+        var shownAccounts: List<AccountInfo>? = null
         fun section(title: String) {
             body.addView(label(title, 14, blue, true).apply { pad(4, 14) })
         }
@@ -453,7 +555,7 @@ class MainActivity : Activity() {
         body.addView(cache)
         body.addView(action("刷新缓存用量") { client.storage(false) }, fill, wrap)
         body.addView(action("清理媒体缓存") {
-            dialog = MaterialAlertDialogBuilder(this).setTitle("清理槽位 $account 的媒体缓存？")
+            dialog = MaterialAlertDialogBuilder(this).setTitle("清理当前账号的媒体缓存？")
                 .setMessage("仅清理 TDLib 下载缓存，不删除原文件或发送副本。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清理") { _, _ ->
@@ -473,6 +575,14 @@ class MainActivity : Activity() {
         }, fill, wrap)
         update = { s ->
             val me = s.profile
+            val accounts = accountPrefs.accounts().map { info ->
+                if (info.slot == account && me != null) info.copy(name = me.name) else info
+            }
+            if (accounts != shownAccounts) {
+                shownAccounts = accounts
+                accountList.removeAllViews()
+                accountList.addView(accountMenu(account, accounts), fill, wrap)
+            }
             rename.available(me != null && !s.searching && !s.savingProfile)
             editBio.available(s.bioLoaded && !s.savingProfile)
             refresh.available(!s.loadingDevices)
