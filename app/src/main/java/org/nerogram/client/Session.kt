@@ -19,6 +19,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private var generation = 0L
     private val pending = mutableMapOf<Long, (JSONObject) -> Unit>()
     private val store = Timeline()
+    val calls = Calls({ screen }, { screen = it }, store::person, ::request, write)
 
     private fun request(query: JSONObject, reply: (JSONObject) -> Unit) {
         pending[++sequence] = reply
@@ -28,12 +29,21 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     var nextAccount: Int? = null
         private set
 
+    var push: Push? = null
+        private set
+
+    fun setupPush(allowed: () -> Boolean, fetch: ((String) -> Unit) -> Unit) {
+        push = Push(::request, allowed, fetch)
+    }
+
     fun configure(account: Int, enabled: Boolean) {
         screen = screen.copy(account = account, notifications = enabled)
     }
 
     fun switchAccount(account: Int) {
         if (account !in 1..3 || account == screen.account || nextAccount != null || loggingOut) return
+        if (calls.busy) return
+        push?.disable(screen.auth == Auth.READY && screen.notifications)
         nextAccount = account
         generation++
         pending.clear()
@@ -42,9 +52,67 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun notifications(enabled: Boolean) {
+        if (screen.auth != Auth.READY || loggingOut || nextAccount != null) return
+        if (enabled) push?.enable() else push?.disable(screen.notifications)
         screen = screen.copy(notifications = enabled)
         write(td("setOption", "name" to "notification_group_count_max",
             "value" to td("optionValueInteger", "value" to if (enabled) 10 else 0)))
+    }
+
+    private fun inSettings() = screen.auth == Auth.READY && screen.panel == Panel.SETTINGS && screen.selected == null
+
+    fun devices() {
+        if (!inSettings() || screen.loadingDevices) return
+        val page = generation
+        screen = screen.copy(loadingDevices = true, error = null)
+        request(td("getActiveSessions")) { result ->
+            if (generation != page) return@request
+            val items = result.optJSONArray("sessions")
+            val devices = items?.let { list -> (0 until list.length()).mapNotNull { index ->
+                val item = list.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("id").toLongOrNull() ?: return@mapNotNull null
+                Device(id, item.optString("device_model"), item.optString("application_name"),
+                    item.optBoolean("is_current", true), item.optLong("last_active_date"))
+            }.sortedByDescending { it.current } }
+            screen = screen.copy(devices = devices, loadingDevices = false, error = result.errorMessage())
+        }
+    }
+
+    fun terminate(device: Device) {
+        if (!inSettings() || screen.loadingDevices || device.current || device.id == 0L ||
+            device !in screen.devices.orEmpty()) return
+        val page = generation
+        screen = screen.copy(loadingDevices = true, error = null)
+        request(td("terminateSession", "session_id" to device.id.toString())) { result ->
+            if (generation != page) return@request
+            screen = screen.copy(loadingDevices = false, error = result.errorMessage(),
+                devices = if (result.type == "ok") screen.devices?.minus(device) else screen.devices)
+        }
+    }
+
+    fun changeName(first: String, last: String) {
+        val given = first.trim()
+        val family = last.trim()
+        if (given.isEmpty() || given.codePointCount(0, given.length) > 64 || family.codePointCount(0, family.length) > 64) return
+        saveProfile(td("setName", "first_name" to given, "last_name" to family)) { s ->
+            s.copy(firstName = given, lastName = family, profile = s.profile?.copy(name = "$given $family".trim()))
+        }
+    }
+
+    fun changeBio(bio: String) {
+        if (!screen.bioLoaded || '\n' in bio || '\r' in bio) return
+        saveProfile(td("setBio", "bio" to bio)) { s -> s.copy(profile = s.profile?.copy(bio = bio)) }
+    }
+
+    private fun saveProfile(query: JSONObject, apply: (Screen) -> Screen) {
+        if (!inSettings() || screen.profile == null || screen.searching || screen.savingProfile) return
+        val page = generation
+        screen = screen.copy(savingProfile = true, error = null)
+        request(query) { result ->
+            if (generation != page) return@request
+            val updated = if (result.type == "ok") apply(screen) else screen
+            screen = updated.copy(savingProfile = false, error = result.errorMessage())
+        }
     }
 
     fun storage(clear: Boolean) {
@@ -73,7 +141,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (event.type == "updateAuthorizationState") {
             authorization(event.getJSONObject("authorization_state"))
         } else if (screen.auth == Auth.READY) {
-            screen = store.update(screen, event)
+            if (!calls.receive(event)) screen = store.update(screen, event)
         }
     }
 
@@ -98,7 +166,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             Auth.UNSUPPORTED -> "当前版本暂不支持该验证步骤或新账号注册"
             else -> ""
         }
+        if (auth != Auth.READY && state.type != "authorizationStateWaitTdlibParameters") push?.disable(false)
         pending.clear()
+        calls.reset()
         screen = Screen(auth = auth, hint = hint, previews = screen.previews, timestamps = screen.timestamps,
             account = screen.account, notifications = screen.notifications)
         if (state.type == "authorizationStateWaitTdlibParameters") authRequest(parameters())
@@ -129,7 +199,11 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun logout() {
-        if (screen.auth == Auth.READY || screen.auth == Auth.UNSUPPORTED) authRequest(td("logOut"))
+        if (calls.busy) return
+        if (screen.auth == Auth.READY || screen.auth == Auth.UNSUPPORTED) {
+            if (screen.notifications) notifications(false)
+            authRequest(td("logOut"))
+        }
     }
 
     fun loadChats() {
@@ -169,6 +243,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         closeConversation()
         val page = generation
         screen = screen.copy(panel = panel, query = "", results = emptyList(), people = emptyList(),
+            devices = null, loadingDevices = false, savingProfile = false, profile = null,
+            firstName = "", lastName = "", bioLoaded = false,
             searching = panel == Panel.CONTACTS || panel == Panel.SETTINGS)
         when (panel) {
             Panel.CONTACTS -> request(td("getContacts")) { response ->
@@ -183,15 +259,36 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     return@request
                 }
                 val person = store.readUser(user)
-                screen = screen.copy(profile = person)
+                screen = screen.copy(profile = person, firstName = user.optString("first_name"), lastName = user.optString("last_name"))
                 request(td("getUserFullInfo", "user_id" to person.id)) detail@{ info ->
                     if (generation != page) return@detail
                     val bio = info.optJSONObject("bio")?.optString("text").orEmpty()
-                    screen = screen.copy(profile = person.copy(bio = bio), searching = false, error = info.errorMessage())
+                    screen = screen.copy(profile = person.copy(bio = bio), bioLoaded = info.type == "userFullInfo",
+                        searching = false, error = info.errorMessage())
                 }
             }
             else -> Unit
         }
+    }
+
+    fun startSecret(person: Person) {
+        if (screen.auth != Auth.READY || screen.panel != Panel.CONTACTS || screen.selected != null ||
+            screen.searching || person !in screen.people) return
+        val page = ++generation
+        screen = screen.copy(searching = true, error = null)
+        request(td("createNewSecretChat", "user_id" to person.id)) { result ->
+            if (generation != page) return@request
+            screen = screen.copy(searching = false)
+            if (result.type == "chat" && result.optJSONObject("type")?.type == "chatTypeSecret") {
+                open(store.readChat(result))
+            } else screen = screen.copy(error = result.errorMessage() ?: "无法建立秘密聊天")
+        }
+    }
+
+    fun closeSecret(chatId: Long) {
+        val chat = screen.selected ?: return
+        if (chat.id == chatId && chat.kind == ChatKind.SECRET && chat.secretId != 0 && chat.secretState != SecretState.CLOSED)
+            action(td("closeSecretChat", "secret_chat_id" to chat.secretId))
     }
 
     fun openPerson(person: Person) {
@@ -245,7 +342,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             if (page != generation) return@request
             screen = screen.copy(loadingHistory = false, error = result.errorMessage())
             val batch = result.optJSONArray("messages") ?: return@request
-            val older = (0 until batch.length()).map { store.message(batch.getJSONObject(it)) }
+            val older = (0 until batch.length()).map { store.message(batch.getJSONObject(it), chat.kind == ChatKind.SECRET) }
             screen = screen.copy(messages = (screen.messages + older).distinctBy { it.id }.sortedBy { it.id },
                 hasOlder = older.any { cursor == 0L || it.id < cursor })
         }
@@ -269,7 +366,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun membership(chatId: Long, join: Boolean) {
         val chat = screen.selected ?: return
-        if (chat.id != chatId || chat.kind == ChatKind.PRIVATE) return
+        if (chat.id != chatId || chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET) return
         action(td(if (join) "joinChat" else "leaveChat", "chat_id" to chatId))
     }
 
@@ -279,7 +376,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     private fun permitted(chatId: Long, messageId: Long, permission: String, query: JSONObject) {
-        if (screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
+        if (screen.selected?.kind == ChatKind.SECRET || screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
         val page = generation
         request(td("getMessageProperties", "chat_id" to chatId, "message_id" to messageId)) { props ->
             if (page != generation || screen.messages.none { it.id == messageId }) return@request
@@ -299,7 +396,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun forward(chatId: Long, messageId: Long, targetId: Long) {
-        if (screen.chats.none { it.id == targetId }) return
+        if (screen.chats.none { it.id == targetId && it.kind != ChatKind.SECRET }) return
         permitted(chatId, messageId, "can_be_forwarded", td("forwardMessages", "from_chat_id" to chatId,
             "chat_id" to targetId, "message_ids" to JSONArray().put(messageId)))
     }
@@ -366,6 +463,11 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun sendContent(chatId: Long, content: JSONObject, clearText: Boolean = false) {
         if (screen.selected?.id != chatId || screen.sending) return
+        val chat = screen.selected ?: return
+        if (chat.kind == ChatKind.SECRET && (chat.secretState != SecretState.READY || !clearText)) {
+            screen = screen.copy(error = "秘密聊天尚未就绪或不支持此附件")
+            return
+        }
         val page = generation
         screen = screen.copy(sending = true, error = null)
         request(td("sendMessage", "chat_id" to chatId, "input_message_content" to content)) { result ->

@@ -35,13 +35,37 @@ import java.util.Date
 
 class MainActivity : Activity() {
     private val client by lazy { (application as NeroApp).client }
+    private val appearance by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
+    private val sizes = intArrayOf(14, 16, 18, 20, 22)
+    private val fontIndex by lazy { appearance.getInt("size", 1).coerceIn(sizes.indices) }
+
+    override fun attachBaseContext(base: android.content.Context) {
+        val mode = when (base.getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0)) {
+            1 -> android.content.res.Configuration.UI_MODE_NIGHT_NO
+            2 -> android.content.res.Configuration.UI_MODE_NIGHT_YES
+            else -> 0
+        }
+        if (mode == 0) super.attachBaseContext(base) else {
+            val config = android.content.res.Configuration().apply { uiMode = mode }
+            super.attachBaseContext(base.createConfigurationContext(config))
+        }
+    }
+
     private val dark by lazy { resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES }
     private val sky by lazy { if (dark) 0xff101418.toInt() else 0xfff7f9ff.toInt() }
     private val white by lazy { if (dark) 0xff1c2025.toInt() else Color.WHITE }
     private val ink by lazy { if (dark) 0xffe1e3e9.toInt() else 0xff191c20.toInt() }
     private val muted by lazy { if (dark) 0xffc1c7ce.toInt() else 0xff41484e.toInt() }
     private val blue by lazy { NeroStyle.accent(sky) }
-    private val ice by lazy { NeroStyle.outgoing(sky) }
+    private val ice by lazy {
+        when (appearance.getInt("palette", 0)) {
+            1 -> if (dark) 0xff174e45.toInt() else 0xffc1efdf.toInt()
+            2 -> if (dark) 0xff493766.toInt() else 0xffe9dcff.toInt()
+            else -> NeroStyle.outgoing(sky)
+        }
+    }
+    private val compact by lazy { appearance.getInt("density", 0) == 1 }
+    private val bubbleRadius by lazy { listOf(17, 6, 24).getOrElse(appearance.getInt("radius", 0)) { 17 } }
     private val fill = ViewGroup.LayoutParams.MATCH_PARENT
     private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
     private lateinit var root: LinearLayout
@@ -101,6 +125,8 @@ class MainActivity : Activity() {
         }
     }
 
+    private val calls by lazy { CallWindow(this, client) }
+
     override fun onStart() {
         super.onStart()
         (application as NeroApp).notices.apply { foreground = true; clear() }
@@ -114,6 +140,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         if (copying != null) cancelPick()
+        calls.stop()
         collection?.cancel()
         collection = null
         (application as NeroApp).notices.foreground = false
@@ -144,6 +171,7 @@ class MainActivity : Activity() {
     }
 
     private fun render(s: Screen) {
+        calls.render(s.call)
         val id = s.selected?.id.takeIf { s.auth == Auth.READY }
         val key = Page(s.account, s.auth, s.panel, id)
         if (memory.account != s.account) memory = Memory(s.account)
@@ -164,6 +192,8 @@ class MainActivity : Activity() {
             }
             page = key
             root.removeAllViews()
+            if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             error = label("", 14, 0xff952e3e.toInt()).apply {
                 setBackgroundColor(0xffffe7ec.toInt())
                 pad(16, 12)
@@ -308,6 +338,7 @@ class MainActivity : Activity() {
 
     private fun contacts() {
         panelBar("联系人")
+        root.addView(label("长按联系人可通话或开启秘密聊天", 14, muted).apply { pad(16, 8) }, fill, wrap)
         val rows = Rows<Person>({ it.id }) { person, recycled ->
             val row = recycled as? ChatRow ?: ChatRow()
             row.bind(person.id, person.name.ifBlank { "未命名联系人" }, person.handle(), 0)
@@ -316,6 +347,17 @@ class MainActivity : Activity() {
         val list = listView().apply { adapter = rows }
         list.setOnItemClickListener { _, _, position, _ ->
             rows.items.getOrNull(position)?.let { client.openPerson(it) }
+        }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            val person = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
+            dialog = MaterialAlertDialogBuilder(this).setTitle(person.name)
+                .setItems(arrayOf("语音通话", "视频通话", "开启秘密聊天")) { _, index ->
+                    if (index < 2) calls.dial(person, index == 1)
+                    else dialog = MaterialAlertDialogBuilder(this).setTitle("开启秘密聊天？")
+                        .setMessage("仅本机可用，不同步到其他设备。目前只支持文字，不支持阅后即焚。")
+                        .setNegativeButton("取消", null).setPositiveButton("开启") { _, _ -> client.startSecret(person) }.show()
+                }.show()
+            true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
         root.addView(empty, weight())
@@ -334,6 +376,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (calls.permissions(requestCode)) return
         if (requestCode != notificationRequest || !memory.requestingNotifications) return
         memory.requestingNotifications = false
         val s = client.state.value
@@ -341,6 +384,37 @@ class MainActivity : Activity() {
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && notificationPermissionGranted()
         client.notifications(granted)
         if (!granted) Toast.makeText(this, "未获得通知权限，后台通知未开启", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun editProfile(editName: Boolean) {
+        val s = client.state.value
+        val me = s.profile ?: return
+        val fields = column().apply { pad(24, 8) }
+        fun field(hint: String, value: String) = input(hint).apply {
+            setSingleLine()
+            setText(value)
+            fields.addView(this, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(8) })
+        }
+        val first = if (editName) field("名字", s.firstName) else field("个人简介", me.bio)
+        val last = if (editName) field("姓氏（可选）", s.lastName) else null
+        val editor = MaterialAlertDialogBuilder(this).setTitle(if (editName) "编辑姓名" else "编辑简介")
+            .setView(fields).setNegativeButton("取消", null).setPositiveButton("保存", null).show()
+        dialog = editor
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value = first.text.toString().trim()
+            val family = last?.text?.toString()?.trim().orEmpty()
+            val now = client.state.value
+            when {
+                now.account != s.account || now.profile?.id != me.id -> editor.dismiss()
+                editName && (value.isBlank() || value.codePointCount(0, value.length) > 64) -> first.error = "请输入 1 至 64 个字符"
+                editName && family.codePointCount(0, family.length) > 64 -> last?.error = "姓氏最多 64 个字符"
+                !editName && ('\n' in value || '\r' in value) -> first.error = "简介不能换行"
+                else -> {
+                    if (editName) client.changeName(value, family) else client.changeBio(value)
+                    editor.dismiss()
+                }
+            }
+        }
     }
 
     private fun settings(account: Int) {
@@ -357,11 +431,34 @@ class MainActivity : Activity() {
             addView(username)
             addView(bio)
         }, fill, wrap)
+        val rename = action("编辑姓名") { editProfile(true) }
+        val editBio = action("编辑简介") { editProfile(false) }
+        body.addView(LinearLayout(this).apply {
+            addView(rename, flex())
+            addView(editBio, flex())
+        }, fill, wrap)
         body.addView(accountSlots(account), fill, wrap)
         fun section(title: String) {
             body.addView(label(title, 14, blue, true).apply { pad(4, 14) })
         }
         section("聊天显示")
+        fun choice(key: String, title: String, items: Array<String>, index: Int) {
+            body.addView(action("$title：${items[index]}") {
+                dialog = MaterialAlertDialogBuilder(this).setTitle(title)
+                    .setSingleChoiceItems(items, index) { picker, selected ->
+                        picker.dismiss()
+                        if (selected != index) {
+                            appearance.edit().putInt(key, selected).apply()
+                            recreate()
+                        }
+                    }.setNegativeButton("取消", null).show()
+            }, fill, wrap)
+        }
+        choice("theme", "主题", arrayOf("跟随系统", "浅色", "深色"), appearance.getInt("theme", 0).coerceIn(0, 2))
+        choice("size", "消息字号", sizes.map { "$it sp" }.toTypedArray(), fontIndex)
+        choice("palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"), appearance.getInt("palette", 0).coerceIn(0, 2))
+        choice("radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"), appearance.getInt("radius", 0).coerceIn(0, 2))
+        choice("density", "列表间距", arrayOf("舒适", "紧凑"), appearance.getInt("density", 0).coerceIn(0, 1))
         fun toggle(title: String) = MaterialSwitch(this).apply {
             text = title
             textSize = 16f
@@ -380,7 +477,8 @@ class MainActivity : Activity() {
         timestamps.setOnCheckedChangeListener(save)
         section("通知")
         val notifications = toggle("后台消息通知")
-        body.addView(label("仅在应用进程存活且处于后台时通知，不是推送。", 14, muted))
+        body.addView(label(if (PushProvider.configured) "已配置 Firebase 推送，仅通知当前账号，不显示消息正文。"
+            else "此构建未配置 Firebase，仅在应用进程存活且处于后台时通知。", 14, muted))
         notifications.setOnCheckedChangeListener { button, enabled ->
             if (!binding && client.state.value.account == account) {
                 if (enabled && Build.VERSION.SDK_INT >= 33 && !notificationPermissionGranted()) {
@@ -405,6 +503,11 @@ class MainActivity : Activity() {
                 }.show()
         }, fill, wrap)
         section("账号安全")
+        val refresh = action("查看登录设备") { client.devices() }
+        body.addView(refresh, fill, wrap)
+        val devices = column()
+        body.addView(devices, fill, wrap)
+        var displayed: List<Device>? = null
         body.addView(action("注销") {
             dialog = MaterialAlertDialogBuilder(this)
                 .setTitle("注销登录？").setMessage("将退出当前账号并清除本机未发送的草稿。")
@@ -412,6 +515,31 @@ class MainActivity : Activity() {
         }, fill, wrap)
         update = { s ->
             val me = s.profile
+            rename.available(me != null && !s.searching && !s.savingProfile)
+            editBio.available(s.bioLoaded && !s.savingProfile)
+            refresh.available(!s.loadingDevices)
+            refresh.text = when {
+                s.loadingDevices -> "正在处理…"
+                s.devices == null -> "查看登录设备"
+                else -> "刷新登录设备"
+            }
+            if (displayed != s.devices) {
+                displayed = s.devices
+                devices.removeAllViews()
+                for (device in s.devices.orEmpty()) {
+                    val title = device.name.ifBlank { "未知设备" }
+                    val date = DateFormat.format("yyyy-MM-dd HH:mm", device.active * 1000L)
+                    devices.addView(label(title + if (device.current) " · 当前设备" else "", 16, ink, true).apply { pad(4, 8) })
+                    devices.addView(label("${device.app} · 最近活跃 $date", 14, muted))
+                    if (!device.current) devices.addView(action("退出此设备") {
+                        dialog = MaterialAlertDialogBuilder(this).setTitle("退出 $title？")
+                            .setMessage("该设备需要重新登录。不会退出当前设备。")
+                            .setNegativeButton("取消", null).setPositiveButton("退出") { _, _ ->
+                                if (client.state.value.account == account) client.terminate(device)
+                            }.show()
+                    }, fill, wrap)
+                }
+            }
             name.text = me?.name?.ifBlank { "未设置姓名" } ?: "正在获取个人资料…"
             username.text = me?.handle()?.ifBlank { "未设置用户名" }
             bio.text = me?.bio?.ifBlank { "暂无简介" }
@@ -462,6 +590,7 @@ class MainActivity : Activity() {
 
     private fun Chat.prefix() = (if (pinned) "[置顶] " else "") + when (kind) {
         ChatKind.PRIVATE -> ""
+        ChatKind.SECRET -> "[秘密聊天] "
         ChatKind.GROUP -> "[群组] "
         ChatKind.CHANNEL -> "[频道] "
     }
@@ -540,8 +669,9 @@ class MainActivity : Activity() {
         init {
             gravity = Gravity.CENTER_VERTICAL
             background = round(white, 18)
-            pad(14, 13)
-            addView(avatar, dp(48), dp(48))
+            pad(14, if (compact) 6 else 13)
+            val side = dp(if (compact) 38 else 48)
+            addView(avatar, side, side)
             addView(column().apply {
                 pad(12, 0)
                 addView(title)
@@ -570,7 +700,8 @@ class MainActivity : Activity() {
     private fun canSend(id: Long): Boolean {
         val s = client.state.value
         return !isFinishing && !isDestroyed && !isChangingConfigurations && page?.chat == id &&
-            s.auth == Auth.READY && s.selected?.id == id && !s.sending && memory.pending == null
+            s.auth == Auth.READY && s.selected?.id == id && !s.sending && memory.pending == null &&
+            (s.selected.kind != ChatKind.SECRET || s.selected.secretState == SecretState.READY)
     }
 
     private fun attachments(id: Long) {
@@ -659,7 +790,7 @@ class MainActivity : Activity() {
 
     private fun membership(chat: Chat) {
         val type = when (chat.kind) {
-            ChatKind.PRIVATE -> return
+            ChatKind.PRIVATE, ChatKind.SECRET -> return
             ChatKind.GROUP -> "群组"
             ChatKind.CHANNEL -> "频道"
         }
@@ -721,7 +852,7 @@ class MainActivity : Activity() {
     }
 
     private fun forwardTo(id: Long, messageId: Long) {
-        val targets = client.state.value.chats.filter { it.id != id }
+        val targets = client.state.value.chats.filter { it.id != id && it.kind != ChatKind.SECRET }
         if (targets.isEmpty()) {
             Toast.makeText(this, "列表中没有其他会话", Toast.LENGTH_SHORT).show()
             return
@@ -746,6 +877,12 @@ class MainActivity : Activity() {
             client.state.value.selected?.takeIf { it.id == id }?.let { membership(it) }
         }
         header.addView(members)
+        val close = action("结束") {
+            dialog = MaterialAlertDialogBuilder(this).setTitle("结束秘密聊天？")
+                .setMessage("双方将无法在此会话继续发送消息。")
+                .setNegativeButton("取消", null).setPositiveButton("结束") { _, _ -> client.closeSecret(id) }.show()
+        }
+        header.addView(close)
         val older = action("查看更早消息") { client.loadOlder() }
         root.addView(older, fill, wrap)
         val field = input("写消息…")
@@ -794,16 +931,27 @@ class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable) {
                 if (s.isEmpty()) memory.drafts.remove(id) else memory.drafts[id] = s.toString()
-                send.available(s.isNotBlank() && !client.state.value.sending && copying == null)
+                send.available(s.isNotBlank() && canSend(id) && copying == null)
             }
         })
         update = { s ->
+            val secret = s.selected?.kind == ChatKind.SECRET
+            val ready = !secret || s.selected.secretState == SecretState.READY
+            close.visibility = if (secret && s.selected.secretState != SecretState.CLOSED) View.VISIBLE else View.GONE
+            attach.visibility = if (secret) View.GONE else View.VISIBLE
+            field.isEnabled = ready
+            field.hint = when {
+                ready -> "写消息…"
+                s.selected.secretState == SecretState.CLOSED -> "秘密聊天已结束"
+                else -> "等待对方接受…"
+            }
+            if (secret) field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             title.text = s.selected?.displayTitle()
             members.visibility = when (s.selected?.kind) {
                 ChatKind.GROUP, ChatKind.CHANNEL -> View.VISIBLE
                 else -> View.GONE
             }
-            icon.visibility = if (members.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            icon.visibility = if (secret || members.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             older.visibility = if (s.hasOlder || s.loadingHistory) View.VISIBLE else View.GONE
             older.text = if (s.loadingHistory) "正在加载…" else "查看更早消息"
             older.available(!s.loadingHistory)
@@ -811,7 +959,7 @@ class MainActivity : Activity() {
             if (id !in memory.drafts && field.length() > 0) field.text.clear()
             attach.available(!s.sending && copying == null)
             attach.text = if (copying != null) "…" else "＋"
-            send.available(!s.sending && copying == null && field.text.isNotBlank())
+            send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
             send.text = if (s.sending) "发送中" else "发送"
             if (rows.items != s.messages || timestamps != s.timestamps) {
                 timestamps = s.timestamps
@@ -833,7 +981,7 @@ class MainActivity : Activity() {
     private inner class Bubble : LinearLayout(this@MainActivity) {
         private val sender = label("", 13, blue, true)
         private val reply = label("", 13, muted).line()
-        private val body = label("", 16, ink).apply { setTextIsSelectable(true) }
+        private val body = label("", sizes[fontIndex], ink).apply { setTextIsSelectable(true) }
         private val media = label("", 15, blue, true).apply { pad(0, 10) }
         private val stamp = label("", 11, muted).apply { gravity = Gravity.END; setPadding(0, dp(4), 0, 0) }
         private val box = column().apply {
@@ -846,8 +994,10 @@ class MainActivity : Activity() {
         }
         init { addView(box, wrap, wrap) }
         fun bind(chatId: Long, m: Message, timestamps: Boolean, mention: () -> Unit) {
+            val secret = client.state.value.selected?.kind == ChatKind.SECRET
+            body.setTextIsSelectable(!secret)
             val menu = View.OnLongClickListener {
-                messageMenu(chatId, m)
+                if (!secret) messageMenu(chatId, m)
                 true
             }
             box.setOnLongClickListener(menu)
@@ -857,7 +1007,7 @@ class MainActivity : Activity() {
             reply.text = "回复消息 #${m.replyId}"
             gravity = if (m.outgoing) Gravity.END else Gravity.START
             setPaddingRelative(if (m.outgoing) dp(42) else 0, 0, if (m.outgoing) 0 else dp(42), 0)
-            box.background = round(if (m.outgoing) ice else white, 17)
+            box.background = round(if (m.outgoing) ice else white, bubbleRadius)
             sender.visibility = if (!m.outgoing && m.sender.isNotBlank()) View.VISIBLE else View.GONE
             sender.text = m.sender
             sender.setOnClickListener(null)

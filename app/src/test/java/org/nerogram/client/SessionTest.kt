@@ -18,6 +18,38 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    private fun phone(phase: String, outgoing: Boolean = false, id: Int = 9) = client.receive(td("updateCall",
+        "call" to td("call", "user_id" to 8, "id" to id, "is_video" to true, "is_outgoing" to outgoing,
+            "state" to td("callState$phase"))))
+
+    @Test fun incomingRequiresAcceptanceAndConsumesSignalsOnce() {
+        auth("Ready"); phone("Pending"); phone("Ready")
+        assertFalse(client.screen.call!!.accepted); assertNull(client.screen.call!!.ready)
+        client.calls.accept(9, listOf("v"), 92)
+        assertEquals("acceptCall", wire.last().type)
+        phone("Ready"); assertNotNull(client.screen.call!!.ready)
+        for (id in listOf(7, 9, 9)) client.receive(td("updateNewCallSignalingData", "call_id" to id, "data" to "AQI="))
+        val data = client.screen.call!!.signals
+        assertEquals(2, data.size); client.calls.consume(9, data.first().sequence)
+        assertEquals(data.last(), client.screen.call!!.signals.single())
+        client.calls.signal(9, data.first().data); assertEquals("AQI=", wire.last().getString("data"))
+        client.switchAccount(2); assertNull(client.nextAccount)
+        client.calls.hangup(9, 3, Long.MAX_VALUE, false)
+        assertEquals(Long.MAX_VALUE.toString(), wire.last().getString("connection_id"))
+        phone("Ready"); assertNull(client.screen.call)
+    }
+
+    @Test fun outgoingRequiresLocalIntentAndMatchingCallId() {
+        auth("Ready"); phone("Pending", true); assertNull(client.screen.call)
+        client.receive(td("updateUser", "user" to td("user", "id" to 8, "first_name" to "Ada")))
+        client.showPanel(Panel.CONTACTS); reply(wire.last(), td("users", "user_ids" to JSONArray().put(8)))
+        client.calls.dial(8, true, listOf("v"), 92)
+        assertEquals("createCall", wire.last().type); reply(wire.last(), td("callId", "id" to 9))
+        phone("Pending", true, 10); assertNull(client.screen.call)
+        phone("Pending", true); assertTrue(client.screen.call!!.accepted)
+        phone("Discarded", true); assertFalse(client.calls.busy)
+    }
+
     @Test fun mediaUsesNestedInputsAndPreservesTextDraft() {
         auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
         for ((kind, key) in listOf(MediaKind.PHOTO to "photo", MediaKind.VIDEO to "video",
@@ -245,6 +277,68 @@ class SessionTest {
         auth("LoggingOut")
         assertNull(client.screen.profile)
         assertFalse(client.screen.previews || client.screen.timestamps)
+    }
+
+    @Test fun secretTextRequiresReadyAndNeverFallsBackToCloud() {
+        auth("Ready")
+        client.receive(td("updateUser", "user" to td("user", "id" to 8, "first_name" to "Ada")))
+        client.showPanel(Panel.CONTACTS)
+        reply(wire.last(), td("users", "user_ids" to JSONArray().put(8)))
+        client.startSecret(client.screen.people.single())
+        assertEquals("createNewSecretChat", wire.last().type)
+        reply(wire.last(), td("chat", "id" to 1, "title" to "Ada", "last_message" to msg(1),
+            "type" to td("chatTypeSecret", "secret_chat_id" to 11)))
+        assertEquals("", client.screen.selected!!.preview)
+        val count = wire.size
+        client.send("wait"); assertEquals(count, wire.size)
+        fun state(name: String) = client.receive(td("updateSecretChat", "secret_chat" to
+            td("secretChat", "id" to 11, "state" to td("secretChatState$name"))))
+        state("Ready"); client.send("hello")
+        assertEquals("sendMessage", wire.last().type)
+        reply(wire.last(), msg(2).put("can_be_saved", true))
+        assertFalse(client.screen.messages.single().shareable)
+        client.closeSecret(1); assertEquals(11, wire.last().getInt("secret_chat_id"))
+        state("Closed"); client.send("blocked")
+        assertEquals("closeSecretChat", wire.last().type)
+    }
+
+    @Test fun devicesProtectCurrentSessionAndKeep64BitIds() {
+        auth("Ready"); client.showPanel(Panel.SETTINGS); client.devices()
+        val id = "9223372036854775806"
+        reply(wire.last(), td("sessions", "sessions" to JSONArray()
+            .put(td("session", "id" to id, "is_current" to false))
+            .put(td("session", "id" to "1", "is_current" to true))))
+        val devices = client.screen.devices!!
+        val count = wire.size
+        client.terminate(devices.first()); client.terminate(devices.last().copy(id = 55))
+        assertEquals(count, wire.size)
+        client.terminate(devices.last())
+        assertEquals(id, wire.last().getString("session_id"))
+        reply(wire.last(), td("error", "code" to 400))
+        assertEquals(devices, client.screen.devices)
+        client.terminate(devices.last()); reply(wire.last(), td("ok"))
+        assertTrue(client.screen.devices!!.single().current)
+        client.devices(); val pending = wire.last(); client.back()
+        reply(pending, td("sessions", "sessions" to JSONArray()))
+        assertNull(client.screen.devices)
+    }
+
+    @Test fun profileChangesWaitForServerAndIgnoreStaleResults() {
+        auth("Ready"); client.showPanel(Panel.SETTINGS)
+        reply(wire.last(), td("user", "id" to 1, "first_name" to "Ada"))
+        reply(wire.last(), td("userFullInfo"))
+        val count = wire.size
+        client.changeName(" ", "X"); client.changeBio("a\nb")
+        assertEquals(count, wire.size)
+        client.changeName(" Ann ", "Lee")
+        assertEquals("Ada", client.screen.profile!!.name)
+        reply(wire.last(), td("ok")); assertEquals("Ann Lee", client.screen.profile!!.name)
+        client.changeBio("hello"); reply(wire.last(), td("error", "code" to 400))
+        assertEquals("", client.screen.profile!!.bio)
+        client.changeBio("hello"); reply(wire.last(), td("ok"))
+        assertEquals("hello", client.screen.profile!!.bio)
+        client.changeBio("late"); val pending = wire.last(); client.back()
+        reply(pending, td("ok")); assertNull(client.screen.profile)
     }
 
     @Test fun sendReplaceEditDeleteAndLogout() {

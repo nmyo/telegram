@@ -34,6 +34,7 @@ internal class Timeline {
     private fun refreshContacts(screen: Screen, userId: Long): Screen =
         if (screen.panel == Panel.CONTACTS && userId in contactIds && !screen.searching)
             screen.copy(people = sortedContacts()) else screen
+    fun person(id: Long) = users[id]
     fun chat(id: Long) = chats[id]
     fun readUser(user: JSONObject): Person {
         val username = user.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
@@ -43,17 +44,22 @@ internal class Timeline {
         return person
     }
 
+    private val secrets = mutableMapOf<Int, SecretState>()
+
     fun readChat(c: JSONObject): Chat {
         val key = c.getLong("id")
         val type = c.optJSONObject("type")
         val kind = when (type?.type) {
+            "chatTypeSecret" -> ChatKind.SECRET
             "chatTypeBasicGroup" -> ChatKind.GROUP
             "chatTypeSupergroup" -> if (type.optBoolean("is_channel")) ChatKind.CHANNEL else ChatKind.GROUP
             else -> ChatKind.PRIVATE
         }
         val position = c.mainPosition()
-        return Chat(key, c.getString("title"), c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
-            kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup")
+        val secretId = type?.optInt("secret_chat_id") ?: 0
+        return Chat(key, c.getString("title"), if (kind == ChatKind.SECRET) "" else c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
+            kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup",
+            secretId, secrets[secretId] ?: SecretState.PENDING)
     }
 
     private fun Chat.reposition(pos: JSONObject?) = copy(order = pos?.order() ?: 0, pinned = pos?.optBoolean("is_pinned") == true)
@@ -78,7 +84,7 @@ internal class Timeline {
         else -> "[暂不支持此消息]"
     } + optJSONObject("caption")?.optString("text")?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
 
-    fun message(raw: JSONObject): Message {
+    fun message(raw: JSONObject, secret: Boolean = false): Message {
         val sender = raw.optJSONObject("sender_id")
         val name = when (sender?.type) {
             "messageSenderUser" -> users[sender.optLong("user_id")]?.name
@@ -90,8 +96,10 @@ internal class Timeline {
             "messageSendingStateFailed" -> "发送失败"
             else -> ""
         }
-        val shareable = raw.optBoolean("can_be_saved") && raw.optJSONObject("self_destruct_type") == null
-        return Message(raw.getLong("id"), raw.getJSONObject("content").body(), raw.optBoolean("is_outgoing"),
+        val shareable = !secret && raw.optBoolean("can_be_saved") && raw.optJSONObject("self_destruct_type") == null
+        val text = if (secret && raw.optJSONObject("self_destruct_type") != null) "[暂不支持阅后即焚消息]"
+            else raw.getJSONObject("content").body()
+        return Message(raw.getLong("id"), text, raw.optBoolean("is_outgoing"),
             raw.optInt("date"), name.orEmpty(), status,
             if (shareable) raw.getJSONObject("content").attachment() else null, shareable,
             raw.optBoolean("is_outgoing") && raw.getJSONObject("content").type == "messageText",
@@ -101,7 +109,7 @@ internal class Timeline {
 
     fun upsert(screen: Screen, raw: JSONObject, oldId: Long = 0): Screen {
         if (screen.selected?.id != raw.getLong("chat_id")) return screen
-        val msg = message(raw)
+        val msg = message(raw, screen.selected.kind == ChatKind.SECRET)
         val rest = screen.messages.filterNot { it.id == msg.id || it.id == oldId }
         return screen.copy(messages = (rest + msg).sortedBy { it.id })
     }
@@ -109,6 +117,19 @@ internal class Timeline {
     fun update(screen: Screen, event: JSONObject): Screen {
         val id = event.optLong("chat_id")
         val changed = when (event.type) {
+            "updateSecretChat" -> {
+                val secret = event.getJSONObject("secret_chat")
+                val key = secret.getInt("id")
+                val state = when (secret.optJSONObject("state")?.type) {
+                    "secretChatStateReady" -> SecretState.READY
+                    "secretChatStateClosed" -> SecretState.CLOSED
+                    else -> SecretState.PENDING
+                }
+                secrets[key] = state
+                val target = chats.values.firstOrNull { it.kind == ChatKind.SECRET && it.secretId == key }
+                    ?: screen.selected?.takeIf { it.kind == ChatKind.SECRET && it.secretId == key } ?: return screen
+                target.copy(secretState = state)
+            }
             "updateFile" -> return screen.updateFile(event.getJSONObject("file"))
             "updateUser" -> {
                 return refreshContacts(screen, readUser(event.getJSONObject("user")).id)
@@ -122,6 +143,7 @@ internal class Timeline {
             "updateNewMessage", "updateMessageSendSucceeded", "updateMessageSendFailed" ->
                 return upsert(screen, event.getJSONObject("message"), event.optLong("old_message_id"))
             "updateMessageContent" -> if (screen.selected?.id == id) {
+                if (screen.selected.kind == ChatKind.SECRET) return screen
                 val text = event.getJSONObject("new_content").body()
                 return screen.copy(messages = screen.messages.map {
                     if (it.id == event.getLong("message_id")) it.copy(text = text,
@@ -142,7 +164,7 @@ internal class Timeline {
                 when (event.type) {
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"))
-                    "updateChatLastMessage" -> chat.copy(preview = event.preview()).reposition(event.mainPosition())
+                    "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview()).reposition(event.mainPosition())
                     "updateChatDraftMessage" -> chat.reposition(event.mainPosition())
                     "updateChatPosition" -> {
                         val pos = event.getJSONObject("position")
