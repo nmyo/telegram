@@ -1209,9 +1209,12 @@ class MainActivity : Activity() {
 
     private fun chats(query: String? = null) {
         val search = query != null
+        var heading: TextView? = null
+        var shownConnection: Connection? = null
         if (query != null) searchBar(query) else {
             val header = toolbar(false)
-            header.addView(label(ui("消息"), 20, Color.WHITE, true).apply { pad(16, 0) }, flex())
+            heading = label("", 20, Color.WHITE, true).line().apply { pad(16, 0) }
+            header.addView(heading, flex())
             header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
         }
         var previews = false
@@ -1343,6 +1346,10 @@ class MainActivity : Activity() {
                 else -> ui("暂无消息，点右下角开始聊天")
             }
             if (!search) {
+                if (shownConnection != s.connection) {
+                    shownConnection = s.connection
+                    heading?.text = s.connection.title?.let { ui(it) } ?: applicationInfo.loadLabel(packageManager)
+                }
                 val switched = folder != s.folder
                 if (switched && folder != -1) {
                     memory.listAnchor = null

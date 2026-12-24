@@ -29,7 +29,12 @@ internal fun List<ChatFolder>.inLocalOrder(saved: String?): List<ChatFolder> {
 }
 data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long)
 data class ChatFolder(val id: Int, val title: String)
+enum class Connection(val title: String?) {
+    WAITING("等待网络…"), PROXY("正在连接代理…"), CONNECTING("连接中…"), UPDATING("刷新中…"), READY(null)
+}
+
 data class Screen(
+    val connection: Connection = Connection.CONNECTING,
     val folders: List<ChatFolder> = emptyList(),
     val folder: Int = 0,
     val hasMoreChats: Boolean = true,

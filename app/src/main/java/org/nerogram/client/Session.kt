@@ -184,7 +184,17 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             pending.remove(key)?.invoke(event)
             return
         }
-        if (event.type == "updateAuthorizationState") {
+        if (event.type == "updateConnectionState") {
+            val connection = when (event.optJSONObject("state")?.type) {
+                "connectionStateWaitingForNetwork" -> Connection.WAITING
+                "connectionStateConnectingToProxy" -> Connection.PROXY
+                "connectionStateConnecting" -> Connection.CONNECTING
+                "connectionStateUpdating" -> Connection.UPDATING
+                "connectionStateReady" -> Connection.READY
+                else -> return
+            }
+            if (connection != screen.connection) screen = screen.copy(connection = connection)
+        } else if (event.type == "updateAuthorizationState") {
             authorization(event.getJSONObject("authorization_state"))
         } else if (screen.auth == Auth.READY) {
             if (event.type == "updateChatFolders") {
@@ -262,7 +272,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         resolving.values.forEach { waiters -> waiters.forEach { it.complete(null) } }
         resolving.clear()
         pending.clear()
-        screen = Screen(auth = auth, hint = hint, phone = phone, loginCode = code,
+        screen = Screen(auth = auth, connection = screen.connection, hint = hint, phone = phone, loginCode = code,
             editingPhone = keepEditing && auth.canEditPhone,
             previews = screen.previews, timestamps = screen.timestamps,
             account = screen.account)

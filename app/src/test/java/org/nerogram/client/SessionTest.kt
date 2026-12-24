@@ -57,6 +57,23 @@ class SessionTest {
         assertEquals(privacyBases[0], updated.getJSONObject(1).type)
     }
 
+    @Test fun chatHeaderTracksConnectionEvenBeforeAuthorizationAndOnReconnect() {
+        fun state(name: String) = client.receive(td("updateConnectionState", "state" to td("connectionState$name")))
+        assertEquals("连接中…", client.screen.connection.title)
+        state("Updating")
+        auth("Ready")
+        assertEquals("刷新中…", client.screen.connection.title)
+        state("Ready")
+        assertNull(client.screen.connection.title)
+        client.loadChats()
+        assertEquals(Connection.READY, client.screen.connection)
+        state("WaitingForNetwork"); assertEquals(Connection.WAITING, client.screen.connection)
+        state("ConnectingToProxy"); assertEquals(Connection.PROXY, client.screen.connection)
+        state("Connecting"); assertEquals(Connection.CONNECTING, client.screen.connection)
+        state("Ready"); state("Unknown")
+        assertNull(client.screen.connection.title)
+    }
+
     @Test fun sparseDownloadsNeverUseTotalProgressAsReadableData() {
         val local = td("localFile", "path" to "/media", "download_offset" to 1024, "downloaded_prefix_size" to 512,
             "downloaded_size" to 7000)
