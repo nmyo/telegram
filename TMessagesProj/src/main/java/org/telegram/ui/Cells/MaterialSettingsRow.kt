@@ -37,6 +37,7 @@ class MaterialSettingsRow(
         gravity = trailingGravity
     }
     private var tintLeadingIcon = false
+    private var actionColorKey: Int? = null
 
     init {
         // Child order below already accounts for Telegram’s selected language.
@@ -70,6 +71,15 @@ class MaterialSettingsRow(
     }
 
     fun bind(icon: Int, tintIcon: Boolean, title: CharSequence?, subtitle: CharSequence?, value: CharSequence?) {
+        bindContent(icon, tintIcon, title, subtitle, value, null)
+    }
+
+    fun bindAction(icon: Int, title: CharSequence, colorKey: Int) {
+        bindContent(icon, true, title, null, null, colorKey)
+    }
+
+    private fun bindContent(icon: Int, tintIcon: Boolean, title: CharSequence?, subtitle: CharSequence?, value: CharSequence?, colorKey: Int?) {
+        actionColorKey = colorKey
         tintLeadingIcon = tintIcon
         leadingIcon.setImageResource(icon)
         leadingIcon.visibility = if (icon == 0) View.GONE else View.VISIBLE
@@ -102,17 +112,19 @@ class MaterialSettingsRow(
 
     override fun updateColors() {
         val secondary = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider)
-        headline.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider))
+        val primary = Theme.getColor(actionColorKey ?: Theme.key_windowBackgroundWhiteBlackText, resourcesProvider)
+        headline.setTextColor(primary)
         supportingText.setTextColor(secondary)
         trailingText.setTextColor(secondary)
         if (tintLeadingIcon) {
-            leadingIcon.setColorFilter(secondary, PorterDuff.Mode.SRC_IN)
+            leadingIcon.setColorFilter(if (actionColorKey == null) secondary else primary, PorterDuff.Mode.SRC_IN)
         } else {
             leadingIcon.clearColorFilter()
         }
     }
 
     override fun addColorKeys(colors: HashSet<Int>) {
+        actionColorKey?.let { colors.add(it) }
         colors.add(Theme.key_windowBackgroundWhiteBlackText)
         colors.add(Theme.key_windowBackgroundWhiteGrayText)
     }

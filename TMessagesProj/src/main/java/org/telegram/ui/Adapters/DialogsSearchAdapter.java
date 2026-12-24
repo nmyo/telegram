@@ -56,7 +56,7 @@ import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.HashtagSearchCell;
 import org.telegram.ui.Cells.HintDialogCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
-import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Cells.MaterialSettingsRow;
 import org.telegram.ui.Cells.TopicSearchCell;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.ColoredImageSpan;
@@ -1712,7 +1712,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
                 break;
             case VIEW_TYPE_ADD_BY_PHONE:
             default:
-                view = new TextCell(mContext, 16, false);
+                view = new MaterialSettingsRow(mContext, resourcesProvider);
                 break;
         }
         if (viewType == 5) {
@@ -2181,9 +2181,9 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
             }
             case VIEW_TYPE_ADD_BY_PHONE: {
                 String str = (String) getItem(position);
-                TextCell cell = (TextCell) holder.itemView;
-                cell.setColors(-1, Theme.key_windowBackgroundWhiteBlueText2);
-                cell.setText(LocaleController.formatString("AddContactByPhone", R.string.AddContactByPhone, PhoneFormat.getInstance().format("+" + str)), false);
+                MaterialSettingsRow row = (MaterialSettingsRow) holder.itemView;
+                row.bindAction(0, LocaleController.formatString("AddContactByPhone", R.string.AddContactByPhone,
+                        PhoneFormat.getInstance().format("+" + str)), Theme.key_windowBackgroundWhiteBlueText2);
                 break;
             }
             case VIEW_TYPE_INVITE_CONTACT_CELL: {

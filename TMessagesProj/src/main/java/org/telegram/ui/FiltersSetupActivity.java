@@ -9,7 +9,6 @@ import android.content.DialogInterface;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -39,7 +38,6 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -57,7 +55,7 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.CombinedDrawable;
+import org.telegram.ui.Cells.MaterialSettingsRow;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.FolderBottomSheet;
@@ -65,8 +63,6 @@ import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ListView.AdapterWithDiffUtils;
 import org.telegram.ui.Components.LoadingDrawable;
-import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.ProgressButton;
 import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Components.RecyclerListView;
@@ -93,93 +89,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         return this;
     }
 
-    public static class TextCell extends FrameLayout implements Theme.Colorable {
 
-        private SimpleTextView textView;
-        private ImageView imageView;
-
-        public TextCell(Context context) {
-            super(context);
-
-            textView = new SimpleTextView(context);
-            textView.setTextSize(16);
-            textView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
-            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlueText2);
-            textView.setTag(Theme.key_windowBackgroundWhiteBlueText2);
-            addView(textView);
-
-            imageView = new ImageView(context);
-            imageView.setScaleType(ImageView.ScaleType.CENTER);
-            addView(imageView);
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int width = MeasureSpec.getSize(widthMeasureSpec);
-            int height = dp(48);
-
-            textView.measure(MeasureSpec.makeMeasureSpec(width - dp(71 + 23), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
-            imageView.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(50), MeasureSpec.EXACTLY));
-            setMeasuredDimension(width, dp(50));
-        }
-
-        @Override
-        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            int height = bottom - top;
-            int width = right - left;
-
-            int viewLeft;
-            int viewTop = (height - textView.getTextHeight()) / 2;
-            if (LocaleController.isRTL) {
-                viewLeft = getMeasuredWidth() - textView.getMeasuredWidth() - dp(imageView.getVisibility() == VISIBLE ? 64 : 23);
-            } else {
-                viewLeft = dp(imageView.getVisibility() == VISIBLE ? 64 : 23);
-            }
-            textView.layout(viewLeft, viewTop, viewLeft + textView.getMeasuredWidth(), viewTop + textView.getMeasuredHeight());
-
-            viewLeft = !LocaleController.isRTL ? dp(20) : width - imageView.getMeasuredWidth() - dp(20);
-            imageView.layout(viewLeft, 0, viewLeft + imageView.getMeasuredWidth(), imageView.getMeasuredHeight());
-        }
-
-        public void setTextAndIcon(String text, Drawable icon, boolean divider) {
-            textView.setText(text);
-            imageView.setImageDrawable(icon);
-        }
-
-        private Drawable lastThemedDrawable;
-        private int lastBackgroundColor, lastIconColor;
-
-        @Override
-        public void updateColors() {
-            try {
-                if (imageView != null && imageView.getDrawable() instanceof CombinedDrawable) {
-                    final CombinedDrawable combinedDrawable = (CombinedDrawable) imageView.getDrawable();
-                    final int backgroundColor = Theme.getColor(Theme.key_switchTrackChecked);
-                    final int iconColor = Theme.getColor(Theme.key_checkboxCheck);
-                    if (combinedDrawable != lastThemedDrawable || backgroundColor != lastBackgroundColor || iconColor != lastIconColor) {
-                        lastThemedDrawable = combinedDrawable;
-                        lastBackgroundColor = backgroundColor;
-                        lastIconColor = iconColor;
-                        if (combinedDrawable.getBackground() != null) {
-                            combinedDrawable.getBackground().setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
-                        }
-                        if (combinedDrawable.getIcon() != null) {
-                            combinedDrawable.getIcon().setColorFilter(new PorterDuffColorFilter(iconColor, PorterDuff.Mode.MULTIPLY));
-                        }
-                        imageView.invalidate();
-                    }
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
-
-        @Override
-        public void addColorKeys(HashSet<Integer> colors) {
-            colors.add(Theme.key_switchTrackChecked);
-            colors.add(Theme.key_checkboxCheck);
-        }
-    }
 
     public static class SuggestedFilterCell extends FrameLayout implements Theme.Colorable {
 
@@ -655,7 +565,8 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         ArrayList<TLRPC.TL_dialogFilterSuggested> suggestedFilters = getMessagesController().suggestedFilters;
         ArrayList<MessagesController.DialogFilter> dialogFilters = getMessagesController().getDialogFilters();
         items.add(ItemInner.asHint());
-        if (!suggestedFilters.isEmpty() && dialogFilters.size() < 10) {
+        boolean canCreate = canCreateFolder();
+        if (canCreate && !suggestedFilters.isEmpty() && dialogFilters.size() < 10) {
             int start = items.size();
             items.add(ItemInner.asHeader(LocaleController.getString(R.string.FilterRecommended)));
             for (int i = 0; i < suggestedFilters.size(); ++i) {
@@ -676,11 +587,11 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             }
             filtersSectionEnd = items.size();
 
-            if (listView != null) listView.forcedSections.add(AndroidUtilities.pack(filtersSectionStart, filtersSectionEnd - 1 + (dialogFilters.size() < getMessagesController().config.dialogFiltersLimitPremium.get() ? 1 : 0)));
+            if (listView != null) listView.forcedSections.add(AndroidUtilities.pack(filtersSectionStart, filtersSectionEnd - 1 + (canCreate ? 1 : 0)));
         } else {
             filtersSectionStart = filtersSectionEnd = -1;
         }
-        if (dialogFilters.size() < getMessagesController().config.dialogFiltersLimitPremium.get()) {
+        if (canCreate) {
             items.add(ItemInner.asButton(LocaleController.getString(R.string.CreateNewFilter)));
         }
         items.add(ItemInner.asShadow(null));
@@ -799,7 +710,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             }
             if (item.viewType == VIEW_TYPE_CHECK) {
                 if (!getUserConfig().isPremium()) {
-                    showDialog(new PremiumFeatureBottomSheet(this, PremiumPreviewFragment.PREMIUM_FEATURE_FOLDER_TAGS, true));
                     return;
                 }
                 TLRPC.TL_messages_toggleDialogFilterTags req = new TLRPC.TL_messages_toggleDialogFilterTags();
@@ -820,7 +730,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                     return;
                 }
                 if (filter.locked) {
-                    showDialog(new LimitReachedBottomSheet(this, context, LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
+                    showFolderLimit();
                 } else {
                     presentFragment(new FilterCreateActivity(filter));
                 }
@@ -846,13 +756,19 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         return listView;
     }
 
+    private boolean canCreateFolder() {
+        int count = getMessagesController().getDialogFilters().size();
+        return count < getMessagesController().config.dialogFiltersLimitPremium.get()
+                && (getUserConfig().isPremium() || count - 1 < getMessagesController().config.dialogFiltersLimitDefault.get());
+    }
+
+    private void showFolderLimit() {
+        BulletinFactory.of(this).createSimpleBulletin(R.raw.filter_reorder, LocaleController.getString(R.string.FilterAddToAlertFullTitle)).show();
+    }
+
     public void createFolder(INavigationLayout navigationLayout) {
-        final int count = getMessagesController().getDialogFilters().size();
-        if (
-            count - 1 >= getMessagesController().config.dialogFiltersLimitDefault.get() && !getUserConfig().isPremium() ||
-            count >= getMessagesController().config.dialogFiltersLimitPremium.get()
-        ) {
-            showDialog(new LimitReachedBottomSheet(this, getContext(), LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
+        if (!canCreateFolder()) {
+            showFolderLimit();
         } else if (navigationLayout != null) {
             navigationLayout.presentFragment(new FilterCreateActivity());
         }
@@ -1027,7 +943,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                         ItemOptions options = ItemOptions.makeOptions(FiltersSetupActivity.this, cell);
                         options.add(R.drawable.msg_edit, LocaleController.getString(R.string.FilterEditItem), () -> {
                             if (filter.locked) {
-                                showDialog(new LimitReachedBottomSheet(FiltersSetupActivity.this, mContext, LimitReachedBottomSheet.TYPE_FOLDERS, currentAccount, null));
+                                showFolderLimit();
                             } else {
                                 presentFragment(new FilterCreateActivity(filter));
                             }
@@ -1085,7 +1001,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                     view = new TextInfoPrivacyCell(mContext);
                     break;
                 case VIEW_TYPE_BUTTON:
-                    view = new TextCell(mContext);
+                    view = new MaterialSettingsRow(mContext, getResourceProvider());
                     break;
                 case VIEW_TYPE_CHECK:
                     view = new TextCheckCell(mContext);
@@ -1094,6 +1010,10 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                 default:
                     SuggestedFilterCell suggestedFilterCell = new SuggestedFilterCell(mContext);
                     suggestedFilterCell.setAddOnClickListener(v -> {
+                        if (!canCreateFolder()) {
+                            updateRows(true);
+                            return;
+                        }
                         TLRPC.TL_dialogFilterSuggested suggested = suggestedFilterCell.getSuggestedFilter();
                         MessagesController.DialogFilter filter = new MessagesController.DialogFilter();
                         filter.name = suggested.filter.title.text;
@@ -1187,15 +1107,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                     break;
                 }
                 case VIEW_TYPE_BUTTON: {
-                    TextCell textCell = (TextCell) holder.itemView;
-
-                    Drawable drawable1 = mContext.getResources().getDrawable(R.drawable.poll_add_circle);
-                    Drawable drawable2 = mContext.getResources().getDrawable(R.drawable.poll_add_plus);
-                    drawable1.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_switchTrackChecked), PorterDuff.Mode.MULTIPLY));
-                    drawable2.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_checkboxCheck), PorterDuff.Mode.MULTIPLY));
-                    CombinedDrawable combinedDrawable = new CombinedDrawable(drawable1, drawable2);
-
-                    textCell.setTextAndIcon(item.text + "", combinedDrawable, false);
+                    ((MaterialSettingsRow) holder.itemView).bindAction(R.drawable.msg_add, item.text, Theme.key_windowBackgroundWhiteBlueText2);
                     break;
                 }
                 case VIEW_TYPE_CHECK: {
@@ -1297,7 +1209,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         };
 
         private void resetDefaultPosition() {
-            if (UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) {
+            if (getUserConfig().isPremium()) {
                 return;
             }
             ArrayList<MessagesController.DialogFilter> filters = getMessagesController().getDialogFilters();
@@ -1349,14 +1261,13 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         try {
             fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
         } catch (Exception ignore) {}
-        BulletinFactory.of(this).createSimpleBulletin(R.raw.filter_reorder, LocaleController.getString(R.string.OptionPremiumRequiredTitle)).show();
     }
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{HeaderCell.class, TextCell.class, SuggestedFilterCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{HeaderCell.class, MaterialSettingsRow.class, SuggestedFilterCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
 

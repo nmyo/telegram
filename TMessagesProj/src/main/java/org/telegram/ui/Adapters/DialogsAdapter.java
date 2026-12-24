@@ -64,7 +64,7 @@ import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.RequestPeerRequirementsCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
-import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Cells.MaterialSettingsRow;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.UserCell;
 import org.telegram.ui.Components.ArchiveHelp;
@@ -888,7 +888,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             }
             case VIEW_TYPE_TEXT:
             default: {
-                view = new TextCell(mContext);
+                view = new MaterialSettingsRow(mContext, parentFragment == null ? null : parentFragment.getResourceProvider());
                 if (dialogsType == DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER) {
                     ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                 }
@@ -1196,22 +1196,10 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 break;
             }
             case VIEW_TYPE_TEXT: {
-                if (!(holder.itemView instanceof TextCell)) {
-                    return;
-                }
-                TextCell cell = (TextCell) holder.itemView;
-                cell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
-                if (requestPeerType != null) {
-                    if (requestPeerType instanceof TLRPC.TL_requestPeerTypeBroadcast) {
-                        cell.setTextAndIcon(getString(R.string.CreateChannelForThis), R.drawable.msg_channel_create, true);
-                    } else {
-                        cell.setTextAndIcon(getString(R.string.CreateGroupForThis), R.drawable.msg_groups_create, true);
-                    }
-                } else {
-                    cell.setTextAndIcon(getString(R.string.CreateGroupForImport), R.drawable.msg_groups_create, dialogsCount != 0);
-                }
-                cell.setIsInDialogs();
-                cell.setOffsetFromImage(75);
+                MaterialSettingsRow row = (MaterialSettingsRow) holder.itemView;
+                boolean channel = requestPeerType instanceof TLRPC.TL_requestPeerTypeBroadcast;
+                int title = channel ? R.string.CreateChannelForThis : requestPeerType == null ? R.string.CreateGroupForImport : R.string.CreateGroupForThis;
+                row.bindAction(channel ? R.drawable.msg_channel_create : R.drawable.msg_groups_create, getString(title), Theme.key_windowBackgroundWhiteBlueText4);
                 break;
             }
             case VIEW_TYPE_REQUIREMENTS: {
