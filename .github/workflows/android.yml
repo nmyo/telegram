@@ -1,15 +1,9 @@
-name: Android APK
+name: Android public release
 
 on:
   push:
-    branches:
-      - android-personal-baseline
-  workflow_dispatch:
-    inputs:
-      personal:
-        description: Build and upload a signed personal APK (private repositories only)
-        type: boolean
-        default: false
+    branches: [android-public-release]
+    tags: ['nmyo-v*']
 
 permissions:
   contents: read
@@ -22,15 +16,16 @@ jobs:
       CCACHE_DIR: /tmp/telegram-ccache
       CCACHE_MAXSIZE: 2G
     steps:
-      - name: Check build mode
-        if: ${{ inputs.personal && !github.event.repository.private }}
-        run: |
-          echo 'Signed personal builds require a private repository.' >&2
-          exit 1
-
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+
+      - name: Configure release API and contacts
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          PERSONAL_FIREBASE_JSON: ${{ secrets.PERSONAL_FIREBASE_JSON }}
+        run: python3 .github/scripts/configure-personal-android.py
 
       - name: Fetch pinned submodules
         run: git submodule update --init --recursive --depth=1 --jobs 4
@@ -39,16 +34,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: ${{ !inputs.personal && 'gradle' || '' }}
+          cache: gradle
 
       - name: Cache native compiler outputs
-        if: ${{ !inputs.personal }}
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: native-${{ runner.os }}-arm64-ndk27-v1-${{ github.sha }}
+          key: release-native-${{ runner.os }}-arm64-ndk27-v1-${{ github.sha }}
           restore-keys: |
-            native-${{ runner.os }}-arm64-ndk27-v1-
+            release-native-${{ runner.os }}-arm64-ndk27-v1-
 
       - name: Install Android build tools
         shell: bash
@@ -76,21 +70,6 @@ jobs:
             'ndk;27.2.12479018' 'cmake;3.22.1'
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
 
-      - name: Configure public smoke build
-        if: ${{ !inputs.personal }}
-        env:
-          TELEGRAM_API_ID: '1'
-          TELEGRAM_API_HASH: '00000000000000000000000000000000'
-        run: python3 .github/scripts/configure-personal-android.py
-
-      - name: Configure private personal build
-        if: ${{ inputs.personal && github.event.repository.private }}
-        env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          PERSONAL_FIREBASE_JSON: ${{ secrets.PERSONAL_FIREBASE_JSON }}
-        run: python3 .github/scripts/configure-personal-android.py
-
       - name: Build unsigned APK
         run: |
           ./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain \
@@ -117,69 +96,61 @@ jobs:
           grep -Eq "^native-code:[[:space:]]*'arm64-v8a'[[:space:]]*$" <<< "$badging"
           echo "UNSIGNED_APK=$apk" >> "$GITHUB_ENV"
 
-      - name: Sign and verify installation test APK (temporary key, no login)
-        if: ${{ !inputs.personal }}
-        shell: bash
-        run: |
-          umask 077
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          keydir=$(mktemp -d "$RUNNER_TEMP/test-signing.XXXXXXXX")
-          TEST_STORE_PASS=$(openssl rand -hex 24)
-          export TEST_STORE_PASS
-          keytool -genkeypair -keystore "$keydir/test.p12" -storetype PKCS12 \
-            -storepass:env TEST_STORE_PASS -keypass:env TEST_STORE_PASS \
-            -alias installation-test -keyalg RSA -keysize 2048 -validity 30 \
-            -dname 'CN=Unofficial installation test only' -noprompt
-          mkdir -p dist
-          "$tools/zipalign" -P 16 -f 4 "$UNSIGNED_APK" "$keydir/aligned.apk"
-          "$tools/apksigner" sign --ks "$keydir/test.p12" --ks-key-alias installation-test \
-            --ks-pass env:TEST_STORE_PASS --key-pass env:TEST_STORE_PASS \
-            --out dist/telegram-arm64-install-test.apk "$keydir/aligned.apk"
-          unset TEST_STORE_PASS
-          "$tools/apksigner" verify --verbose dist/telegram-arm64-install-test.apk
-
-      - name: Upload signed installation test APK
-        if: ${{ !inputs.personal }}
+      - name: Transfer unsigned APK for signing
+        if: startsWith(github.ref, 'refs/tags/nmyo-v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: telegram-arm64-install-test-no-login
-          path: dist/telegram-arm64-install-test.apk
+          name: unsigned-arm64
+          path: ${{ env.UNSIGNED_APK }}
           if-no-files-found: error
           retention-days: 1
 
-      - name: Sign and verify APK
-        if: ${{ inputs.personal && github.event.repository.private }}
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/nmyo-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: unsigned-arm64
+          path: incoming
+
+      - name: Sign and verify release certificate
         shell: bash
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          for name in SIGNING_KEYSTORE_BASE64 SIGNING_STORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
-            if [[ -z ${!name} ]]; then
-              echo "Missing signing configuration: $name" >&2
-              exit 1
-            fi
-          done
           umask 077
-          keystore=$(mktemp "$RUNNER_TEMP/personal-keystore.XXXXXXXX")
+          : "${SIGNING_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${SIGNING_STORE_PASSWORD:?Missing ANDROID_STORE_PASSWORD}"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          shopt -s nullglob
+          apks=(incoming/*.apk)
+          [[ ${#apks[@]} == 1 ]]
+          keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           unset SIGNING_KEYSTORE_BASE64
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          mkdir -p dist
-          "$tools/zipalign" -P 16 -f 4 "$UNSIGNED_APK" "$RUNNER_TEMP/personal-aligned.apk"
-          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$SIGNING_KEY_ALIAS" \
-            --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD \
-            --out dist/telegram-personal.apk "$RUNNER_TEMP/personal-aligned.apk"
-          "$tools/apksigner" verify --verbose dist/telegram-personal.apk
+          "$tools/zipalign" -P 16 -f 4 "${apks[0]}" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias release \
+            --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_STORE_PASSWORD \
+            --out Nmyo-arm64.apk "$RUNNER_TEMP/aligned.apk"
+          unset SIGNING_STORE_PASSWORD
+          "$tools/apksigner" verify --verbose --print-certs Nmyo-arm64.apk | tee "$RUNNER_TEMP/verify.txt"
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: f7e819d49a81da71032a31913d04a7738ec398c2d1e4cb7ea81b15b5a9953a30' "$RUNNER_TEMP/verify.txt"
+          sha256sum Nmyo-arm64.apk > Nmyo-arm64.apk.sha256
 
-      - name: Upload private APK
-        if: ${{ inputs.personal && github.event.repository.private }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: telegram-personal-android
-          path: dist/telegram-personal.apk
-          if-no-files-found: error
-          retention-days: 7
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Nmyo-arm64.apk Nmyo-arm64.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Nmyo $GITHUB_REF_NAME" \
+            --notes "Unofficial ARM64 Android client using the Telegram API. Not affiliated with Telegram. Source and build instructions: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_REF_NAME (see PERSONAL-ANDROID.md and LICENSE)."
