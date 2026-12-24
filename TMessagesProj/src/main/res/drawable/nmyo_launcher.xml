@@ -2,5 +2,7 @@
     android:width="48dp" android:height="48dp"
     android:viewportWidth="48" android:viewportHeight="48">
     <path android:fillColor="#12354D" android:pathData="M24,0a24,24 0,1 0,0 48a24,24 0,1 0,0 -48" />
-    <path android:fillColor="#78F1CB" android:pathData="M12,35V13H18L30,26V13H36V35H30L18,22V35Z" />
+    <group android:pivotX="24" android:pivotY="24" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:fillColor="#78F1CB" android:pathData="M12,35V13H18L30,26V13H36V35H30L18,22V35Z" />
+    </group>
 </vector>
