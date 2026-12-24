@@ -10,6 +10,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   android:
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      code: ${{ steps.release.outputs.code }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -86,8 +89,41 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
           if unzip -Z1 "$apk" | grep -E 'lib(tmessages|twidget|tgnet)'; then exit 1; fi
           stat -c '%s bytes' "$apk"
+      - name: Detect a new version on main
+        id: release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          def api(path, query):
+              return subprocess.check_output(['gh', 'api', 'repos/{owner}/{repo}/' + path, '--jq', query], text=True).strip()
+
+          def versions(gradle):
+              code, = re.findall(r"(?m)^\s*versionCode +([1-9][0-9]*) *$", gradle)
+              name, = re.findall(r"(?m)^\s*versionName +'([0-9]+\.[0-9]+\.[0-9]+)' *$", gradle)
+              return int(code), tuple(map(int, name.split('.'))), name
+
+          code, version, name = versions(Path('app/build.gradle').read_text())
+          latest = api('releases/latest', '.tag_name')
+          if not re.fullmatch(r'nerogram-v[0-9]+\.[0-9]+\.[0-9]+', latest):
+              raise SystemExit('Unexpected latest release tag')
+          old_code, old_version, old_name = versions(api('contents/app/build.gradle?ref=' + latest, '.content | @base64d'))
+          if latest != 'nerogram-v' + old_name:
+              raise SystemExit('Release tag does not match Gradle')
+          if version <= old_version:
+              print(f'Skipping {name}: latest is {latest}')
+          elif code <= old_code:
+              raise SystemExit('versionCode must increase')
+          else:
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  print(f'version={name}\ncode={code}', file=out)
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.6'
+        if: steps.release.outputs.version != ''
         with:
           name: unsigned-arm64
           path: app/build/outputs/apk/release/app-release-unsigned.apk
@@ -101,7 +137,7 @@ jobs:
           if-no-files-found: error
 
   sign:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.6'
+    if: needs.android.outputs.version != ''
     needs: android
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -112,6 +148,8 @@ jobs:
           path: incoming
       - name: Check release identity and sign on a separate runner
         env:
+          VERSION: ${{ needs.android.outputs.version }}
+          CODE: ${{ needs.android.outputs.code }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
@@ -121,7 +159,7 @@ jobs:
           if [[ ! -x "$tools/apksigner" ]]; then sdkmanager 'build-tools;36.0.0'; fi
           apks=(incoming/app-release-unsigned.apk)
           badging=$("$tools/aapt" dump badging "${apks[0]}")
-          grep -Fq "package: name='org.personal.telegram.web' versionCode='200006' versionName='2.0.6'" <<< "$badging"
+          grep -Fq "package: name='org.personal.telegram.web' versionCode='$CODE' versionName='$VERSION'" <<< "$badging"
           keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
@@ -133,6 +171,10 @@ jobs:
           unset SIGNING_STORE_PASSWORD
           "$tools/apksigner" verify --verbose --print-certs nerogram.apk | tee "$RUNNER_TEMP/verify.txt"
           grep -Fxi 'Signer #1 certificate SHA-256 digest: f7e819d49a81da71032a31913d04a7738ec398c2d1e4cb7ea81b15b5a9953a30' "$RUNNER_TEMP/verify.txt"
+          "$tools/zipalign" -c -P 16 4 nerogram.apk
+          "$tools/aapt" dump badging nerogram.apk > "$RUNNER_TEMP/badging"
+          grep -Fq "package: name='org.personal.telegram.web' versionCode='$CODE' versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          grep -q '^launchable-activity:' "$RUNNER_TEMP/badging"
           sha256sum nerogram.apk > nerogram.apk.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -142,3 +184,79 @@ jobs:
             nerogram.apk.sha256
           if-no-files-found: error
           retention-days: 3
+
+  install:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: signed-arm64
+      - name: Test clean install and upgrade on Android 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c nerogram.apk.sha256
+          gh release download --pattern nerogram.apk --pattern nerogram.apk.sha256 --dir previous
+          (cd previous && sha256sum -c nerogram.apk.sha256)
+          sudo chown "$(id -u)" /dev/kvm
+          sudo chmod u+rw /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager 'emulator' 'platform-tools' "$image"
+          echo no | avdmanager create avd -n check -k "$image" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd check -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell getprop ro.product.cpu.abilist | grep arm64-v8a
+          adb install --no-streaming nerogram.apk
+          adb uninstall org.personal.telegram.web
+          adb install --no-streaming previous/nerogram.apk
+          adb install --no-streaming -r nerogram.apk
+
+  publish:
+    needs: [android, sign, install]
+    if: github.ref == 'refs/heads/main' && needs.sign.result == 'success' && needs.install.result == 'success'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: signed-arm64
+      - name: Verify assets before publishing Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: nerogram-v${{ needs.android.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha256sum -c nerogram.apk.sha256
+          unzip -tq nerogram.apk
+          unzip -Z1 nerogram.apk | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          repo="repos/$GH_REPO"
+          refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            echo "Tag $TAG already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$TAG" nerogram.apk nerogram.apk.sha256 --draft \
+            --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            --notes 'Android 8.0+ · ARM64 · 正式签名版。下载 nerogram.apk 安装。从 1.x 升级需重新登录，请先保存重要本地资料。未经真机覆盖安装测试。Unofficial Telegram API client, not affiliated with Telegram.'
+          id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
+          verify() {
+            gh api "$repo/releases/$id" > release.json
+            jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" --argjson draft "$1" \
+              '.tag_name == $tag and .target_commitish == $sha and .draft == $draft and (.prerelease | not) and (.assets | length == 2)' release.json
+            for file in nerogram.apk nerogram.apk.sha256; do
+              digest=$(sha256sum "$file" | cut -d' ' -f1)
+              test "$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest' release.json)" = "sha256:$digest"
+            done
+          }
+          verify true
+          gh api -X PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --jq .html_url
+          verify false
+          test "$(gh api "$repo/releases/latest" --jq .id)" = "$id"
+          test "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
