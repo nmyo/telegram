@@ -130,6 +130,24 @@ class SessionTest {
         assertFalse(file.copy(text = "", attachment = null).isBareAttachment())
     }
 
+    @Test fun documentsShareOneConversationRowAcrossPagesAndProgressChanges() {
+        fun doc(id: Long, album: String) = Timeline().message(msg(id).put("can_be_saved", true)
+            .put("media_album_id", album).put("content", td("messageDocument", "document" to
+                td("document", "file_name" to "$id.pdf", "document" to td("file", "id" to id)))))
+        val a = doc(1, "9223372036854775806")
+        val b = doc(2, "9223372036854775806")
+        val page = listOf(b, doc(3, "7"), doc(4, "0"), doc(5, "0"))
+        assertEquals(4, page.conversationRows().size)
+        val rows = (listOf(a) + page).conversationRows()
+        assertEquals(4, rows.size)
+        assertEquals(listOf(1L, 2L), rows.first().map { it.id })
+        assertEquals(0, rows.indexOfFirst { row -> row.any { it.id == b.id } })
+        val changed = b.copy(attachment = b.attachment!!.copy(downloading = true))
+        assertEquals(listOf(a, changed), listOf(a, changed).conversationRows().single())
+        assertEquals(2, listOf(a, b.copy(outgoing = !a.outgoing)).conversationRows().size)
+        assertEquals(3, listOf(a, page[1], b).conversationRows().size)
+    }
+
     @Test fun videoCaptionAndAlbumFollowTelegramMetadataOnly() {
         fun video(id: Long, album: String) = Timeline().message(msg(id).put("can_be_saved", true)
             .put("media_album_id", album).put("content", td("messageVideo", "show_caption_above_media" to true,

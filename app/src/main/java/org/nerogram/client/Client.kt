@@ -25,6 +25,19 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing && attachment != null && other.attachment != null
 data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false, val userId: Long = 0)
+// TDLib delivers an album as individual messages, including across history pages.
+internal fun List<Message>.conversationRows(): List<List<Message>> {
+    val rows = mutableListOf<List<Message>>()
+    var start = 0
+    while (start < size) {
+        var end = start + 1
+        while (end < size && this[start].sameAlbum(this[end])) end++
+        rows.add(subList(start, end))
+        start = end
+    }
+    return rows
+}
+
 // Cross a neighbour's midpoint with the leading edge, even for unequal tab widths.
 internal inline fun folderDropIndex(from: Int, left: Float, width: Int, count: Int, center: (Int) -> Float): Int {
     var target = from

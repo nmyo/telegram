@@ -2037,13 +2037,12 @@ class MainActivity : Activity() {
         header.addView(close)
         val field = input("写消息…")
         var timestamps = false
-        var albumPositions = emptyMap<Long, Pair<Boolean, Boolean>>()
-        val rows = Rows<Message>({ it.id }) { msg, recycled ->
-            val row = recycled as? Bubble ?: Bubble()
-            val joins = albumPositions[msg.id]
-            row.bind(id, msg, timestamps, joins?.first == true, joins?.second == true, { tag ->
+        var messages = emptyList<Message>()
+        val rows = Rows<List<Message>>({ it.first().id }) { group, recycled ->
+            val row = recycled as? MessageRow ?: MessageRow()
+            row.bind(id, group, timestamps, { tag ->
                 client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage, tag) }
-            }) {
+            }) { msg ->
                 if (canSend(id)) {
                     field.append(mentionSuffix(field.text, msg.senderUsername))
                     field.requestFocus()
@@ -2073,7 +2072,7 @@ class MainActivity : Activity() {
             pad(8, 6)
             isStackFromBottom = true
             jumpToMessage = { messageId ->
-                val index = rows.items.indexOfFirst { it.id == messageId }
+                val index = rows.items.indexOfFirst { group -> group.any { it.id == messageId } }
                 if (index >= 0) setSelectionFromTop(index, dp(32))
             }
             transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
@@ -2081,7 +2080,7 @@ class MainActivity : Activity() {
             nearEdge(true, { first, count, total ->
                 latest.floatVisible(first + count < total - 1)
                 if (first != prior) {
-                    val date = rows.items.getOrNull(first)?.date ?: 0
+                    val date = rows.items.getOrNull(first)?.first()?.date ?: 0
                     if (prior >= 0 && date > 0) {
                         day.text = DateFormat.format("yyyy/MM/dd", Date(date * 1000L))
                         day.floatVisible(true)
@@ -2174,30 +2173,25 @@ class MainActivity : Activity() {
             attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("发送附件或收藏贴纸")
             send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
             send.contentDescription = if (s.sending) ui("发送中") else ui("发送")
-            if (rows.items != s.messages || timestamps != s.timestamps) {
+            if (messages != s.messages || timestamps != s.timestamps) {
                 timestamps = s.timestamps
                 val index = list.firstVisiblePosition
-                val anchor = rows.items.getOrNull(index)?.id
+                val anchor = rows.items.getOrNull(index)?.first()?.id
                 val top = list.getChildAt(0)?.top ?: 0
-                val first = rows.items.isEmpty()
-                val prepend = !first && rows.items.first().id != s.messages.firstOrNull()?.id
-                val appended = !first && !prepend && rows.count + 1 == s.messages.size &&
-                    list.lastVisiblePosition == rows.count - 1 && rows.items.last().id == s.messages[s.messages.lastIndex - 1].id
-                if (rows.items !== s.messages) {
-                    albumPositions = buildMap {
-                        s.messages.forEachIndexed { i, m ->
-                            if (m.albumId != 0L) put(m.id, m.sameAlbum(s.messages.getOrNull(i - 1)) to
-                                m.sameAlbum(s.messages.getOrNull(i + 1)))
-                        }
-                    }
-                }
-                rows.replace(s.messages)
+                val first = messages.isEmpty()
+                val prepend = !first && messages.first().id != s.messages.firstOrNull()?.id
+                val previousCount = rows.count
+                val atBottom = list.lastVisiblePosition == previousCount - 1
+                messages = s.messages
+                val grouped = messages.conversationRows()
+                rows.replace(grouped)
+                val appended = !first && !prepend && atBottom && grouped.size == previousCount + 1
                 if (appended && motionEnabled() && list.isAttachedToWindow) {
                     val observer = list.viewTreeObserver
                     observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
                         override fun onPreDraw(): Boolean {
                             if (observer.isAlive) observer.removeOnPreDrawListener(this)
-                            if (list.isAttachedToWindow && list.lastVisiblePosition == rows.count - 1 && rows.items === s.messages)
+                            if (list.isAttachedToWindow && list.lastVisiblePosition == rows.count - 1 && rows.items === grouped)
                                 list.getChildAt(list.childCount - 1)?.enter(y = 10)
                             return true
                         }
@@ -2205,9 +2199,31 @@ class MainActivity : Activity() {
                 }
                 if (first) list.setSelection(rows.count - 1)
                 else if (prepend && anchor != null) {
-                    val pos = s.messages.indexOfFirst { it.id == anchor }
+                    val pos = grouped.indexOfFirst { group -> group.any { it.id == anchor } }
                     if (pos >= 0) list.setSelectionFromTop(pos, top - list.paddingTop)
                 }
+            }
+        }
+    }
+
+    private inner class MessageRow : LinearLayout(this@MainActivity) {
+        private val card = column()
+        init { addView(card, wrap, wrap) }
+        fun bind(chatId: Long, group: List<Message>, timestamps: Boolean, search: (String) -> Unit, mention: (Message) -> Unit) {
+            animate().cancel(); translationY = 0f; alpha = 1f
+            val first = group.first()
+            val multi = group.size > 1
+            val clear = !multi && first.bubbleContent().isBareAttachment() &&
+                (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
+            gravity = if (first.outgoing) Gravity.END else Gravity.START
+            setPaddingRelative(if (first.outgoing) dp(42) else 0, dp(4), if (first.outgoing) 0 else dp(42), 0)
+            card.background = if (clear) null else round(if (first.outgoing) ice else white, bubbleRadius)
+            card.layoutParams.width = if (multi) dp(minOf(320, (resources.configuration.screenWidthDp - 60).coerceAtLeast(120))) else wrap
+            while (card.childCount > group.size) card.removeViewAt(card.childCount - 1)
+            group.forEachIndexed { index, message ->
+                val part = card.getChildAt(index) as? Bubble ?: Bubble().also { card.addView(it, wrap, wrap) }
+                part.layoutParams.width = if (multi) fill else wrap
+                part.bind(chatId, message, timestamps, index > 0, index < group.lastIndex, search) { mention(message) }
             }
         }
     }
@@ -2267,8 +2283,6 @@ class MainActivity : Activity() {
                 rightMargin = dp(5); bottomMargin = dp(3)
             })
         }
-        private val incoming = round(white, bubbleRadius)
-        private val outgoing = round(ice, bubbleRadius)
         init { addView(layer, wrap, wrap) }
         fun bind(chatId: Long, m: Message, timestamps: Boolean, joinedTop: Boolean, joinedBottom: Boolean, searchTag: (String) -> Unit, mention: () -> Unit) {
             animate().cancel()
@@ -2285,18 +2299,16 @@ class MainActivity : Activity() {
             media.setOnLongClickListener(menu)
             reply.visibility = if (joinedTop || m.replyId == 0L) View.GONE else View.VISIBLE
             reply.text = "回复消息 #${m.replyId}"
-            gravity = if (m.outgoing) Gravity.END else Gravity.START
-            setPaddingRelative(if (m.outgoing) dp(42) else 0, if (joinedTop) 0 else dp(4), if (m.outgoing) 0 else dp(42), 0)
             val content = m.bubbleContent()
             val bare = content.isBareAttachment()
-            val bubble = if (m.outgoing) outgoing else incoming
-            val top = if (joinedTop) 0f else dp(bubbleRadius).toFloat()
-            val bottom = if (joinedBottom) 0f else dp(bubbleRadius).toFloat()
-            bubble.cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-            box.background = if (bare) null else bubble
-            if (bare) box.setPadding(0, 0, 0, if (joinedBottom) dp(2) else 0)
-            else box.setPadding(dp(11), dp(if (joinedTop) 1 else 6), dp(11), dp(if (joinedBottom) 1 else 6))
-            layer.layoutParams.width = if (!bare && (joinedTop || joinedBottom)) fill else wrap
+            val compact = bare && when (m.attachment?.kind) {
+                MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.STICKER -> true
+                else -> false
+            }
+            val inset = if (compact) 3 else 11
+            box.setPadding(dp(inset), dp(if (joinedTop) 1 else if (compact) 3 else 7),
+                dp(inset), dp(if (joinedBottom) 1 else if (compact) 3 else 7))
+            layer.layoutParams.width = if (joinedTop || joinedBottom) fill else wrap
             box.layoutParams.width = layer.layoutParams.width
             sender.visibility = if (!joinedTop && !m.outgoing && m.sender.isNotBlank()) View.VISIBLE else View.GONE
             sender.text = m.sender
@@ -2311,30 +2323,39 @@ class MainActivity : Activity() {
             val audio = a?.kind == MediaKind.AUDIO || a?.kind == MediaKind.VOICE
             val side = minOf(resources.configuration.screenWidthDp, resources.configuration.screenHeightDp).coerceAtLeast(160)
             val size = if (video) a.videoSize(side, resources.configuration.smallestScreenWidthDp >= 600) else 234 to 176
-            visual.layoutParams = LinearLayout.LayoutParams(dp(size.first), dp(size.second)).apply {
+            val available = (resources.configuration.screenWidthDp - 60 - 2 * inset).coerceAtLeast(90)
+            val widthDp = minOf(size.first, if (joinedTop || joinedBottom) minOf(320 - 2 * inset, available) else available)
+            visual.layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(size.second * widthDp / size.first)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             play.visibility = if (video) View.VISIBLE else View.GONE
             preview.background = if (a?.kind == MediaKind.STICKER && bare) null else
-                round(if (video) 0xff29323b.toInt() else subtle, if (a?.roundVideo == true) size.first else 10)
-            audioPlay.visibility = if (audio) View.VISIBLE else View.GONE
+                round(if (video) 0xff29323b.toInt() else subtle, if (a?.roundVideo == true) size.first else (bubbleRadius - 3).coerceAtLeast(6))
+            val document = a?.kind == MediaKind.DOCUMENT
+            audioPlay.visibility = if (audio || document) View.VISIBLE else View.GONE
+            audioPlay.text = if (!document) "▶" else when {
+                a.path.isNotBlank() -> "↗"
+                a.downloading -> "…"
+                else -> "↓"
+            }
             audioPlay.setOnLongClickListener(menu)
             info.setOnLongClickListener(menu)
             badge.visibility = View.GONE
             audioPlay.setOnClickListener { media.performClick() }
             info.visibility = if (a == null || photo != null || video) View.GONE else View.VISIBLE
-            info.layoutParams = LinearLayout.LayoutParams(if (audio) dp(minOf(248, side - 80)) else wrap,
+            info.layoutParams = LinearLayout.LayoutParams(if (audio || document) dp(minOf(262, side - 80)) else wrap,
                 if (audio) dp(if (a.kind == MediaKind.VOICE) 56 else 68) else wrap)
+            info.minimumHeight = if (document) dp(54) else 0
             media.maxLines = if (audio) 2 else 1
             media.ellipsize = TextUtils.TruncateAt.END
             media.pad(if (audio) 7 else 0, if (audio) 0 else 5)
             media.visibility = info.visibility
             media.setOnClickListener(null)
             val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
-            visual.visibility = if (video || photo != null || (!audio && thumb > 0)) View.VISIBLE else View.GONE
+            visual.visibility = if (video || photo != null || (!audio && !document && thumb > 0)) View.VISIBLE else View.GONE
             preview.visibility = View.VISIBLE
             preview.contentDescription = when { video -> ui("播放"); photo != null -> ui("图片"); else -> null }
-            preview.bind(if (audio) 0 else thumb, 640) {
+            preview.bind(if (audio || document) 0 else thumb, 640) {
                 if (photo != null) preview.setImageResource(R.drawable.ic_menu_gallery)
             }
             if (thumb == 0 || audio) preview.setImageDrawable(if (photo != null) getDrawable(R.drawable.ic_menu_gallery) else null)
@@ -2358,8 +2379,8 @@ class MainActivity : Activity() {
                 if (video && detail.isNotEmpty()) { badge.text = detail; badge.visibility = View.VISIBLE }
                 media.text = if (file) {
                     val icon = if (a.path.isNotBlank()) "↗" else if (a.downloading) "…" else "↓"
-                    media.maxLines = 2
-                    "$icon  " + a.name.ifBlank { description } + if (detail.isEmpty()) "" else "\n$detail"
+                    media.maxLines = 3
+                    (if (document) "" else "$icon  ") + a.name.ifBlank { description } + if (detail.isEmpty()) "" else "\n$detail"
                 } else if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
                     val title = a.name.ifBlank { if (a.kind == MediaKind.VOICE) ui("语音") else ui("音频") }
                     title + if (detail.isEmpty()) "" else "\n$detail"
@@ -2380,7 +2401,10 @@ class MainActivity : Activity() {
             body.maxWidth = if (video && !joinedTop && !joinedBottom) dp(size.first) else Int.MAX_VALUE
             body.visibility = if (content.text.isBlank()) View.GONE else View.VISIBLE
             body.bindLinks(content) { if (it.isTag) searchTag(it.url) else client.openMention(chatId, it) }
-            stamp.text = if (timestamps) {
+            val overlay = visual.visibility == View.VISIBLE && (above || body.visibility != View.VISIBLE) && info.visibility != View.VISIBLE
+            stamp.background = if (overlay) round(0x66000000, 10) else null
+            stamp.setTextColor(if (overlay) Color.WHITE else muted)
+            stamp.text = if (timestamps && !joinedBottom) {
                 (DateFormat.format("HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
             } else m.status
             stamp.visibility = if (stamp.text.isBlank() || (joinedBottom && m.status.isBlank())) View.GONE else View.VISIBLE
@@ -2392,7 +2416,7 @@ class MainActivity : Activity() {
             val caption = textEnd && a != null
             body.setPadding(0, if (caption) dp(4) else 0, if (textEnd && !caption) reserve else 0,
                 if (caption && reserve > 0) stamp.measuredHeight + dp(3) else if (above) dp(4) else 0)
-            media.setPadding(if (audio) dp(7) else 0, 0, if (!textEnd && !above) reserve + dp(5) else 0, 0)
+            media.setPadding(if (audio || document) dp(9) else 0, 0, if (!textEnd && !above) reserve + dp(5) else 0, 0)
         }
     }
 
