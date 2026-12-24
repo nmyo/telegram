@@ -158,6 +158,9 @@ add_library(tgcalls STATIC
         ${TGCALLS_SOURCES}
         ${WEBRTC_SOURCES}
 )
+if (PERSONAL_QUIET_WEBRTC)
+    target_compile_options(tgcalls PRIVATE -Wno-deprecated-declarations)
+endif()
 target_compile_options(tgcalls PUBLIC
         -Wall -finline-functions -ffast-math)
 set_target_properties(tgcalls PROPERTIES

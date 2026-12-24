@@ -2,10 +2,11 @@
 
 这是非官方构建。源码基于 [DrKLO/Telegram 13.4.6](https://github.com/DrKLO/Telegram/tree/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7)，上游许可证见 [LICENSE](LICENSE)。本轮只做安卓，保留上游应用内名称与图标，不对外分发成品。
 
-## 公开仓库：验证编译流程
+## 公开仓库：ARM64 安装测试（不可登录）
 
 1. 把源码推送到交付仓库的 `android-personal-baseline` 分支，保留上游子模块引用，不覆盖已有的 `main`。推送后检查 Actions → Android APK 的公开编译任务。
-2. 公开任务不需要 Secrets。它使用占位 API 参数，只验证能否编译出包名为 `org.personal.telegram.web` 的四 ABI APK；不签名、不上传成品、不用于登录。如果工作流已存在于仓库默认分支，也可以手动选择待验证分支运行，保持 `personal` 未勾选。
+2. 公开任务不需要 Secrets。它使用占位 API 参数，仅编译 `arm64-v8a`，校验包名 `org.personal.telegram.web` 和架构，并用每次运行新建的临时密钥签名、验签。Actions 的 `telegram-arm64-install-test-no-login` 测试附件公开保留 1 天，不含签名密钥。仅供安装检查，不能用于登录，也无法用不同签名覆盖安装。不要为了测试卸载有数据的同包名应用。需要可登录、可升级的版本请使用下方私有流程。
+3. 工作流超时为 180 分钟。公开构建复用 Gradle 和 ccache 缓存，首次运行需要预热；私有签名任务不读写这些远端缓存。两种流程均只构建 ARM64。
 
 ## 私有仓库：生成可安装的个人 APK
 

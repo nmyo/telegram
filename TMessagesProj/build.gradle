@@ -157,6 +157,9 @@ android {
 
     defaultConfig {
         minSdk 23
+        if (project.hasProperty('personalArm64')) {
+            ndk { abiFilters 'arm64-v8a' }
+        }
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 
@@ -166,6 +169,10 @@ android {
             cmake {
                 version '3.22.1'
                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                if (project.hasProperty('personalNativeCache')) {
+                    arguments '-DCMAKE_C_COMPILER_LAUNCHER=ccache',
+                            '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache', '-DPERSONAL_QUIET_WEBRTC=ON'
+                }
                 targets 'tmessages.49', 'twidget'
             }
         }

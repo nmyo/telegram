@@ -17,7 +17,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
+    env:
+      CCACHE_DIR: /tmp/telegram-ccache
+      CCACHE_MAXSIZE: 2G
     steps:
       - name: Check build mode
         if: ${{ inputs.personal && !github.event.repository.private }}
@@ -36,12 +39,22 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: ${{ !inputs.personal && 'gradle' || '' }}
+
+      - name: Cache native compiler outputs
+        if: ${{ !inputs.personal }}
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: native-${{ runner.os }}-arm64-ndk27-v1-${{ github.sha }}
+          restore-keys: |
+            native-${{ runner.os }}-arm64-ndk27-v1-
 
       - name: Install Android build tools
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm
+          sudo apt-get install -y nasm ccache
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
           mkdir -p "$sdk_root"
           if command -v sdkmanager >/dev/null 2>&1; then
@@ -79,7 +92,14 @@ jobs:
         run: python3 .github/scripts/configure-personal-android.py
 
       - name: Build unsigned APK
-        run: ./gradlew --no-daemon --no-parallel --max-workers=2 -PpersonalAndroid :TMessagesProj_AppStandalone:assembleAfatStandalone
+        run: |
+          ./gradlew --no-daemon --no-parallel --max-workers=2 --console=plain \
+            -PpersonalAndroid -PpersonalArm64 -PpersonalNativeCache \
+            :TMessagesProj_AppStandalone:assembleAfatStandalone
+
+      - name: Native cache statistics
+        if: always()
+        run: if command -v ccache >/dev/null; then ccache --show-stats; fi
 
       - name: Check APK package and supported ABIs
         shell: bash
@@ -94,10 +114,38 @@ jobs:
           tools="$ANDROID_HOME/build-tools/36.0.0"
           badging=$("$tools/aapt" dump badging "$apk")
           grep -Fq "package: name='org.personal.telegram.web' " <<< "$badging"
-          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
-            grep -Eq "^native-code:.*'$abi'" <<< "$badging"
-          done
+          grep -Eq "^native-code:[[:space:]]*'arm64-v8a'[[:space:]]*$" <<< "$badging"
           echo "UNSIGNED_APK=$apk" >> "$GITHUB_ENV"
+
+      - name: Sign and verify installation test APK (temporary key, no login)
+        if: ${{ !inputs.personal }}
+        shell: bash
+        run: |
+          umask 077
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          keydir=$(mktemp -d "$RUNNER_TEMP/test-signing.XXXXXXXX")
+          TEST_STORE_PASS=$(openssl rand -hex 24)
+          export TEST_STORE_PASS
+          keytool -genkeypair -keystore "$keydir/test.p12" -storetype PKCS12 \
+            -storepass:env TEST_STORE_PASS -keypass:env TEST_STORE_PASS \
+            -alias installation-test -keyalg RSA -keysize 2048 -validity 30 \
+            -dname 'CN=Unofficial installation test only' -noprompt
+          mkdir -p dist
+          "$tools/zipalign" -P 16 -f 4 "$UNSIGNED_APK" "$keydir/aligned.apk"
+          "$tools/apksigner" sign --ks "$keydir/test.p12" --ks-key-alias installation-test \
+            --ks-pass env:TEST_STORE_PASS --key-pass env:TEST_STORE_PASS \
+            --out dist/telegram-arm64-install-test.apk "$keydir/aligned.apk"
+          unset TEST_STORE_PASS
+          "$tools/apksigner" verify --verbose dist/telegram-arm64-install-test.apk
+
+      - name: Upload signed installation test APK
+        if: ${{ !inputs.personal }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: telegram-arm64-install-test-no-login
+          path: dist/telegram-arm64-install-test.apk
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Sign and verify APK
         if: ${{ inputs.personal && github.event.repository.private }}
