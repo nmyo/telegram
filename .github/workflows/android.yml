@@ -75,7 +75,7 @@ jobs:
           "$tools/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
           sha256sum "$apk"
           stat -c '%s bytes' "$apk"
-      - name: Verify shrinker and report unsigned release size (not distributed)
+      - name: Verify shrinker and report unsigned release size
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -87,8 +87,58 @@ jobs:
           if unzip -Z1 "$apk" | grep -E 'lib(tmessages|twidget|tgnet)'; then exit 1; fi
           stat -c '%s bytes' "$apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.0'
+        with:
+          name: unsigned-arm64
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nerogram-arm64-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 3
           if-no-files-found: error
+
+  sign:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release nerogram 2.0.0'
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: unsigned-arm64
+          path: incoming
+      - name: Check release identity and sign on a separate runner
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then sdkmanager 'build-tools;36.0.0'; fi
+          apks=(incoming/app-release-unsigned.apk)
+          badging=$("$tools/aapt" dump badging "${apks[0]}")
+          grep -Fq "package: name='org.personal.telegram.web' versionCode='200000' versionName='2.0.0'" <<< "$badging"
+          keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset SIGNING_KEYSTORE_BASE64
+          "$tools/zipalign" -P 16 -f 4 "${apks[0]}" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias release \
+            --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_STORE_PASSWORD \
+            --out nerogram.apk "$RUNNER_TEMP/aligned.apk"
+          unset SIGNING_STORE_PASSWORD
+          "$tools/apksigner" verify --verbose --print-certs nerogram.apk | tee "$RUNNER_TEMP/verify.txt"
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: f7e819d49a81da71032a31913d04a7738ec398c2d1e4cb7ea81b15b5a9953a30' "$RUNNER_TEMP/verify.txt"
+          sha256sum nerogram.apk > nerogram.apk.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-arm64
+          path: |
+            nerogram.apk
+            nerogram.apk.sha256
+          if-no-files-found: error
+          retention-days: 3
