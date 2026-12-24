@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
@@ -247,9 +248,9 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
                             removeAd(sponsoredPeer);
                         });
                         o.dismiss();
-                    })
-                    .addGap()
-                    .add(R.drawable.msg_cancel, getString(R.string.RemoveAds), () -> {
+                    });
+                if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                    o.addGap().add(R.drawable.msg_cancel, getString(R.string.RemoveAds), () -> {
                         if (UserConfig.getInstance(currentAccount).isPremium()) {
                             fragment.getMessagesController().disableAds(true);
                             removeAllAds();
@@ -260,8 +261,9 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
                             new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_ADS, true).show();
                         }
                         o.dismiss();
-                    })
-                    .setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT)
+                    });
+                }
+                o.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT)
                     .setOnTopOfScrim()
                     .setDrawScrim(false)
                     .show();
@@ -923,7 +925,8 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
     }
 
     private boolean isSpeedItemVisible() {
-        if (UserConfig.getInstance(currentAccount).isPremium() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED || UserConfig.getInstance(currentAccount).isPremium()
+                || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
             return false;
         }
         for (MessageObject obj : selectedFiles.values()) {

@@ -101,20 +101,14 @@ public class SearchAdsInfoBottomSheet extends BottomSheetWithRecyclerListView {
         FrameLayout info1 = new FeatureCell(context, R.drawable.menu_privacy, LocaleController.getString(R.string.SearchAdsAbout1Title), LocaleController.getString(R.string.SearchAdsAbout1Subtitle));
         linearLayout.addView(info1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 20, 0, 0));
 
-        final boolean premium = UserConfig.getInstance(currentAccount).isPremium();
-        FrameLayout info2 = new FeatureCell(context, R.drawable.menu_feature_noads, LocaleController.getString(R.string.SearchAdsAbout2Title), AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(premium ? R.string.SearchAdsAbout2SubtitlePremium : R.string.SearchAdsAbout2Subtitle), () -> {
-            if (premium) {
+        if (UserConfig.getInstance(currentAccount).isPremium()) {
+            FrameLayout info2 = new FeatureCell(context, R.drawable.menu_feature_noads, LocaleController.getString(R.string.SearchAdsAbout2Title), AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(R.string.SearchAdsAbout2SubtitlePremium), () -> {
                 MessagesController.getInstance(currentAccount).disableAds(true);
                 remove.run();
-            } else {
-                BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                if (lastFragment == null) return;
-                BaseFragment premiumFragment = new PremiumPreviewFragment(PremiumPreviewFragment.featureTypeToServerString(PremiumPreviewFragment.PREMIUM_FEATURE_ADS));
-                lastFragment.presentFragment(premiumFragment);
-            }
-            dismiss();
-        }), true));
-        linearLayout.addView(info2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16, 0, 0));
+                dismiss();
+            }), true));
+            linearLayout.addView(info2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16, 0, 0));
+        }
 
         View divider = new View(getContext());
         ThemeBind.backgroundColor(divider, Theme.key_divider, resourcesProvider);

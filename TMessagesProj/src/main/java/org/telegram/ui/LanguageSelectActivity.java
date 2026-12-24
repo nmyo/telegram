@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView;
 //import com.google.mlkit.nl.translate.TranslateRemoteModel;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -569,6 +570,15 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
         return getMessagesController().getTranslateController().isContextTranslateEnabled();
     }
 
+    private boolean showAutoTranslationSetting() {
+        return BuildVars.TELEGRAM_PREMIUM_ENABLED && getMessagesController().isTranslationsAutoEnabled()
+                && !getMessagesController().premiumFeaturesBlocked();
+    }
+
+    private boolean showTranslationSettings() {
+        return getMessagesController().isTranslationsManualEnabled() || showAutoTranslationSetting();
+    }
+
     private boolean getChatValue() {
         return getMessagesController().getTranslateController().isFeatureAvailable();
     }
@@ -618,12 +628,12 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
             } else {
                 int count = 0;
                 count++;
-                if (getMessagesController().isTranslationsManualEnabled() || getMessagesController().isTranslationsAutoEnabled()) {
+                if (showTranslationSettings()) {
                     count++;
                     if (getMessagesController().isTranslationsManualEnabled()) {
                         count++;
                     }
-                    if (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()) {
+                    if (showAutoTranslationSetting()) {
                         count++;
                     }
                     if (getChatValue() || getContextValue()) {
@@ -805,7 +815,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                 }
                 case VIEW_TYPE_HEADER: {
                     HeaderCell header = (HeaderCell) holder.itemView;
-                    header.setText(position == 0 && (getMessagesController().isTranslationsManualEnabled() || getMessagesController().isTranslationsAutoEnabled()) ? LocaleController.getString(R.string.TranslateMessages) : LocaleController.getString(R.string.Language));
+                    header.setText(position == 0 && showTranslationSettings() ? LocaleController.getString(R.string.TranslateMessages) : LocaleController.getString(R.string.Language));
                     break;
                 }
             }
@@ -817,7 +827,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
             if (search) {
                 return VIEW_TYPE_LANGUAGE;
             } else {
-                if (getMessagesController().isTranslationsManualEnabled() || getMessagesController().isTranslationsAutoEnabled()) {
+                if (showTranslationSettings()) {
                     settingsFromPosition = position - i;
                     if (i-- == 0) return VIEW_TYPE_HEADER;
                     if (getMessagesController().isTranslationsManualEnabled()) {
@@ -828,7 +838,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                     } else {
                         manualTranslationPosition = -1;
                     }
-                    if (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()) {
+                    if (showAutoTranslationSetting()) {
                         if (i-- == 0) {
                             autoTranslationPosition = position;
                             return VIEW_TYPE_SWITCH;

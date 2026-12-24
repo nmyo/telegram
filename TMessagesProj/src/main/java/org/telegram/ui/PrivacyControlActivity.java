@@ -45,6 +45,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ContactsController;
@@ -664,27 +665,11 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     setAvatarCell.imageView.playAnimation();
                 }
             } else if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && (position == myContactsRow && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get()) && !getUserConfig().isPremium()) {
-                BulletinFactory.of(this).createSimpleBulletin(
-                    R.raw.star_premium_2,
-                    LocaleController.getString(R.string.OptionPremiumRequiredTitle),
-                    AndroidUtilities.replaceTags(LocaleController.getString(R.string.OptionPremiumRequiredMessage)),
-                    LocaleController.getString(R.string.OptionPremiumRequiredButton),
-                    () -> {
-                        presentFragment(new PremiumPreviewFragment("noncontacts"));
-                    }
-                ).show();
+                showPremiumBulletin();
                 BotWebViewVibrationEffect.APP_ERROR.vibrate();
                 AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
             } else if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && (position == myContactsRow || position == nobodyRow) && !getUserConfig().isPremium()) {
-                BulletinFactory.of(this).createSimpleBulletin(
-                        R.raw.star_premium_2,
-                        LocaleController.getString(R.string.OptionPremiumRequiredTitle),
-                        AndroidUtilities.replaceTags(LocaleController.getString(R.string.OptionPremiumRequiredMessage)),
-                        LocaleController.getString(R.string.OptionPremiumRequiredButton),
-                        () -> {
-                            presentFragment(new PremiumPreviewFragment("settings"));
-                        }
-                ).show();
+                showPremiumBulletin();
                 BotWebViewVibrationEffect.APP_ERROR.vibrate();
                 AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
             } else if (position == nobodyRow || position == everybodyRow || position == myContactsRow || position == payRow) {
@@ -898,13 +883,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
     }
 
     private void showPremiumBulletin() {
-        BulletinFactory.of(this).createSimpleBulletin(
-            R.raw.star_premium_2,
-            getString(R.string.OptionPremiumRequiredTitle),
-            AndroidUtilities.replaceTags(getString(R.string.OptionPremiumRequiredMessage)),
-            getString(R.string.OptionPremiumRequiredButton),
-            () -> presentFragment(new PremiumPreviewFragment("noncontacts"))
-        ).show();
+        BulletinFactory.of(this).createSimpleBulletin(R.raw.star_premium_2, getString(R.string.OptionPremiumRequiredTitle)).show();
     }
 
     @Override
@@ -1559,7 +1538,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             if (currentType == TYPE_PAY) {
                 priceHeaderRow = rowCount++;
                 priceRow = rowCount++;
-                if (!getUserConfig().isPremium()) {
+                if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !getUserConfig().isPremium()) {
                     priceButtonRow = rowCount++;
                 }
                 priceInfoRow = rowCount++;
@@ -1596,7 +1575,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 readRow = rowCount++;
                 readDetailRow = rowCount++;
             }
-            if (rulesType == PRIVACY_RULES_TYPE_LASTSEEN && !getMessagesController().premiumFeaturesBlocked()) {
+            if (BuildVars.TELEGRAM_PREMIUM_ENABLED && rulesType == PRIVACY_RULES_TYPE_LASTSEEN && !getMessagesController().premiumFeaturesBlocked()) {
                 readPremiumRow = rowCount++;
                 readPremiumDetailRow = rowCount++;
             }
@@ -1730,7 +1709,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         }
 
         if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && currentType == TYPE_PAY && !getUserConfig().isPremium()) {
-            showDialog(new PremiumFeatureBottomSheet(PrivacyControlActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_MESSAGE_PRIVACY, true));
+            showPremiumBulletin();
             return;
         }
         if (currentType != 0 && rulesType == PRIVACY_RULES_TYPE_LASTSEEN && !getUserConfig().isPremium()) {
@@ -1990,9 +1969,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     if (position == detailRow2) {
                         privacyCell.setText(getString(R.string.PrivateMessagesChargePriceInfo));
                     } else if (position == detailRow && rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
-                        privacyCell.setText(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.PrivacyMessagesInfo), () -> {
-                            presentFragment(new PremiumPreviewFragment("noncontacts"));
-                        }));
+                        privacyCell.setText(LocaleController.getString(R.string.PrivacyMessagesInfoNoPromo));
                     } else if (position == detailRow && rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES) {
                         privacyCell.setText(LocaleController.getString(R.string.PrivacyVoiceMessagesInfo));
                     } else if (position == setBirthdayRow) {

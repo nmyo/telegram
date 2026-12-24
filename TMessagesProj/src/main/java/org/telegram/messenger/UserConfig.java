@@ -573,11 +573,12 @@ public class UserConfig extends BaseController {
     }
 
     public boolean isPremium() {
+        return BuildVars.TELEGRAM_PREMIUM_ENABLED && hasPremiumSubscription();
+    }
+
+    public boolean hasPremiumSubscription() {
         TLRPC.User user = currentUser;
-        if (user == null) {
-            return false;
-        }
-        return user.premium;
+        return user != null && user.premium;
     }
 
     public Long getEmojiStatus() {

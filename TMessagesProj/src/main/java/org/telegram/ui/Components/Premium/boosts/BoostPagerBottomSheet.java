@@ -41,14 +41,14 @@ public class BoostPagerBottomSheet extends BottomSheet {
     }
 
     public static void show(BaseFragment fragment, Theme.ResourcesProvider resourcesProvider, long dialogId, TL_stories.PrepaidGiveaway prepaidGiveaway) {
-        if (instance != null) {
+        if (instance != null || (prepaidGiveaway != null && !(prepaidGiveaway instanceof TL_stories.TL_prepaidStarsGiveaway))) {
             return;
         }
         boolean forceDark = resourcesProvider instanceof DarkThemeResourceProvider;
         BaseFragment fragmentWrapper = forceDark ? new DarkFragmentWrapper(fragment) : fragment;
         resourcesProvider = fragmentWrapper.getResourceProvider();
         BoostPagerBottomSheet alert = new BoostPagerBottomSheet(fragment.getParentActivity(), true,
-                new BoostViaGiftsBottomSheet(fragmentWrapper, false, false, dialogId, prepaidGiveaway),
+                new BoostViaGiftsBottomSheet(fragmentWrapper, false, false, dialogId, (TL_stories.TL_prepaidStarsGiveaway) prepaidGiveaway),
                 new SelectorBottomSheet(fragmentWrapper, false, dialogId),
                 resourcesProvider, forceDark);
         alert.show();
@@ -196,12 +196,6 @@ public class BoostPagerBottomSheet extends BottomSheet {
             }
 
             @Override
-            public void onSelectUser(List<TLObject> users) {
-                rightSheet.prepare(users, SelectorBottomSheet.TYPE_USER);
-                viewPager.scrollToPosition(1);
-            }
-
-            @Override
             public void onSelectCountries(List<TLObject> countries) {
                 rightSheet.prepare(countries, SelectorBottomSheet.TYPE_COUNTRY);
                 viewPager.scrollToPosition(1);
@@ -212,12 +206,6 @@ public class BoostPagerBottomSheet extends BottomSheet {
             public void onChatsSelected(List<TLRPC.Chat> chats, boolean animated) {
                 viewPager.scrollToPosition(0);
                 leftSheet.onChatsSelected(chats, !isKeyboardVisible());
-            }
-
-            @Override
-            public void onUsersSelected(List<TLRPC.User> users) {
-                viewPager.scrollToPosition(0);
-                leftSheet.onUsersSelected(users);
             }
 
             @Override

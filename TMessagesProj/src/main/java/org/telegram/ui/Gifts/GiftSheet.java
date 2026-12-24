@@ -59,14 +59,9 @@ import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.GridLayoutManager;
 
-import com.android.billingclient.api.BillingClient;
-import com.android.billingclient.api.ProductDetails;
-import com.android.billingclient.api.QueryProductDetailsParams;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.BillingController;
 import org.telegram.messenger.BirthdayController;
-import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
@@ -95,7 +90,6 @@ import org.telegram.ui.AccountFrozenAlert;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.GlassPillMenuHost;
-import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.SimpleActionBar;
 import org.telegram.ui.ActionBar.Theme;
@@ -119,11 +113,8 @@ import org.telegram.ui.Components.ExtendedGridLayoutManager;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkSpanDrawable;
-import org.telegram.ui.Components.Premium.GiftPremiumBottomSheet;
 import org.telegram.ui.Components.Premium.PremiumLockIconView;
-import org.telegram.ui.Components.Premium.PremiumPreviewBottomSheet;
 import org.telegram.ui.Components.Premium.StarParticlesView;
-import org.telegram.ui.Components.Premium.boosts.BoostRepository;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScaleStateListAnimator;
@@ -135,7 +126,6 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.blur3.utils.NinePatchBuilder;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stars.ExplainStarsSheet;
 import org.telegram.ui.Stars.StarGiftPatterns;
@@ -162,7 +152,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
 
     private final int currentAccount;
     private UniversalAdapter adapter;
-    private List<TLRPC.TL_premiumGiftCodeOption> options;
     private final Utilities.Callback<Boolean> closeParentSheet;
     private TLRPC.DisallowedGiftsSettings userSettings;
 
@@ -171,7 +160,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
     private final String name;
 
     private final FrameLayout topView;
-    private final FrameLayout premiumHeaderView;
     private final LinearLayout starsHeaderView;
     private final ExtendedGridLayoutManager layoutManager;
     private final DefaultItemAnimator itemAnimator;
@@ -179,7 +167,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
     private final LinkSpanDrawable.LinksTextView subtitleStarsView;
     private final LinkSpanDrawable.LinksTextView subtitleCollectiblesStarsView;
 
-    private final ArrayList<GiftPremiumBottomSheet.GiftTier> premiumTiers = new ArrayList<>();
 
     private final StarsController.GiftsList myGifts;
     private int TAB_ALL = -1;
@@ -208,7 +195,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         this.currentAccount = currentAccount;
         this.dialogId = dialogId;
         this.self = UserConfig.getInstance(currentAccount).getClientUserId() == dialogId;
-        this.options = options;
         this.closeParentSheet = closeParentSheet;
         setBackgroundColorKey(Theme.key_dialogGiftsBackground);
         fixNavigationBarKey(Theme.key_dialogGiftsBackground);
@@ -239,8 +225,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         }
         topPadding = 0.10f;
 
-        // Gift Premium header
-        premiumHeaderView = new FrameLayout(context);
 
         topView = new FrameLayout(context) {
             @Override
@@ -266,44 +250,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             dismiss();
             lastFragment.presentFragment(ProfileActivity.of(dialogId));
         });
-
-        final LinearLayout bottomView = new LinearLayout(context);
-        bottomView.setOrientation(LinearLayout.VERTICAL);
-
-        premiumHeaderView.addView(bottomView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL | Gravity.TOP));
-
-        final TextView titleView = premiumTitleView = new TextView(context);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        titleView.setTypeface(AndroidUtilities.bold());
-        ThemeBind.textColor(titleView, Theme.key_dialogTextBlack, resourcesProvider);
-        titleView.setGravity(Gravity.CENTER);
-        bottomView.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 4, 0, 4, 0));
-        titleView.setMaxWidth(HintView2.cutInFancyHalf(titleView.getText(), titleView.getPaint()));
-
-        final LinkSpanDrawable.LinksTextView subtitleView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
-        ThemeBind.linkTextColor(subtitleView, Theme.key_chat_messageLinkIn, resourcesProvider);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        ThemeBind.textColor(subtitleView, Theme.key_dialogTextBlack, resourcesProvider);
-        subtitleView.setGravity(Gravity.CENTER);
-        subtitleView.setLineSpacing(dp(2.33f), 1.0f);
-        bottomView.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 4, 4, 4, 12));
-
-        titleView.setText(getString(R.string.Gift2Premium));
-        subtitleView.setText(TextUtils.concat(
-            AndroidUtilities.replaceTags(formatString(R.string.Gift2PremiumInfo, name)),
-            " ",
-            AndroidUtilities.replaceArrows(AndroidUtilities.makeClickable(getString(R.string.Gift2PremiumInfoLink), () -> {
-                BaseFragment lastFragment = LaunchActivity.getLastFragment();
-                if (lastFragment == null) {
-                    return;
-                }
-                BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
-                params.transitionFromLeft = true;
-                params.allowNestedScroll = false;
-                lastFragment.showAsSheet(new PremiumPreviewFragment("gifts"), params);
-            }), true)
-        ));
-        subtitleView.setMaxWidth(HintView2.cutInFancyHalf(subtitleView.getText(), subtitleView.getPaint()));
 
         // Gift Stars header
         starsHeaderView = new LinearLayout(context);
@@ -473,21 +419,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             if (item == null) return;
 
             if (item.instanceOf(GiftCell.Factory.class)) {
-                if (item.object instanceof GiftPremiumBottomSheet.GiftTier) {
-                    final GiftPremiumBottomSheet.GiftTier premiumTier = (GiftPremiumBottomSheet.GiftTier) item.object;
-                    new SendGiftSheet(context, currentAccount, premiumTier, this.dialogId, () -> {
-                        if (closeParentSheet != null) {
-                            closeParentSheet.run(false);
-                        }
-                        dismiss();
-                    }) {
-                        @Override
-                        protected BulletinFactory getParentBulletinFactory() {
-                            return BulletinFactory.of(GiftSheet.this.container, GiftSheet.this.resourcesProvider);
-                        }
-                    }.show();
-                    return;
-                } else if (item.object instanceof TL_stars.StarGift) {
+                if (item.object instanceof TL_stars.StarGift) {
                     final TL_stars.StarGift gift = (TL_stars.StarGift) item.object;
                     if (myGifts != null && selectedTab == TAB_MY_GIFTS) {
                         TL_stars.SavedStarGift savedStarGift = null;
@@ -631,26 +563,9 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                         return;
                     }
                     if (gift.require_premium && !UserConfig.getInstance(currentAccount).isPremium()) {
-                        final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
-                        if (fragment == null) return;
-                        PremiumPreviewBottomSheet sheet = new PremiumPreviewBottomSheet(fragment, currentAccount, null, null, gift, resourcesProvider);
-                        BackupImageView icon = new BackupImageView(getContext());
-                        AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable drawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(icon, dp(160), AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_LARGE);
-                        icon.setImageDrawable(drawable);
-                        icon.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                            @Override
-                            public void onViewAttachedToWindow(@NonNull View v) {
-                                drawable.attach();
-                            }
-                            @Override
-                            public void onViewDetachedFromWindow(@NonNull View v) {
-                                drawable.detach();
-                            }
-                        });
-                        drawable.set(gift.getDocument(), false);
-                        sheet.overrideTitleIcon = icon;
-                        sheet.show();
-                        drawable.play();
+                        BulletinFactory.of(GiftSheet.this.container, GiftSheet.this.resourcesProvider)
+                            .createSimpleMultiBulletin(gift.getDocument(), getString(R.string.Gift2PremiumTitle))
+                            .show();
                         return;
                     }
 
@@ -659,7 +574,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             }
         });
 
-        updatePremiumTiers();
         adapter.update(false);
         updateTitle();
 
@@ -667,7 +581,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             setBirthday();
         }
 
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.billingProductDetailsUpdated);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starGiftsLoaded);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.userInfoDidLoad);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.starGiftSoldOut);
@@ -678,8 +591,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         setupSimpleHeader(context);
     }
 
-    private TextView premiumTitleView, starsTitleView;
-    private boolean premiumShown;
+    private TextView starsTitleView;
     private SimpleActionBar simpleActionBar;
     private final BoolAnimator titleAnimator = new BoolAnimator(0, (id, factor, fraction, callee) -> {
         if (simpleActionBar != null) {
@@ -870,7 +782,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         final float headerBottom = headerTranslation + statusBar + rowHeight;
 
         // the header's title once the list's first title is under it, and while the list is scrolled further
-        final TextView firstTitle = premiumShown ? premiumTitleView : starsTitleView;
+        final TextView firstTitle = starsTitleView;
         final float titleBottom = getBottomInSheet(firstTitle);
         titleAnimator.setValue(Float.isNaN(titleBottom) ? getFirstItemTop() == -Float.MAX_VALUE : titleBottom < headerBottom, isShown());
 
@@ -961,56 +873,11 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         return this;
     }
 
-    private void onGiftSuccess(boolean fromGooglePlay) {
-        TLRPC.UserFull full = MessagesController.getInstance(currentAccount).getUserFull(dialogId);
-        final TLObject user = MessagesController.getInstance(currentAccount).getUserOrChat(dialogId);
-        if (full != null) {
-            if (user instanceof TLRPC.User) {
-                ((TLRPC.User) user).premium = true;
-                MessagesController.getInstance(currentAccount).putUser((TLRPC.User) user, true);
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.userInfoDidLoad, ((TLRPC.User) user).id, full);
-            }
-        }
 
-        BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-        if (lastFragment != null && lastFragment.getParentActivity() instanceof LaunchActivity) {
-            List<BaseFragment> fragments = new ArrayList<>(((LaunchActivity) lastFragment.getParentActivity()).getActionBarLayout().getFragmentStack());
-
-            INavigationLayout layout = lastFragment.getParentLayout();
-            ChatActivity lastChatActivity = null;
-            for (BaseFragment fragment : fragments) {
-                if (fragment instanceof ChatActivity) {
-                    lastChatActivity = (ChatActivity) fragment;
-                    if (lastChatActivity.getDialogId() != dialogId) {
-                        fragment.removeSelfFromStack();
-                    }
-                } else if (fragment instanceof ProfileActivity) {
-                    if (fromGooglePlay && layout.getLastFragment() == fragment) {
-                        fragment.finishFragment();
-                    } else {
-                        fragment.removeSelfFromStack();
-                    }
-                }
-            }
-            if (lastChatActivity == null || lastChatActivity.getDialogId() != dialogId) {
-                AndroidUtilities.runOnUIThread(() -> {
-                    Bundle args = new Bundle();
-                    args.putLong("user_id", dialogId);
-                    layout.presentFragment(new ChatActivity(args), true);
-                }, 200);
-            }
-        }
-
-        dismiss();
-        if (closeParentSheet != null) {
-            closeParentSheet.run(false);
-        }
-    }
 
     @Override
     public void dismiss() {
         super.dismiss();
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.billingProductDetailsUpdated);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.starGiftsLoaded);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.userInfoDidLoad);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.starGiftSoldOut);
@@ -1019,9 +886,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.billingProductDetailsUpdated) {
-            updatePremiumTiers();
-        } else if (id == NotificationCenter.starGiftsLoaded) {
+        if (id == NotificationCenter.starGiftsLoaded) {
             if (adapter != null) {
                 adapter.update(true);
             }
@@ -1044,12 +909,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                     }
                 }
             }
-            if (premiumTiers == null || premiumTiers.isEmpty()) {
-                updatePremiumTiers();
-                if (adapter != null) {
-                    adapter.update(true);
-                }
-            }
+
         } else if (id == NotificationCenter.starGiftSoldOut) {
             if (!isShown()) return;
             final TL_stars.StarGift gift = (TL_stars.StarGift) args[0];
@@ -1068,81 +928,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         }
     }
 
-    private void updatePremiumTiers() {
-        premiumTiers.clear();
-        if (premiumTiers.isEmpty() && options != null && !options.isEmpty()) {
-            List<QueryProductDetailsParams.Product> products = new ArrayList<>();
-            long pricePerMonthMax = 0;
-            for (int i = options.size() - 1; i >= 0; i--) {
-                final TLRPC.TL_premiumGiftCodeOption option = options.get(i);
-                if ("XTR".equalsIgnoreCase(option.currency)) continue;
-                Object starsOption = null;
-                for (TLRPC.TL_premiumGiftCodeOption o : options) {
-                    if (o != option && "XTR".equalsIgnoreCase(o.currency) && o.months == option.months) {
-                        starsOption = o;
-                        break;
-                    }
-                }
-                final GiftPremiumBottomSheet.GiftTier giftTier = new GiftPremiumBottomSheet.GiftTier(option, starsOption);
-                premiumTiers.add(giftTier);
-                if (BuildVars.useInvoiceBilling()) {
-                    if (giftTier.getPricePerMonth() > pricePerMonthMax) {
-                        pricePerMonthMax = giftTier.getPricePerMonth();
-                    }
-                } else if (giftTier.getStoreProduct() != null && BillingController.getInstance().isReady()) {
-                    products.add(QueryProductDetailsParams.Product.newBuilder()
-                            .setProductType(BillingClient.ProductType.INAPP)
-                            .setProductId(giftTier.getStoreProduct())
-                            .build());
-                }
-            }
-            if (BuildVars.useInvoiceBilling()) {
-                for (GiftPremiumBottomSheet.GiftTier tier : premiumTiers) {
-                    tier.setPricePerMonthRegular(pricePerMonthMax);
-                }
-            } else if (!products.isEmpty()) {
-                long startMs = System.currentTimeMillis();
-                BillingController.getInstance().queryProductDetails(products, (billingResult, list) -> {
-                    long pricePerMonthMaxStore = 0;
 
-                    for (ProductDetails details : list) {
-                        for (GiftPremiumBottomSheet.GiftTier giftTier : premiumTiers) {
-                            if (giftTier.getStoreProduct() != null && giftTier.getStoreProduct().equals(details.getProductId())) {
-                                giftTier.setGooglePlayProductDetails(details);
-
-                                if (giftTier.getPricePerMonth() > pricePerMonthMaxStore) {
-                                    pricePerMonthMaxStore = giftTier.getPricePerMonth();
-                                }
-                                break;
-                            }
-                        }
-                    }
-
-                    for (GiftPremiumBottomSheet.GiftTier giftTier : premiumTiers) {
-                        giftTier.setPricePerMonthRegular(pricePerMonthMaxStore);
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (adapter != null) {
-                            adapter.update(false);
-                        }
-                    });
-                });
-            }
-        }
-        if (premiumTiers.isEmpty()) {
-            BoostRepository.loadGiftOptions(currentAccount, null, paymentOptions -> {
-                if (getContext() == null || !isShown()) return;
-                options = BoostRepository.filterGiftOptions(paymentOptions, 1);
-                options = BoostRepository.filterGiftOptionsByBilling(options);
-                if (!options.isEmpty()) {
-                    updatePremiumTiers();
-                    if (adapter != null) {
-                        adapter.update(true);
-                    }
-                }
-            });
-        }
-    }
 
     @Override
     protected CharSequence getTitle() {
@@ -1161,23 +947,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
 
     public void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         tabsShown = false;
-        premiumShown = false;
-        boolean pushedTopView = false;
-        if (!self && dialogId >= 0 && !(userSettings != null && userSettings.disallow_premium_gifts)) {
-            items.add(UItem.asCustom(topView));
-            pushedTopView = true;
-            premiumShown = true;
-            items.add(UItem.asCustom(premiumHeaderView));
-            if (premiumTiers != null && !premiumTiers.isEmpty()) {
-                for (GiftPremiumBottomSheet.GiftTier tier : premiumTiers) {
-                    items.add(GiftCell.Factory.asPremiumGift(tier));
-                }
-            } else {
-                items.add(UItem.asFlicker(1, FlickerLoadingView.STAR_GIFT).setSpanCount(1));
-                items.add(UItem.asFlicker(2, FlickerLoadingView.STAR_GIFT).setSpanCount(1));
-                items.add(UItem.asFlicker(3, FlickerLoadingView.STAR_GIFT).setSpanCount(1));
-            }
-        }
 
         final StarsController s = StarsController.getInstance(currentAccount);
         ArrayList<TL_stars.StarGift> gifts;
@@ -1215,11 +984,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             }
         }
         if (!MessagesController.getInstance(currentAccount).config.stargiftsBlocked.get() && (!gifts.isEmpty() || userSettings != null && !userSettings.disallow_unique_stargifts && myGifts != null && !myGifts.gifts.isEmpty())) {
-            if (!pushedTopView) {
-                items.add(UItem.asCustom(topView));
-            } else {
-                items.add(UItem.asSpace(dp(16)));
-            }
+            items.add(UItem.asCustom(topView));
             items.add(UItem.asCustom(starsHeaderView));
             boolean hasResale = false;
             final TreeSet<Long> prices = new TreeSet<>();
@@ -1492,11 +1257,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             try {
                 final StringBuilder sb = new StringBuilder();
                 CharSequence name = null;
-                if (premiumTier != null) {
-                    if (titleView != null && titleView.getVisibility() == View.VISIBLE && !TextUtils.isEmpty(titleView.getText())) {
-                        name = titleView.getText();
-                    }
-                } else if (userGift != null && userGift.gift != null) {
+                if (userGift != null && userGift.gift != null) {
                     if (userGift.gift instanceof TL_stars.TL_starGiftUnique && !TextUtils.isEmpty(userGift.gift.title)) {
                         name = userGift.gift.title;
                     }
@@ -1820,7 +1581,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             canvas.restore();
         }
 
-        private GiftPremiumBottomSheet.GiftTier premiumTier;
         private TL_stars.StarGift gift;
         private boolean priotityAuction;
         private boolean giftMine;
@@ -1829,9 +1589,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         public boolean inCollection;
         public boolean inCrafting;
 
-        public GiftPremiumBottomSheet.GiftTier getPremiumTier() {
-            return premiumTier;
-        }
+
         public TL_stars.StarGift getGift() {
             return gift;
         }
@@ -1839,74 +1597,12 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             return userGift;
         }
 
-        private GiftPremiumBottomSheet.GiftTier lastTier;
 
         public void setPriorityAuction() {
             priotityAuction = true;
         }
 
-        public boolean setPremiumGift(GiftPremiumBottomSheet.GiftTier tier) {
-            final int months = tier.getMonths();
-            if (lastTier != tier) {
-                cancel = StarsIntroActivity.setPremiumGiftImage(imageView, imageView.getImageReceiver(), months);
-                if (cancel != null) {
-                    cancel.run();
-                    cancel = null;
-                }
-            }
 
-            cardBackground.setBackdrop(null);
-            cardBackground.setPattern(null);
-            cardBackground.setStrokeColors(null);
-            titleView.setText(LocaleController.formatPluralString("Gift2Months", months));
-            subtitleView.setText(getString(R.string.TelegramPremiumShort));
-            titleView.setVisibility(View.VISIBLE);
-            subtitleView.setVisibility(View.VISIBLE);
-            imageView.setTranslationY(-dp(8));
-            avatarView.setVisibility(View.GONE);
-            lockView.setVisibility(View.GONE);
-            if (tier.isStarsPaymentAvailable()) {
-                starsPriceView.setTextColor(Theme.isCurrentThemeDark() ? 0xFFEBA52D : 0xFFD67722);
-                starsPriceView.setVisibility(View.VISIBLE);
-                final SpannableStringBuilder starsPrice = new SpannableStringBuilder("" + LocaleController.formatNumber(tier.getStarsPrice(), ','));
-                starsPrice.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, starsPrice.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                final ColoredImageSpan[] span = new ColoredImageSpan[1];
-                starsPriceView.setText(StarsIntroActivity.replaceStarsWithPlain(LocaleController.formatSpannable(R.string.PremiumOrStarsPrice, starsPrice), .48f, span));
-                span[0].spaceScaleX = .8f;
-            } else {
-                starsPriceView.setVisibility(View.GONE);
-            }
-
-            imageViewLayoutParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            imageView.setLayoutParams(imageViewLayoutParams);
-
-            priceView.setPadding(dp(10), 0, dp(10), 0);
-            priceView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-            priceView.setText(tier.getFormattedPrice());
-            goldPriceStyle = 0;
-            priceBackground.setBackground(Theme.createRoundRectDrawable(dp(13), 0x193391D4));
-            priceView.setTextColor(0xFF3391D4);
-            ((MarginLayoutParams) priceLayout.getLayoutParams()).topMargin = dp(130);
-            ((FrameLayout.LayoutParams) priceLayout.getLayoutParams()).gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-
-            lastTier = tier;
-            lastDocument = null;
-
-            this.premiumTier = tier;
-            this.gift = null;
-            this.giftMine = false;
-            this.userGift = null;
-            this.allowResaleInGifts = false;
-            this.inResalePage = false;
-            this.inCollection = false;
-            title = null;
-            subtitle = null;
-
-            setPinned(false, false);
-            updateRibbonText();
-
-            return false;
-        }
 
         private TLRPC.Document lastDocument;
         private long lastDocumentId;
@@ -2063,9 +1759,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             ((FrameLayout.LayoutParams) priceLayout.getLayoutParams()).gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             starsPriceView.setVisibility(View.GONE);
 
-            lastTier = null;
 
-            this.premiumTier = null;
             this.gift = gift;
             this.giftMine = mine;
             this.userGift = null;
@@ -2237,10 +1931,8 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             starsPriceView.setVisibility(View.GONE);
 
             lastUserGift = userGift;
-            lastTier = null;
 
             final TL_stars.SavedStarGift oldUserGift = this.userGift;
-            this.premiumTier = null;
             this.gift = null;
             this.giftMine = false;
             this.userGift = userGift;
@@ -2380,21 +2072,6 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                     ribbonStrokeThemed = false;
                     ribbon.setVisibility(View.GONE);
                 }
-            } else if (premiumTier != null) {
-                if (premiumTier.getDiscount() > 0) {
-                    ribbon.setVisibility(View.VISIBLE);
-                    ribbon.setBackdrop(null);
-                    ribbonColorKey = -1;
-                    ribbon.setColors(0xFFD94FFF, 0xFF826DFF);
-                    ribbon.setStrokeColor(0);
-                    ribbonStrokeThemed = false;
-                    ribbon.setText(12, formatString(R.string.GiftPremiumOptionDiscount, premiumTier.getDiscount()), true);
-                } else {
-                    ribbon.setVisibility(View.GONE);
-                    ribbon.setBackdrop(null);
-                    ribbon.setStrokeColor(0);
-                    ribbonStrokeThemed = false;
-                }
             }
         }
 
@@ -2511,9 +2188,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
                 final GiftCell cell = (GiftCell) view;
                 boolean animated = false;
-                if (item.object instanceof GiftPremiumBottomSheet.GiftTier) {
-                    animated = cell.setPremiumGift((GiftPremiumBottomSheet.GiftTier) item.object);
-                } else if (item.object instanceof TL_stars.StarGift) {
+                if (item.object instanceof TL_stars.StarGift) {
                     TL_stars.StarGift gift = (TL_stars.StarGift) item.object;
                     animated = cell.setStarsGift(gift, item.checked, item.object2 instanceof Boolean ? (Boolean) item.object2 : false, item.accent, item.red, item.locked);
                 } else if (item.object instanceof TL_stars.SavedStarGift) {
@@ -2533,11 +2208,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
                 ((GiftCell) view).setReordering(item.reordering, false);
             }
 
-            public static UItem asPremiumGift(GiftPremiumBottomSheet.GiftTier tier) {
-                final UItem item = UItem.ofFactory(Factory.class).setSpanCount(1);
-                item.object = tier;
-                return item;
-            }
+
 
             public static UItem asStarGift(int tab, TL_stars.StarGift gift, boolean mine, boolean includeUpgradeInPrice, boolean allowResaleInGifts, boolean inResalePage, boolean inCrafting) {
                 final UItem item = UItem.ofFactory(Factory.class).setSpanCount(1);
@@ -2571,9 +2242,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             public boolean equals(UItem a, UItem b) {
                 if (a.accent != b.accent) return false;
                 if (a.object != null || b.object != null) {
-                    if (a.object instanceof GiftPremiumBottomSheet.GiftTier) {
-                        return a.object == b.object;
-                    } else if (a.object instanceof TL_stars.StarGift && b.object instanceof TL_stars.StarGift) {
+                    if (a.object instanceof TL_stars.StarGift && b.object instanceof TL_stars.StarGift) {
                         final TL_stars.StarGift ag = (TL_stars.StarGift) a.object;
                         final TL_stars.StarGift bg = (TL_stars.StarGift) b.object;
                         return ag.id == bg.id;

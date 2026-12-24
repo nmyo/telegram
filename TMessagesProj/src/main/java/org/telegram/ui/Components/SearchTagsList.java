@@ -41,6 +41,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
@@ -595,6 +596,9 @@ public class SearchTagsList extends FrameLayout implements NotificationCenter.No
     }
 
     public void updateTags(boolean notify) {
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+            return;
+        }
         HashSet<Long> hashes = new HashSet<>();
 
         oldItems.clear();

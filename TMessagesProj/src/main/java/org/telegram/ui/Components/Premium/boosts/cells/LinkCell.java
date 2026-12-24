@@ -35,7 +35,6 @@ public class LinkCell extends FrameLayout {
 
     private SpoilersTextView linkView;
     private FrameLayout linkContainer;
-    private String slug;
     private String link;
     private ImageView imageView;
 
@@ -67,21 +66,20 @@ public class LinkCell extends FrameLayout {
     }
 
     public void setSlug(String slug) {
-        this.slug = slug;
         this.link = "https://t.me/giftcode/" + slug;
+        imageView.setVisibility(VISIBLE);
+        linkView.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(13), AndroidUtilities.dp(50), AndroidUtilities.dp(13));
         linkView.setText("t.me/giftcode/" + slug);
+        linkContainer.setOnClickListener(v -> AndroidUtilities.addToClipboard(link));
     }
 
     public void hideSlug(Runnable onHiddenLinkClicked) {
+        link = null;
         imageView.setVisibility(INVISIBLE);
         linkView.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(18));
         TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
         run.flags |= TextStyleSpan.FLAG_STYLE_SPOILER;
-        SpannableStringBuilder builder = new SpannableStringBuilder("t.me/giftcode/" + slug);
-        if (slug == null) {
-            String stub = "1234567891011123654897566536223";
-            builder.append(stub);
-        }
+        SpannableStringBuilder builder = new SpannableStringBuilder("t.me/giftcode/1234567891011123654897566536223");
         builder.setSpan(new TextStyleSpan(run), 0, builder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         linkView.setText(builder);
         linkContainer.setOnClickListener(v -> onHiddenLinkClicked.run());

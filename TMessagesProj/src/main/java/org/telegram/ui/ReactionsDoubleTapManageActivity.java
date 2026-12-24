@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.NotificationCenter;
@@ -156,7 +157,8 @@ public class ReactionsDoubleTapManageActivity extends BaseFragment implements No
                     case 1:
                         AvailableReactionCell reactionCell = (AvailableReactionCell) holder.itemView;
                         TLRPC.TL_availableReaction react = getAvailableReactions().get(position - reactionsStartRow);
-                        reactionCell.bind(react, react.reaction.contains(MediaDataController.getInstance(currentAccount).getDoubleTapReaction()), currentAccount);
+                        String selected = getMediaDataController().getDoubleTapReaction();
+                        reactionCell.bind(react, selected != null && react.reaction.contains(selected), currentAccount);
                         break;
                 }
             }
@@ -373,7 +375,17 @@ public class ReactionsDoubleTapManageActivity extends BaseFragment implements No
     }
 
     private List<TLRPC.TL_availableReaction> getAvailableReactions() {
-        return getMediaDataController().getReactionsList();
+        List<TLRPC.TL_availableReaction> reactions = getMediaDataController().getReactionsList();
+        if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+            return reactions;
+        }
+        List<TLRPC.TL_availableReaction> freeReactions = new ArrayList<>();
+        for (TLRPC.TL_availableReaction reaction : reactions) {
+            if (!reaction.premium) {
+                freeReactions.add(reaction);
+            }
+        }
+        return freeReactions;
     }
 
     @Override

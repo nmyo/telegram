@@ -48,7 +48,6 @@ public class DoubledLimitsBottomSheet extends BottomSheetWithRecyclerListView im
     private BaseFragment baseFragment;
 
     private View divider;
-    private PremiumPreviewFragment.SubscriptionTier selectedTier;
     private Adapter adapter;
 
     public DoubledLimitsBottomSheet(BaseFragment fragment, int currentAccount) {
@@ -57,7 +56,6 @@ public class DoubledLimitsBottomSheet extends BottomSheetWithRecyclerListView im
 
     public DoubledLimitsBottomSheet(BaseFragment fragment, int currentAccount, PremiumPreviewFragment.SubscriptionTier subscriptionTier) {
         super(fragment, false, false, false, fragment == null ? null : fragment.getResourceProvider());
-        this.selectedTier = subscriptionTier;
         this.baseFragment = fragment;
 
         clipToActionBar = true;
@@ -87,16 +85,11 @@ public class DoubledLimitsBottomSheet extends BottomSheetWithRecyclerListView im
         containerView.addView(divider, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 72, Gravity.BOTTOM, 0, 0, 0, 0));
 
         premiumButtonView = new PremiumButtonView(getContext(), true, resourcesProvider);
-        premiumButtonView.buttonTextView.setText(PremiumPreviewFragment.getPremiumButtonText(currentAccount, selectedTier));
+        premiumButtonView.buttonTextView.setText(LocaleController.getString(R.string.OK));
 
         containerView.addView(premiumButtonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 0, 16, 12));
 
-        premiumButtonView.buttonLayout.setOnClickListener((view) -> {
-            if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                PremiumPreviewFragment.buyPremium(fragment, selectedTier, "double_limits");
-            }
-            dismiss();
-        });
+        premiumButtonView.buttonLayout.setOnClickListener(view -> dismiss());
         premiumButtonView.overlayTextView.setOnClickListener((v) -> {
             dismiss();
         });
@@ -187,7 +180,7 @@ public class DoubledLimitsBottomSheet extends BottomSheetWithRecyclerListView im
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.billingProductDetailsUpdated || id == NotificationCenter.premiumPromoUpdated) {
-            premiumButtonView.buttonTextView.setText(PremiumPreviewFragment.getPremiumButtonText(currentAccount, selectedTier));
+            premiumButtonView.buttonTextView.setText(LocaleController.getString(R.string.OK));
         } else if (id == NotificationCenter.currentUserPremiumStatusChanged) {
             bindPremium(UserConfig.getInstance(currentAccount).isPremium());
         }

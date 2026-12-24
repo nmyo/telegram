@@ -68,9 +68,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class LinkManager {
 
@@ -146,7 +144,7 @@ public class LinkManager {
             return handleSendGrams(uri);
 
         if ("getpremium".equalsIgnoreCase(first))
-            return handleGetPremium(uri.getQueryParameter("ref"));
+            return true;
 
         if ("$".equalsIgnoreCase(first))
             return handleInvoiceSlug(path.substring(1));
@@ -1224,16 +1222,7 @@ public class LinkManager {
             return true;
         }
 
-        if ("premium".equalsIgnoreCase(first)) {
-            presentFragment(new PremiumPreviewFragment("link"));
-            return true;
-        }
-
-        if ("business".equalsIgnoreCase(first)) {
-            presentFragment(new PremiumPreviewFragment(PremiumPreviewFragment.FEATURES_BUSINESS, "link"));
-            if ("do-not-hide-ads".equalsIgnoreCase(second)) {
-                scrollTo("showAdsRow");
-            }
+        if ("premium".equalsIgnoreCase(first) || "business".equalsIgnoreCase(first)) {
             return true;
         }
 
@@ -1273,20 +1262,6 @@ public class LinkManager {
         return true;
     }
 
-    private static final Pattern GET_PREMIUM_REF_PATTERN = Pattern.compile("^[a-z0-9_]{1,32}$");
-
-    private boolean handleGetPremium(String ref) {
-        String source = "tme_getpremium";
-        if (ref != null) {
-            ref = ref.toLowerCase(Locale.ROOT);
-            if (GET_PREMIUM_REF_PATTERN.matcher(ref).matches()) {
-                source += "_" + ref;
-            }
-        }
-        presentFragment(new PremiumPreviewFragment(source));
-        return true;
-    }
-
     private boolean handleInvoiceSlug(String slug) {
         if (TextUtils.isEmpty(slug)) return false;
 
@@ -1306,15 +1281,7 @@ public class LinkManager {
             } else if (!activity.isFinishing()) {
                 PaymentFormActivity paymentFormActivity = null;
                 if (response instanceof TLRPC.TL_payments_paymentFormStars) {
-                    final Runnable callback = activity.navigateToPremiumGiftCallback;
-                    activity.navigateToPremiumGiftCallback = null;
-                    StarsController.getInstance(currentAccount).openPaymentForm(null, invoiceSlug, (TLRPC.TL_payments_paymentFormStars) response, () -> {
-                        done();
-                    }, status -> {
-                        if (callback != null && "paid".equals(status)) {
-                            callback.run();
-                        }
-                    });
+                    StarsController.getInstance(currentAccount).openPaymentForm(null, invoiceSlug, (TLRPC.TL_payments_paymentFormStars) response, () -> done(), null);
                     return;
                 } else if (response instanceof TLRPC.PaymentForm) {
                     final TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
@@ -1325,15 +1292,6 @@ public class LinkManager {
                 }
 
                 if (paymentFormActivity != null) {
-                    if (activity.navigateToPremiumGiftCallback != null) {
-                        Runnable callback = activity.navigateToPremiumGiftCallback;
-                        activity.navigateToPremiumGiftCallback = null;
-                        paymentFormActivity.setPaymentFormCallback(status -> {
-                            if (status == PaymentFormActivity.InvoiceStatus.PAID) {
-                                callback.run();
-                            }
-                        });
-                    }
                     presentFragment(paymentFormActivity);
                 }
             }

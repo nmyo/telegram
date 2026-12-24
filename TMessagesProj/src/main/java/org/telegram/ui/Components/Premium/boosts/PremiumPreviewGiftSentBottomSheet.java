@@ -65,17 +65,9 @@ public class PremiumPreviewGiftSentBottomSheet extends PremiumPreviewBottomSheet
     }
 
     @Override
-    protected boolean needDefaultPremiumBtn() {
-        return false;
-    }
-
-    @Override
     protected void updateRows() {
         rowCount = 0;
         paddingRow = rowCount++;
-        featuresStartRow = rowCount;
-        rowCount += premiumFeatures.size();
-        featuresEndRow = rowCount;
         termsRow = rowCount++;
     }
 

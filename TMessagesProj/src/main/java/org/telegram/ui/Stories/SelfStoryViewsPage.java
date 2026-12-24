@@ -32,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
@@ -923,7 +924,9 @@ public class SelfStoryViewsPage extends FrameLayout implements Theme.Colorable, 
                     textView.setMaxLines(Integer.MAX_VALUE);
                     textView.setGravity(Gravity.CENTER);
                     textView.setDisablePaddingsOffsetY(true);
-                    if (viewType == SUBSCRIBE_TO_PREMIUM_TEXT_HINT) {
+                    if (viewType == SUBSCRIBE_TO_PREMIUM_TEXT_HINT && !BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                        textView.setText(LocaleController.getString(R.string.StoryViewsReactionsOnly));
+                    } else if (viewType == SUBSCRIBE_TO_PREMIUM_TEXT_HINT) {
                         textView.setText(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.StoryViewsPremiumHint), () -> {
                             showPremiumAlert();
                         }));
@@ -978,7 +981,7 @@ public class SelfStoryViewsPage extends FrameLayout implements Theme.Colorable, 
                         emptyView.title.setVisibility(View.GONE);
                         SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder();
                         spannableStringBuilder.append(AndroidUtilities.replaceTags(LocaleController.getString(R.string.ExpiredViewsStub)));
-                        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+                        if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
                             spannableStringBuilder.append("\n\n");
                             spannableStringBuilder.append(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.ExpiredViewsStubPremiumDescription), SelfStoryViewsPage.this::showPremiumAlert));
                             emptyView.createButtonLayout(LocaleController.getString(R.string.LearnMore), SelfStoryViewsPage.this::showPremiumAlert);
@@ -1209,7 +1212,7 @@ public class SelfStoryViewsPage extends FrameLayout implements Theme.Colorable, 
             if (totalCount < 200) {
                 useLocalFilters = true;
             }
-            isExpiredViews = StoriesUtilities.hasExpiredViews(storyItem) && !UserConfig.getInstance(currentAccount).isPremium();
+            isExpiredViews = StoriesUtilities.hasExpiredViews(storyItem) && !UserConfig.getInstance(currentAccount).hasPremiumSubscription();
             if (isExpiredViews && storyItem.views != null && storyItem.views.reactions_count > 0) {
                 isExpiredViews = false;
                 showReactionOnly = true;

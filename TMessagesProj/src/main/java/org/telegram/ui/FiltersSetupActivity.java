@@ -684,12 +684,13 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             items.add(ItemInner.asButton(LocaleController.getString(R.string.CreateNewFilter)));
         }
         items.add(ItemInner.asShadow(null));
-        folderTagsPosition = items.size();
-        showTagsRow = items.size();
-        items.add(ItemInner.asCheck(LocaleController.getString(R.string.FolderShowTags)));
-        items.add(ItemInner.asShadow(!getUserConfig().isPremium() ? AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.FolderShowTagsInfoPremium), Theme.key_windowBackgroundWhiteBlueHeader, AndroidUtilities.REPLACING_TAG_TYPE_LINKBOLD, () -> {
-            presentFragment(new PremiumPreviewFragment("settings"));
-        }) : LocaleController.getString(R.string.FolderShowTagsInfo)));
+        folderTagsPosition = -1;
+        if (getUserConfig().isPremium()) {
+            folderTagsPosition = items.size();
+            showTagsRow = items.size();
+            items.add(ItemInner.asCheck(LocaleController.getString(R.string.FolderShowTags)));
+            items.add(ItemInner.asShadow(LocaleController.getString(R.string.FolderShowTagsInfo)));
+        }
 
         if (adapter != null) {
             if (animated) {
@@ -1348,9 +1349,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         try {
             fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
         } catch (Exception ignore) {}
-        BulletinFactory.of(this).createSimpleBulletin(R.raw.filter_reorder, AndroidUtilities.replaceTags(LocaleController.formatString("LimitReachedReorderFolder", R.string.LimitReachedReorderFolder, LocaleController.getString(R.string.FilterAllChats))), LocaleController.getString(R.string.PremiumMore), Bulletin.DURATION_PROLONG, () -> {
-            showDialog(new PremiumFeatureBottomSheet(FiltersSetupActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_ADVANCED_CHAT_MANAGEMENT, true));
-        }).show();
+        BulletinFactory.of(this).createSimpleBulletin(R.raw.filter_reorder, LocaleController.getString(R.string.OptionPremiumRequiredTitle)).show();
     }
 
     @Override

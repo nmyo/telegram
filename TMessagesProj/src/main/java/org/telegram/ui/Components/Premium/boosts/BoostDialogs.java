@@ -117,18 +117,24 @@ public class BoostDialogs {
         ).setDuration(Bulletin.DURATION_PROLONG).show(), 300);
     }
 
-    public static void showGiftLinkForwardedBulletin(long did) {
+    public static void showGiftLinkForwardedBulletin(int account, long did) {
         CharSequence text;
-        if (did == UserConfig.getInstance(UserConfig.selectedAccount).clientUserId) {
+        if (did == UserConfig.getInstance(account).getClientUserId()) {
             text = AndroidUtilities.replaceTags(LocaleController.getString(R.string.BoostingGiftLinkForwardedToSavedMsg));
         } else {
+            MessagesController controller = MessagesController.getInstance(account);
+            String name;
             if (DialogObject.isChatDialog(did)) {
-                TLRPC.Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-did);
-                text = AndroidUtilities.replaceTags(LocaleController.formatString("BoostingGiftLinkForwardedTo", R.string.BoostingGiftLinkForwardedTo, chat.title));
+                TLRPC.Chat chat = controller.getChat(-did);
+                name = chat == null ? null : chat.title;
             } else {
-                TLRPC.User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(did);
-                text = AndroidUtilities.replaceTags(LocaleController.formatString("BoostingGiftLinkForwardedTo", R.string.BoostingGiftLinkForwardedTo, UserObject.getFirstName(user)));
+                TLRPC.User user = controller.getUser(did);
+                name = user == null ? null : UserObject.getFirstName(user);
             }
+            if (name == null) {
+                return;
+            }
+            text = AndroidUtilities.replaceTags(LocaleController.formatString("BoostingGiftLinkForwardedTo", R.string.BoostingGiftLinkForwardedTo, name));
         }
         AndroidUtilities.runOnUIThread(() -> {
             BulletinFactory bulletinFactory = BulletinFactory.global();
@@ -439,64 +445,6 @@ public class BoostDialogs {
             onDiscard.run();
         });
         builder.show();
-    }
-
-    public static boolean checkReduceUsers(Context context, Theme.ResourcesProvider resourcesProvider, List<TLRPC.TL_premiumGiftCodeOption> list, TLRPC.TL_premiumGiftCodeOption selected) {
-        if (selected.store_product == null) {
-            List<Integer> result = new ArrayList<>();
-            for (TLRPC.TL_premiumGiftCodeOption item : list) {
-                if (item.months == selected.months && item.store_product != null) {
-                    result.add(item.users);
-                }
-            }
-
-            String downTo = TextUtils.join(", ", result);
-            int current = selected.users;
-
-            AlertDialog.Builder builder = new AlertDialog.Builder(context, resourcesProvider);
-            builder.setTitle(getString("BoostingReduceQuantity", R.string.BoostingReduceQuantity));
-            builder.setMessage(replaceTags(formatPluralString("BoostingReduceUsersTextPlural", current, downTo)));
-            builder.setPositiveButton(getString("OK", R.string.OK), (dialogInterface, i) -> {
-
-            });
-            builder.show();
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean checkReduceQuantity(List<Integer> sliderValues, Context context, Theme.ResourcesProvider resourcesProvider, List<TLRPC.TL_premiumGiftCodeOption> list, TLRPC.TL_premiumGiftCodeOption selected, Utilities.Callback<TLRPC.TL_premiumGiftCodeOption> onSuccess) {
-        if (selected.store_product == null) {
-            List<TLRPC.TL_premiumGiftCodeOption> result = new ArrayList<>();
-            for (TLRPC.TL_premiumGiftCodeOption item : list) {
-                if (item.months == selected.months && item.store_product != null && sliderValues.contains(item.users)) {
-                    result.add(item);
-                }
-            }
-            TLRPC.TL_premiumGiftCodeOption suggestion = result.get(0);
-
-            for (TLRPC.TL_premiumGiftCodeOption option : result) {
-                if (selected.users > option.users && option.users > suggestion.users) {
-                    suggestion = option;
-                }
-            }
-
-            final TLRPC.TL_premiumGiftCodeOption finalSuggestion = suggestion;
-
-            String months = LocaleController.formatPluralString("GiftMonths", suggestion.months);
-            int current = selected.users;
-            int downTo = suggestion.users;
-            AlertDialog.Builder builder = new AlertDialog.Builder(context, resourcesProvider);
-            builder.setTitle(getString("BoostingReduceQuantity", R.string.BoostingReduceQuantity));
-            builder.setMessage(replaceTags(formatPluralString("BoostingReduceQuantityTextPlural", current, months, downTo)));
-            builder.setPositiveButton(getString("Reduce", R.string.Reduce), (dialogInterface, i) -> onSuccess.run(finalSuggestion));
-            builder.setNegativeButton(getString("Cancel", R.string.Cancel), (dialogInterface, i) -> {
-
-            });
-            builder.show();
-            return true;
-        }
-        return false;
     }
 
     public static void showAbout(boolean isChannel, String from, long msgDate, TLRPC.TL_payments_giveawayInfo giveawayInfo, TLRPC.TL_messageMediaGiveaway giveaway, Context context, Theme.ResourcesProvider resourcesProvider) {

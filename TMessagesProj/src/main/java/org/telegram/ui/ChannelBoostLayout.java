@@ -405,11 +405,16 @@ public class ChannelBoostLayout extends FrameLayout {
             items.add(new ItemInternal(OVERVIEW_TYPE, false));
             items.add(new ItemInternal(DIVIDER_VIEW_TYPE, false));
 
-            if (boostsStatus.prepaid_giveaways.size() > 0) {
+            ArrayList<TL_stories.TL_prepaidStarsGiveaway> prepaidStarsGiveaways = new ArrayList<>();
+            for (TL_stories.PrepaidGiveaway giveaway : boostsStatus.prepaid_giveaways) {
+                if (giveaway instanceof TL_stories.TL_prepaidStarsGiveaway) {
+                    prepaidStarsGiveaways.add((TL_stories.TL_prepaidStarsGiveaway) giveaway);
+                }
+            }
+            if (!prepaidStarsGiveaways.isEmpty()) {
                 items.add(new ItemInternal(HEADER_VIEW_TYPE_SMALL, LocaleController.getString(R.string.BoostingPreparedGiveaways)));
-                for (int i = 0; i < boostsStatus.prepaid_giveaways.size(); i++) {
-                    TL_stories.PrepaidGiveaway prepaidGiveaway = boostsStatus.prepaid_giveaways.get(i);
-                    items.add(new ItemInternal(SHOW_PREPARED_GIVE_AWAY, prepaidGiveaway, i == boostsStatus.prepaid_giveaways.size() - 1));
+                for (int i = 0; i < prepaidStarsGiveaways.size(); i++) {
+                    items.add(new ItemInternal(SHOW_PREPARED_GIVE_AWAY, prepaidStarsGiveaways.get(i), i == prepaidStarsGiveaways.size() - 1));
                 }
                 items.add(new ItemInternal(DIVIDER_TEXT_VIEW_TYPE, LocaleController.getString(R.string.BoostingSelectPaidGiveaway)));
             }

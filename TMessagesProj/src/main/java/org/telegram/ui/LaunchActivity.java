@@ -49,11 +49,8 @@ import android.os.SystemClock;
 import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
-import android.text.Spannable;
 import android.text.SpannableStringBuilder;
-import android.text.TextPaint;
 import android.text.TextUtils;
-import android.text.style.ClickableSpan;
 import android.util.Base64;
 import android.util.SparseIntArray;
 import android.view.ActionMode;
@@ -363,7 +360,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     private boolean isNavigationBarColorFrozen = false;
 
     private boolean navigateToPremiumBot;
-    public Runnable navigateToPremiumGiftCallback;
 
     private Runnable lockRunnable;
 
@@ -2326,15 +2322,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 }
                                 case "tg": {
                                     String url = data.toString();
-                                    if (url.startsWith("tg:premium_offer") || url.startsWith("tg://premium_offer")) {
-                                        String finalUrl = url.replace("tg:premium_offer", "tg://premium_offer");
-                                        AndroidUtilities.runOnUIThread(() -> {
-                                        if (!actionBarLayout.getFragmentStack().isEmpty()) {
-                                            BaseFragment fragment = actionBarLayout.getFragmentStack().get(0);
-                                            Uri uri = Uri.parse(finalUrl);
-                                            fragment.presentFragment(new PremiumPreviewFragment(uri.getQueryParameter("ref")));
-                                        }});
-                                    } else if (url.startsWith("tg:resolve") || url.startsWith("tg://resolve")) {
+                                    if (url.startsWith("tg:resolve") || url.startsWith("tg://resolve")) {
                                         url = url.replace("tg:resolve", "tg://telegram.org").replace("tg://resolve", "tg://telegram.org");
                                         data = Uri.parse(url);
                                         username = data.getQueryParameter("domain");
@@ -4345,19 +4333,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (!LaunchActivity.this.isFinishing()) {
                     PaymentFormActivity paymentFormActivity = null;
                     if (response instanceof TLRPC.TL_payments_paymentFormStars) {
-                        Runnable callback = navigateToPremiumGiftCallback;
-                        navigateToPremiumGiftCallback = null;
                         StarsController.getInstance(currentAccount).openPaymentForm(null, invoiceSlug, (TLRPC.TL_payments_paymentFormStars) response, () -> {
                             try {
                                 dismissLoading.run();
                             } catch (Exception e) {
                                 FileLog.e(e);
                             }
-                        }, status -> {
-                            if (callback != null && "paid".equals(status)) {
-                                callback.run();
-                            }
-                        });
+                        }, null);
                         return;
                     } else if (response instanceof TLRPC.PaymentForm) {
                         TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
@@ -4368,15 +4350,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
 
                     if (paymentFormActivity != null) {
-                        if (navigateToPremiumGiftCallback != null) {
-                            Runnable callback = navigateToPremiumGiftCallback;
-                            navigateToPremiumGiftCallback = null;
-                            paymentFormActivity.setPaymentFormCallback(status -> {
-                                if (status == PaymentFormActivity.InvoiceStatus.PAID) {
-                                    callback.run();
-                                }
-                            });
-                        }
                         presentFragment(paymentFormActivity);
                     }
                 }
@@ -6294,10 +6267,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         navigateToPremiumBot = val;
     }
 
-    public void setNavigateToPremiumGiftCallback(Runnable val) {
-        navigateToPremiumGiftCallback = val;
-    }
-
     @Override
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -7512,18 +7481,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     int start = msg.indexOf('*'), end = msg.indexOf('*', start + 1);
                     if (start != -1 && end != -1 && start != end) {
                         span.replace(start, end + 1, msg.substring(start + 1, end));
-                        span.setSpan(new ClickableSpan() {
-                            @Override
-                            public void onClick(@NonNull View widget) {
-                                getActionBarLayout().presentFragment(new PremiumPreviewFragment("gift"));
-                            }
-
-                            @Override
-                            public void updateDrawState(@NonNull TextPaint ds) {
-                                super.updateDrawState(ds);
-                                ds.setUnderlineText(false);
-                            }
-                        }, start, end - 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                 }
                 builder.setMessage(span);

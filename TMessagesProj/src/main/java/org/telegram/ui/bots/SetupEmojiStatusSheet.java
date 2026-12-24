@@ -21,6 +21,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.FileLoader;
@@ -72,6 +73,10 @@ public class SetupEmojiStatusSheet {
 
     public static void show(int currentAccount, TLRPC.User bot, TLRPC.Document document, int duration, Utilities.Callback<String> whenDone) {
         if (whenDone == null) return;
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+            whenDone.run("USER_DECLINED");
+            return;
+        }
         if (document == null || document instanceof TLRPC.TL_documentEmpty) {
             whenDone.run("SUGGESTED_EMOJI_INVALID");
             return;

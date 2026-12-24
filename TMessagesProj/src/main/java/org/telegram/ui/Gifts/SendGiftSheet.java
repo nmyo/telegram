@@ -3,12 +3,10 @@ package org.telegram.ui.Gifts;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.formatPluralStringComma;
-import static org.telegram.messenger.LocaleController.formatSpannable;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
 import org.telegram.messenger.FileLog;
-import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -16,10 +14,6 @@ import android.graphics.PointF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
-import android.net.Uri;
-import android.os.Bundle;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -33,15 +27,9 @@ import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.android.billingclient.api.BillingClient;
-import com.android.billingclient.api.BillingFlowParams;
-import com.android.billingclient.api.ProductDetails;
 
-import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
-import org.telegram.messenger.BillingController;
-import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.GiftAuctionController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
@@ -52,19 +40,14 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.EditEmojiTextCell;
-import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BottomSheetWithRecyclerListView;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ColoredImageSpan;
@@ -72,15 +55,9 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextEmoji;
 import org.telegram.ui.Components.EditTextSuggestionsFix;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
-import org.telegram.ui.Components.Premium.GiftPremiumBottomSheet;
-import org.telegram.ui.Components.Premium.boosts.BoostDialogs;
-import org.telegram.ui.Components.Premium.boosts.BoostRepository;
-import org.telegram.ui.Components.Premium.boosts.PremiumPreviewGiftSentBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
-import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
@@ -88,7 +65,6 @@ import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorPro
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stars.StarGiftSheet;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -96,10 +72,7 @@ import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.Stories.recorder.PreviewView;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Calendar;
 import java.util.Collections;
-import java.util.List;
 
 public class SendGiftSheet extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate, GiftAuctionController.OnAuctionUpdateListener {
 
@@ -109,7 +82,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     private final boolean forceUpgrade, forceNotUpgrade;
     private final TL_stars.StarGift starGift;
     private @Nullable GiftAuctionController.Auction auction;
-    private final GiftPremiumBottomSheet.GiftTier premiumTier;
     private final String name;
     private final Runnable closeParentSheet;
 
@@ -135,7 +107,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     public boolean anonymous;
     public boolean upgrade = false;
-    public boolean useStars = false;
 
     private EditEmojiTextCell messageEdit;
 
@@ -144,16 +115,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     private int shakeDp = -2;
 
     public final AnimationNotificationsLocker animationsLock = new AnimationNotificationsLocker();
-
-    public SendGiftSheet(Context context, int currentAccount, TL_stars.StarGift gift, long dialogId, Runnable closeParentSheet, boolean forceUpgrade, boolean forceNotUpgrade) {
-        this(context, currentAccount, gift, null, dialogId, closeParentSheet, forceUpgrade, forceNotUpgrade);
-    }
-
-    public SendGiftSheet(Context context, int currentAccount, GiftPremiumBottomSheet.GiftTier premiumTier, long dialogId, Runnable closeParentSheet) {
-        this(context, currentAccount, null, premiumTier, dialogId, closeParentSheet, false, false);
-    }
-
-    private SendGiftSheet(Context context, int currentAccount, TL_stars.StarGift starGift, GiftPremiumBottomSheet.GiftTier premiumTier, long dialogId, Runnable closeParentSheet, boolean forceUpgrade, boolean forceNotUpgrade) {
+    public SendGiftSheet(Context context, int currentAccount, TL_stars.StarGift starGift, long dialogId, Runnable closeParentSheet, boolean forceUpgrade, boolean forceNotUpgrade) {
         super(context, null, true, false, false, false, ActionBarType.SLIDING, null);
 
         self = dialogId == UserConfig.getInstance(currentAccount).getClientUserId();
@@ -173,7 +135,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             auction = GiftAuctionController.getInstance(currentAccount).subscribeToGiftAuction(starGift.id, this);
         }
 
-        this.premiumTier = premiumTier;
         this.closeParentSheet = closeParentSheet;
         this.forceUpgrade = forceUpgrade;
         this.forceNotUpgrade = forceNotUpgrade;
@@ -280,33 +241,8 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             action.convert_stars = this.starGift.convert_stars;
             action.forceIn = true;
             this.action = action;
-        } else if (premiumTier != null && premiumTier.giftCodeOption != null) {
-            TLRPC.TL_messageActionGiftCode action = new TLRPC.TL_messageActionGiftCode();
-            action.unclaimed = true;
-            action.via_giveaway = false;
-            action.months = premiumTier.getMonths();
-            action.flags |= 4;
-            action.currency = premiumTier.getCurrency();
-            action.amount = premiumTier.getPrice();
-            if (premiumTier.googlePlayProductDetails != null) {
-                action.amount = (long) (action.amount * Math.pow(10, BillingController.getInstance().getCurrencyExp(action.currency) - 6));
-            }
-            action.flags |= 16;
-            action.message = new TLRPC.TL_textWithEntities();
-            this.action = action;
-        } else if (premiumTier != null && premiumTier.giftOption != null) {
-            TLRPC.TL_messageActionGiftPremium action = new TLRPC.TL_messageActionGiftPremium();
-            action.months = premiumTier.getMonths();
-            action.currency = premiumTier.getCurrency();
-            action.amount = premiumTier.getPrice();
-            if (premiumTier.googlePlayProductDetails != null) {
-                action.amount = (long) (action.amount * Math.pow(10, BillingController.getInstance().getCurrencyExp(action.currency) - 6));
-            }
-            action.flags |= 2;
-            action.message = new TLRPC.TL_textWithEntities();
-            this.action = action;
         } else {
-            throw new RuntimeException("SendGiftSheet with no star gift and no premium tier");
+            throw new IllegalArgumentException("SendGiftSheet requires a Star Gift");
         }
         if (action instanceof TLRPC.TL_messageActionStarGift) {
             TLRPC.TL_messageActionStarGift thisAction = (TLRPC.TL_messageActionStarGift) action;
@@ -511,11 +447,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             } else if (messageEdit.editTextEmoji.isKeyboardVisible()) {
                 messageEdit.editTextEmoji.closeKeyboard();
             }
-            if (starGift != null) {
-                buyStarGift();
-            } else {
-                buyPremiumTier();
-            }
+            buyStarGift();
         });
 
         layoutManager.setReverseLayout(reverseLayout = true);
@@ -583,37 +515,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                 actionCell.setMessageObject(messageObject, true);
                 adapter.update(true);
                 setButtonText(true);
-            } else if (item.id == 3) {
-                useStars = !useStars;
-                if (action instanceof TLRPC.TL_messageActionGiftPremium) {
-                    final TLRPC.TL_messageActionGiftPremium thisAction = (TLRPC.TL_messageActionGiftPremium) action;
-                    if (useStars) {
-                        thisAction.currency = "XTR";
-                        thisAction.amount = premiumTier.getStarsPrice();
-                    } else {
-                        thisAction.currency = premiumTier.getCurrency();
-                        thisAction.amount = premiumTier.getPrice();
-                        if (premiumTier.googlePlayProductDetails != null) {
-                            thisAction.amount = (long) (thisAction.amount * Math.pow(10, BillingController.getInstance().getCurrencyExp(thisAction.currency) - 6));
-                        }
-                    }
-                } else if (action instanceof TLRPC.TL_messageActionGiftCode) {
-                    final TLRPC.TL_messageActionGiftCode thisAction = (TLRPC.TL_messageActionGiftCode) action;
-                    if (useStars) {
-                        thisAction.currency = "XTR";
-                        thisAction.amount = premiumTier.getStarsPrice();
-                    } else {
-                        thisAction.currency = premiumTier.getCurrency();
-                        thisAction.amount = premiumTier.getPrice();
-                        if (premiumTier.googlePlayProductDetails != null) {
-                            thisAction.amount = (long) (thisAction.amount * Math.pow(10, BillingController.getInstance().getCurrencyExp(thisAction.currency) - 6));
-                        }
-                    }
-                }
-                messageObject.updateMessageText();
-                actionCell.setMessageObject(messageObject, true);
-                adapter.update(true);
-                setButtonText(true);
             }
         });
         actionBar.setTitle(getTitle());
@@ -623,9 +524,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.starBalanceUpdated) {
             setButtonText(true);
-            if (adapter != null && premiumTier != null) {
-                adapter.update(true);
-            }
         }
     }
 
@@ -665,14 +563,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
             } else {
                 button.setSubText(null, animated);
             }
-        } else if (premiumTier != null) {
-            if (useStars) {
-                button.setText(StarsIntroActivity.replaceStars(LocaleController.formatString(R.string.Gift2SendPremiumStars, LocaleController.formatNumber(premiumTier.getStarsPrice(), ',')), 1.0f, cachedStarSpan), animated);
-                cachedStarSpan[0].spaceScaleX = .85f;
-            } else {
-                button.setText(new SpannableStringBuilder(LocaleController.formatString(R.string.Gift2SendPremium, premiumTier.getFormattedPrice())), animated);
-            }
-            button.setSubText(null, animated);
         }
     }
 
@@ -691,19 +581,10 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     private final ColoredImageSpan[] cachedStarSpan = new ColoredImageSpan[1];
 
     private TLRPC.TL_textWithEntities getMessage() {
-        final long paidMessagesStarsPrice = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(dialogId);
-        if (paidMessagesStarsPrice > 0) {
+        if (MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(dialogId) > 0) {
             return null;
         }
-        if (action instanceof TLRPC.TL_messageActionStarGift) {
-            return ((TLRPC.TL_messageActionStarGift) action).message;
-        } else if (action instanceof TLRPC.TL_messageActionGiftCode) {
-            return ((TLRPC.TL_messageActionGiftCode) action).message;
-        } else if (action instanceof TLRPC.TL_messageActionGiftPremium) {
-            return ((TLRPC.TL_messageActionGiftPremium) action).message;
-        } else {
-            return null;
-        }
+        return ((TLRPC.TL_messageActionStarGift) action).message;
     }
 
     private void buyStarGift() {
@@ -746,178 +627,7 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
         recyclerListView.invalidateItemDecorations();
     }
 
-    private void buyPremiumTier() {
-        final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
-        if (user == null) {
-            button.setLoading(false);
-            return;
-        }
-        final Object option;
-        if (useStars && premiumTier.isStarsPaymentAvailable()) {
-            option = premiumTier.getStarsOption();
-        } else {
-            if (premiumTier.giftCodeOption != null) {
-                option = premiumTier.giftCodeOption;
-            } else if (premiumTier.giftOption != null) {
-                option = premiumTier.giftOption;
-            } else {
-                button.setLoading(false);
-                return;
-            }
-        }
-        if (option instanceof TLRPC.TL_premiumGiftCodeOption) {
-            final TLRPC.TL_premiumGiftCodeOption o = (TLRPC.TL_premiumGiftCodeOption) option;
-            if ("XTR".equalsIgnoreCase(o.currency)) {
-                StarsController.getInstance(currentAccount).buyPremiumGift(dialogId, o, getMessage(), (status, err) -> {
-                    if (status) {
-                        if (closeParentSheet != null) {
-                            closeParentSheet.run();
-                        }
-                        AndroidUtilities.hideKeyboard(messageEdit);
-                        dismiss();
 
-                        AndroidUtilities.runOnUIThread(() -> PremiumPreviewGiftSentBottomSheet.show(new ArrayList<>(Arrays.asList(user))), 250);
-                    } else if (!TextUtils.isEmpty(err)) {
-                        BulletinFactory.of(topBulletinContainer, resourcesProvider)
-                            .createSimpleBulletin(R.raw.error, LocaleController.formatString(R.string.UnknownErrorCode, err))
-                            .show();
-                    }
-                    button.setLoading(false);
-                });
-            } else {
-                final BaseFragment fragment = new BaseFragment() {
-                    @Override
-                    public Activity getParentActivity() {
-                        Activity activity = getOwnerActivity();
-                        if (activity == null) activity = LaunchActivity.instance;
-                        if (activity == null)
-                            activity = AndroidUtilities.findActivity(SendGiftSheet.this.getContext());
-                        return activity;
-                    }
-
-                    @Override
-                    public Theme.ResourcesProvider getResourceProvider() {
-                        return SendGiftSheet.this.resourcesProvider;
-                    }
-                };
-                BoostRepository.payGiftCode(new ArrayList<>(Arrays.asList(user)), o, null, getMessage(), fragment, result -> {
-                    if (closeParentSheet != null) {
-                        closeParentSheet.run();
-                    }
-                    dismiss();
-                    NotificationCenter.getInstance(UserConfig.selectedAccount).postNotificationName(NotificationCenter.giftsToUserSent);
-                    AndroidUtilities.runOnUIThread(() -> PremiumPreviewGiftSentBottomSheet.show(new ArrayList<>(Arrays.asList(user))), 250);
-
-                    MessagesController.getInstance(currentAccount).getMainSettings().edit()
-                        .putBoolean("show_gift_for_" + dialogId, true)
-                        .putBoolean(Calendar.getInstance().get(Calendar.YEAR) + "show_gift_for_" + dialogId, true)
-                        .apply();
-                }, error -> {
-                    BoostDialogs.showToastError(getContext(), error);
-                });
-            }
-        } else if (option instanceof TLRPC.TL_premiumGiftOption) {
-            final TLRPC.TL_premiumGiftOption o = (TLRPC.TL_premiumGiftOption) option;
-            if ("XTR".equalsIgnoreCase(o.currency)) {
-                StarsController.getInstance(currentAccount).buyPremiumGift(dialogId, o, getMessage(), (status, err) -> {
-                    if (status) {
-                        if (closeParentSheet != null) {
-                            closeParentSheet.run();
-                        }
-                        AndroidUtilities.hideKeyboard(messageEdit);
-                        dismiss();
-
-                        AndroidUtilities.runOnUIThread(() -> PremiumPreviewGiftSentBottomSheet.show(new ArrayList<>(Arrays.asList(user))), 250);
-                    } else if (!TextUtils.isEmpty(err)) {
-                        BulletinFactory.of(topBulletinContainer, resourcesProvider)
-                            .createSimpleBulletin(R.raw.error, LocaleController.formatString(R.string.UnknownErrorCode, err))
-                            .show();
-                    }
-                    button.setLoading(false);
-                });
-            } else if (BuildVars.useInvoiceBilling()) {
-                final LaunchActivity activity = LaunchActivity.instance;
-                if (activity != null) {
-                    Uri uri = Uri.parse(o.bot_url);
-                    if (uri.getHost().equals("t.me")) {
-                        if (!uri.getPath().startsWith("/$") && !uri.getPath().startsWith("/invoice/")) {
-                            activity.setNavigateToPremiumBot(true);
-                        } else {
-                            activity.setNavigateToPremiumGiftCallback(() -> onGiftSuccess(false));
-                        }
-                    }
-                    Browser.openUrl(activity, premiumTier.giftOption.bot_url);
-                    dismiss();
-                }
-            } else {
-                if (BillingController.getInstance().isReady() && premiumTier.googlePlayProductDetails != null) {
-                    TLRPC.TL_inputStorePaymentGiftPremium giftPremium = new TLRPC.TL_inputStorePaymentGiftPremium();
-                    giftPremium.user_id = MessagesController.getInstance(currentAccount).getInputUser(user);
-                    ProductDetails.OneTimePurchaseOfferDetails offerDetails = premiumTier.googlePlayProductDetails.getOneTimePurchaseOfferDetails();
-                    giftPremium.currency = offerDetails.getPriceCurrencyCode();
-                    giftPremium.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(giftPremium.currency)));
-
-                    BillingController.getInstance().addResultListener(premiumTier.giftOption.store_product, billingResult -> {
-                        if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-                            AndroidUtilities.runOnUIThread(() -> onGiftSuccess(true));
-                        }
-                    });
-
-                    TLRPC.TL_payments_canPurchaseStore req = new TLRPC.TL_payments_canPurchaseStore();
-                    req.purpose = giftPremium;
-                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                        if (response instanceof TLRPC.TL_boolTrue) {
-                            BillingController.getInstance().launchBillingFlow(getBaseFragment().getParentActivity(), AccountInstance.getInstance(currentAccount), giftPremium, Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder()
-                                    .setProductDetails(premiumTier.googlePlayProductDetails)
-                                    .build()));
-                        } else if (error != null) {
-                            AlertsCreator.processError(currentAccount, error, getBaseFragment(), req);
-                        }
-                    }));
-                }
-            }
-        }
-    }
-
-    private void onGiftSuccess(boolean fromGooglePlay) {
-        TLRPC.UserFull full = MessagesController.getInstance(currentAccount).getUserFull(dialogId);
-        final TLObject user = MessagesController.getInstance(currentAccount).getUserOrChat(dialogId);
-        if (full != null) {
-            if (user instanceof TLRPC.User) {
-                ((TLRPC.User) user).premium = true;
-                MessagesController.getInstance(currentAccount).putUser((TLRPC.User) user, true);
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.userInfoDidLoad, ((TLRPC.User) user).id, full);
-            }
-        }
-
-        if (getBaseFragment() != null) {
-            List<BaseFragment> fragments = new ArrayList<>(((LaunchActivity) getBaseFragment().getParentActivity()).getActionBarLayout().getFragmentStack());
-
-            INavigationLayout layout = getBaseFragment().getParentLayout();
-            ChatActivity lastChatActivity = null;
-            for (BaseFragment fragment : fragments) {
-                if (fragment instanceof ChatActivity) {
-                    lastChatActivity = (ChatActivity) fragment;
-                    if (lastChatActivity.getDialogId() != dialogId) {
-                        fragment.removeSelfFromStack();
-                    }
-                } else if (fragment instanceof ProfileActivity) {
-                    if (fromGooglePlay && layout.getLastFragment() == fragment) {
-                        fragment.finishFragment();
-                    } else {
-                        fragment.removeSelfFromStack();
-                    }
-                }
-            }
-            if (lastChatActivity == null || lastChatActivity.getDialogId() != dialogId) {
-                Bundle args = new Bundle();
-                args.putLong("user_id", dialogId);
-                layout.presentFragment(new ChatActivity(args), true);
-            }
-        }
-
-        dismiss();
-    }
 
     @Override
     protected CharSequence getTitle() {
@@ -957,23 +667,6 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                     () -> AuctionJoinSheet.showMoreInfo(getContext(), resourcesProvider, starGift)), true);
                 items.add(UItem.asCustom(-43, limitContainerWrapper));
                 items.add(UItem.asShadow(-44, s));
-            }
-        } else {
-            if (paidMessagesStarsPrice <= 0) {
-                items.add(UItem.asShadow(-3, formatString(R.string.Gift2MessagePremiumInfo, name)));
-            }
-            if (premiumTier != null && premiumTier.isStarsPaymentAvailable()) {
-                items.add(UItem.asCheck(3, StarsIntroActivity.replaceStarsWithPlain(formatString(R.string.Gift2MessageStars, (int) premiumTier.getStarsPrice()), .78f)).setChecked(useStars));
-                final long balance = StarsController.getInstance(currentAccount).getBalance().amount;
-                SpannableStringBuilder boldBalance = new SpannableStringBuilder(LocaleController.formatNumber(balance, ','));
-                boldBalance.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, boldBalance.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                items.add(UItem.asShadow(-7, TextUtils.concat(
-                    StarsIntroActivity.replaceStarsWithPlain(formatSpannable(R.string.Gift2MessageStarsInfo, boldBalance), .66f),
-                    " ",
-                    AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(R.string.Gift2MessageStarsInfoLink), () -> {
-                        new StarsIntroActivity.StarsOptionsSheet(getContext(), resourcesProvider).show();
-                    }), true, dp(8f / 3f), dp(1))
-                )));
             }
         }
         if (reverseLayout) Collections.reverse(items);

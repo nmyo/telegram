@@ -23,11 +23,13 @@ dependencies {
     implementation files('../TMessagesProj/libs/libgsaverification-client.aar')
 }
 
+def personalAndroid = providers.gradleProperty('personalAndroid').isPresent()
+
 android {
     compileSdk 36
     buildToolsVersion '36.0.0'
 
-    defaultConfig.applicationId = APP_PACKAGE
+    defaultConfig.applicationId = personalAndroid ? 'org.personal.telegram' : APP_PACKAGE
 
 
     lint {
@@ -83,7 +85,7 @@ android {
             matchingFallbacks = ['release']
             debuggable false
             jniDebuggable false
-            signingConfig signingConfigs.release
+            signingConfig = personalAndroid ? null : signingConfigs.release
             applicationIdSuffix ".web"
             minifyEnabled true
             shrinkResources true
@@ -149,4 +151,6 @@ telegramApp {
     apkName = "app.apk"
 }
 
-apply plugin: 'com.google.gms.google-services'
+if (!personalAndroid || file('src/standalone/google-services.json').isFile()) {
+    apply plugin: 'com.google.gms.google-services'
+}

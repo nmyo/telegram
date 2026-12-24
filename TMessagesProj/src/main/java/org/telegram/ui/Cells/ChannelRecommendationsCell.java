@@ -31,6 +31,7 @@ import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
@@ -142,17 +143,17 @@ public class ChannelRecommendationsCell {
                 i--;
             }
         }
-        loading = chats.isEmpty() || !UserConfig.getInstance(currentAccount).isPremium() && chats.size() == 1;
+        loading = chats.isEmpty() || BuildVars.TELEGRAM_PREMIUM_ENABLED && !UserConfig.getInstance(currentAccount).isPremium() && chats.size() == 1;
         if (!loading) {
             int count = chats.size();
             if (!UserConfig.getInstance(currentAccount).isPremium() && rec.more > 0) {
-                count = Math.min(count - 1, MessagesController.getInstance(currentAccount).config.recommendedChannelsLimitDefault.get());
+                count = Math.min(count - (BuildVars.TELEGRAM_PREMIUM_ENABLED ? 1 : 0), MessagesController.getInstance(currentAccount).config.recommendedChannelsLimitDefault.get());
             }
             count = Math.min(count, 10);
             for (int i = 0; i < count; ++i) {
                 channels.add(new ChannelBlock(currentAccount, cell, chats.get(i)));
             }
-            if (count < chats.size()) {
+            if (BuildVars.TELEGRAM_PREMIUM_ENABLED && count < chats.size()) {
                 TLObject[] _chats = new TLObject[3];
                 _chats[0] = count >= 0 && count < chats.size() ? chats.get(count) : null;
                 _chats[1] = count >= 0 && count + 1 < chats.size() ? chats.get(count + 1) : null;

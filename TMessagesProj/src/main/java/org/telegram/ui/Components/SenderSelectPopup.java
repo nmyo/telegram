@@ -36,6 +36,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -158,7 +159,9 @@ public class SenderSelectPopup extends ActionBarPopupWindow {
         recyclerView.setAdapter(new RecyclerListView.SelectionAdapter() {
             @Override
             public boolean isEnabled(RecyclerView.ViewHolder holder) {
-                return true;
+                int position = holder.getAdapterPosition();
+                return position >= 0 && position < peers.size() && (BuildVars.TELEGRAM_PREMIUM_ENABLED
+                        || !peers.get(position).premium_required || UserConfig.getInstance(currentAccount).hasPremiumSubscription());
             }
 
             @NonNull
@@ -234,7 +237,10 @@ public class SenderSelectPopup extends ActionBarPopupWindow {
             if (clicked) {
                 return;
             }
-            if (peerObj.premium_required && !UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) {
+            if (peerObj.premium_required && !UserConfig.getInstance(currentAccount).hasPremiumSubscription()) {
+                if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                    return;
+                }
                 try {
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                 } catch (Exception ignored) {}

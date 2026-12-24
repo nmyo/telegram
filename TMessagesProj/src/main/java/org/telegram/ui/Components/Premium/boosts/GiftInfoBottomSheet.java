@@ -4,7 +4,7 @@ import static org.telegram.tgnet.TLRPC.TL_payments_checkedGiftCode.NO_USER_ID;
 
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Bundle;
+import android.text.TextUtils;
 import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -19,7 +19,6 @@ import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.BottomSheetWithRecyclerListView;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.Premium.PremiumPreviewBottomSheet;
 import org.telegram.ui.Components.Premium.boosts.adapters.GiftInfoAdapter;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.LaunchActivity;
@@ -29,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class GiftInfoBottomSheet extends BottomSheetWithRecyclerListView {
 
     public static void show(BaseFragment fragment, String slug, Browser.Progress progress) {
-        if (fragment == null) {
+        if (fragment == null || TextUtils.isEmpty(slug)) {
             return;
         }
         final AtomicBoolean isCanceled = new AtomicBoolean(false);
@@ -37,32 +36,16 @@ public class GiftInfoBottomSheet extends BottomSheetWithRecyclerListView {
             progress.init();
             progress.onCancel(() -> isCanceled.set(true));
         }
-        BoostRepository.checkGiftCode(slug, giftCode -> {
+        final int account = fragment.getCurrentAccount();
+        BoostRepository.checkGiftCode(account, slug, giftCode -> {
             if (isCanceled.get()) {
                 return;
             }
-            if (fragment.getParentActivity() == null) {
-                return;
-            }
-
-            if (giftCode.from_id == null) {
-                TLRPC.TL_premiumGiftOption giftOption = new TLRPC.TL_premiumGiftOption();
-                giftOption.months = giftCode.months;
-                TLRPC.User user = null;
-                if (fragment instanceof ChatActivity) {
-                    user = ((ChatActivity) fragment).getCurrentUser();
-                }
-                if (user == null || user.self) {
-                    user = new TLRPC.TL_user();
-                }
-                boolean isUsed = giftCode.used_date != 0;
-                PremiumPreviewGiftLinkBottomSheet.show(slug, giftOption, user, isUsed);
-            } else {
-                fragment.showDialog(new GiftInfoBottomSheet(fragment, false, true, giftCode, slug));
-            }
-
             if (progress != null) {
                 progress.end();
+            }
+            if (fragment.getParentActivity() != null && account == fragment.getCurrentAccount()) {
+                fragment.showDialog(new GiftInfoBottomSheet(fragment, false, true, giftCode, slug));
             }
         }, error -> {
             if (isCanceled.get()) {
@@ -153,30 +136,23 @@ public class GiftInfoBottomSheet extends BottomSheetWithRecyclerListView {
                 GiftInfoBottomSheet.this.dismiss();
             }
 
-            @Override
-            protected void afterCodeApplied() {
-                AndroidUtilities.runOnUIThread(() -> {
-                    PremiumPreviewBottomSheet previewBottomSheet = new PremiumPreviewBottomSheet(getBaseFragment(), currentAccount, null, null, null, resourcesProvider)
-                            .setAnimateConfetti(true)
-                            .setOutboundGift(true);
-                    getBaseFragment().showDialog(previewBottomSheet);
-                }, 200);
-            }
 
             @Override
             protected void onObjectClicked(TLObject object) {
-                dismiss();
+                final BaseFragment source = getBaseFragment();
+                final ChatActivity destination;
                 if (object instanceof TLRPC.Chat) {
-                    getBaseFragment().presentFragment(ChatActivity.of(-((TLRPC.Chat) object).id));
+                    destination = ChatActivity.of(-((TLRPC.Chat) object).id);
                 } else if (object instanceof TLRPC.User) {
-                    getBaseFragment().presentFragment(ChatActivity.of(((TLRPC.User) object).id));
+                    destination = ChatActivity.of(((TLRPC.User) object).id);
+                } else if (object == giftCode && DialogObject.getPeerDialogId(giftCode.from_id) < 0 && giftCode.giveaway_msg_id > 0) {
+                    destination = ChatActivity.of(DialogObject.getPeerDialogId(giftCode.from_id), giftCode.giveaway_msg_id);
                 } else {
-                    Bundle bundle = new Bundle();
-                    bundle.putLong("chat_id", -DialogObject.getPeerDialogId(giftCode.from_id));
-                    bundle.putInt("message_id", giftCode.giveaway_msg_id);
-                    ChatActivity chatFragment = new ChatActivity(bundle);
-                    getBaseFragment().presentFragment(chatFragment);
+                    return;
                 }
+                destination.setCurrentAccount(source.getCurrentAccount());
+                dismiss();
+                source.presentFragment(destination);
             }
 
             @Override

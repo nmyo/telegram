@@ -34,6 +34,7 @@ import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
@@ -87,7 +88,6 @@ public class PremiumFeatureBottomSheet extends BottomSheet implements Notificati
     int toPosition;
     float progress;
 
-    private PremiumPreviewFragment.SubscriptionTier selectedTier;
     private int gradientAlpha = 255;
     int topGlobalOffset;
     int topCurrentOffset;
@@ -116,7 +116,6 @@ public class PremiumFeatureBottomSheet extends BottomSheet implements Notificati
     public PremiumFeatureBottomSheet(BaseFragment fragment, Context context, int currentAccount, boolean business, int startType, boolean onlySelectedType, PremiumPreviewFragment.SubscriptionTier subscriptionTier, Theme.ResourcesProvider resourcesProvider) {
         super(context, false, resourcesProvider);
         this.baseFragment = fragment;
-        selectedTier = subscriptionTier;
 
         fixNavigationBarKey(Theme.key_dialogBackground);
         this.startType = startType;
@@ -436,8 +435,6 @@ public class PremiumFeatureBottomSheet extends BottomSheet implements Notificati
                         lastFragment.presentFragment(premiumFragment);
                     }
                 }
-            } else {
-                PremiumPreviewFragment.buyPremium(fragment, selectedTier, PremiumPreviewFragment.featureTypeToServerString(featureData.type));
             }
             dismiss();
         });
@@ -578,12 +575,15 @@ public class PremiumFeatureBottomSheet extends BottomSheet implements Notificati
                 premiumButtonView.buttonTextView.setText(LocaleController.getString(R.string.AboutTelegramPremium));
             }
         } else {
-            premiumButtonView.buttonTextView.setText(PremiumPreviewFragment.getPremiumButtonText(currentAccount, selectedTier));
+            premiumButtonView.buttonTextView.setText(LocaleController.getString(R.string.OK));
         }
     }
 
     @Override
     public void show() {
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+            return;
+        }
         super.show();
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 16);
     }

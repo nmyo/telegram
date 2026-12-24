@@ -45,6 +45,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChannelBoostsController;
@@ -539,6 +540,8 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
                 if (canApplyBoost.empty) {
                     if (UserConfig.getInstance(currentAccount).isPremium() && BoostRepository.isMultiBoostsAvailable()) {
                         BoostDialogs.showMoreBoostsNeeded(dialogId, this);
+                    } else if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                        dismiss();
                     } else {
                         AlertDialog.Builder builder = new AlertDialog.Builder(context, resourcesProvider);
                         builder.setTitle(getString(R.string.PremiumNeeded));
@@ -656,7 +659,7 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
                 dismiss();
                 return;
             }
-            if (UserConfig.getInstance(currentAccount).isPremium() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() || isVeryLargeFile) {
+            if (!BuildVars.TELEGRAM_PREMIUM_ENABLED || UserConfig.getInstance(currentAccount).isPremium() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() || isVeryLargeFile) {
                 dismiss();
                 return;
             }
@@ -732,7 +735,7 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
             username = UserObject.getForcedFirstName(MessagesController.getInstance(currentAccount).getUser(dialogId));
         }
         Bulletin bulletin;
-        if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
             bulletin = BulletinFactory.of((FrameLayout) containerView, resourcesProvider).createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedNonPremium, username)));
         } else {
             bulletin = BulletinFactory.of((FrameLayout) containerView, resourcesProvider)
@@ -964,7 +967,7 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
             spannableStringBuilder.setSpan(new ColoredImageSpan(R.drawable.msg_copy_filled), 0, 1, 0);
             spannableStringBuilder.append(getString(R.string.CopyLink));
             premiumButtonView.buttonTextView.setText(spannableStringBuilder);
-        } else if (UserConfig.getInstance(currentAccount).isPremium() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() || isVeryLargeFile) {
+        } else if (!BuildVars.TELEGRAM_PREMIUM_ENABLED || UserConfig.getInstance(currentAccount).isPremium() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() || isVeryLargeFile) {
             premiumButtonView.buttonTextView.setText(getString(R.string.OK));
             premiumButtonView.hideIcon();
         } else {
@@ -1930,7 +1933,7 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
                 final int blockedInviting = premiumInviteBlockedUsers == null ? 0 : premiumInviteBlockedUsers.size();
                 final int blockedMessaging = premiumMessagingBlockedUsers == null ? 0 : premiumMessagingBlockedUsers.size();
 
-                if ((blockedInviting - blockedMessaging) > 0 && !(blockedInviting == 1 && blockedMessaging == 1) && canSendLink) {
+                if (BuildVars.TELEGRAM_PREMIUM_ENABLED && (blockedInviting - blockedMessaging) > 0 && !(blockedInviting == 1 && blockedMessaging == 1) && canSendLink) {
                     PremiumButtonView premiumButtonView = new PremiumButtonView(context, false, resourcesProvider);
                     ScaleStateListAnimator.apply(premiumButtonView, .02f, 1.2f);
                     premiumButtonView.setButton(getString(R.string.InvitePremiumBlockedSubscribe), v -> {
@@ -1986,7 +1989,7 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
                     addView(description, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 0, 32, 19));
                 } else {
                     ((MarginLayoutParams) description.getLayoutParams()).bottomMargin = dp(8);
-                    premiumButtonSetSubscribe = true;
+                    premiumButtonSetSubscribe = BuildVars.TELEGRAM_PREMIUM_ENABLED;
                 }
 
                 updatePremiumButtonText();

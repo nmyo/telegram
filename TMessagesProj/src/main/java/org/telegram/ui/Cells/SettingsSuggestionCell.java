@@ -29,7 +29,6 @@ public class SettingsSuggestionCell extends LinearLayout {
 
     public final static int TYPE_PHONE = 0;
     public final static int TYPE_PASSWORD = 1;
-    public final static int TYPE_GRACE = 2;
 
     private TextView textView;
     private TextView detailTextView;
@@ -118,11 +117,6 @@ public class SettingsSuggestionCell extends LinearLayout {
             yesButton.setText(LocaleController.getString(R.string.YourPasswordRememberYes));
             noButton.setVisibility(View.VISIBLE);
             noButton.setText(LocaleController.getString(R.string.YourPasswordRememberNo));
-        } else if (type == TYPE_GRACE) {
-            textView.setText(LocaleController.getString(R.string.GraceSuggestionTitle));
-            detailTextView.setText(LocaleController.getString(R.string.GraceSuggestionMessage));
-            yesButton.setText(LocaleController.getString(R.string.GraceSuggestionButton));
-            noButton.setVisibility(View.GONE);
         }
     }
 

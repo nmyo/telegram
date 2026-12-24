@@ -34,6 +34,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BirthdayController;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -164,14 +165,18 @@ public class GiftRecipientSheet extends BottomSheetWithRecyclerListView implemen
             if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog")) {
                 final String path = data.getPath();
                 if (path != null && path.startsWith("/premium_multigift")) {
-                    open();
+                    if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                        open();
+                    }
                     return true;
                 }
             }
         } else if (scheme.equals("tg")) {
             final String url = data.toString();
             if (url.startsWith("tg:premium_multigift") || url.startsWith("tg://premium_multigift")) {
-                open();
+                if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                    open();
+                }
                 return true;
             }
         }
@@ -381,10 +386,12 @@ public class GiftRecipientSheet extends BottomSheetWithRecyclerListView implemen
         contactsLetters.addAll(ContactsController.getInstance(currentAccount).sortedUsersSectionsArray);
         hints.addAll(MediaDataController.getInstance(currentAccount).hints);
         if (!stars && multiSelect == null && transfer == null) {
-            BoostRepository.loadGiftOptions(currentAccount, null, options -> {
-                paymentOptions.clear();
-                paymentOptions.addAll(options);
-            });
+            if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                BoostRepository.loadGiftOptions(currentAccount, null, options -> {
+                    paymentOptions.clear();
+                    paymentOptions.addAll(options);
+                });
+            }
             StarsController.getInstance(currentAccount).loadStarGifts();
         }
         created = true;
@@ -399,7 +406,7 @@ public class GiftRecipientSheet extends BottomSheetWithRecyclerListView implemen
         if (transfer != null) {
             return transfer.title;
         }
-        return getString(stars ? R.string.GiftStarsTitle : R.string.GiftTelegramPremiumOrStarsTitle);
+        return getString(stars ? R.string.GiftStarsTitle : BuildVars.TELEGRAM_PREMIUM_ENABLED ? R.string.GiftTelegramPremiumOrStarsTitle : R.string.SendAGift);
     }
 
     @Override

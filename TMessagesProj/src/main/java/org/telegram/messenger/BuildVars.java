@@ -23,6 +23,9 @@ public class BuildVars {
     public static boolean DEBUG_PRIVATE_VERSION = BuildConfig.DEBUG_PRIVATE_VERSION;
     public static boolean USE_CLOUD_STRINGS = true;
     public static boolean CHECK_UPDATES = true;
+
+    /** This fork does not offer Telegram Premium or Premium-only client features. */
+    public static final boolean TELEGRAM_PREMIUM_ENABLED = false;
     public static boolean NO_SCOPED_STORAGE = Build.VERSION.SDK_INT <= 29;
     public static String BUILD_VERSION_STRING = BuildConfig.BUILD_VERSION_STRING;
 

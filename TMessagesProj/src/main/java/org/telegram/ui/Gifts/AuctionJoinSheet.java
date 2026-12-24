@@ -34,6 +34,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.GiftAuctionController;
 import org.telegram.messenger.LocaleController;
@@ -397,17 +398,19 @@ public class AuctionJoinSheet extends BottomSheetWithRecyclerListView implements
             headerContainer.addView(giftNameTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL | Gravity.BOTTOM, 16, 0, 16, 40));
 
 
-            TextView giftStatusTextView = new TextView(context);
-            giftStatusTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-            giftStatusTextView.setText(replaceArrows(getString(R.string.Gift2AuctionLearnMore2), false, dp(8f / 3f), dp(1)));
-            giftStatusTextView.setPadding(dp(8), dp(8), dp(8), dp(8));
-            giftStatusTextView.setGravity(Gravity.CENTER);
-            giftStatusTextView.setTextColor(0xAFFFFFFF);
-            giftStatusTextView.setOnClickListener(v -> {
-                new PremiumFeatureBottomSheet(getContext(), PremiumPreviewFragment.FEATURE_GIFTS, true, null).show();
-            });
-            ScaleStateListAnimator.apply(giftStatusTextView, 0.02f, 1.5f);
-            headerContainer.addView(giftStatusTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL | Gravity.BOTTOM, 16, 0, 16, 12));
+            if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                TextView giftStatusTextView = new TextView(context);
+                giftStatusTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                giftStatusTextView.setText(replaceArrows(getString(R.string.Gift2AuctionLearnMore2), false, dp(8f / 3f), dp(1)));
+                giftStatusTextView.setPadding(dp(8), dp(8), dp(8), dp(8));
+                giftStatusTextView.setGravity(Gravity.CENTER);
+                giftStatusTextView.setTextColor(0xAFFFFFFF);
+                giftStatusTextView.setOnClickListener(v -> {
+                    new PremiumFeatureBottomSheet(getContext(), PremiumPreviewFragment.FEATURE_GIFTS, true, null).show();
+                });
+                ScaleStateListAnimator.apply(giftStatusTextView, 0.02f, 1.5f);
+                headerContainer.addView(giftStatusTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL | Gravity.BOTTOM, 16, 0, 16, 12));
+            }
 
             giftCell.setVisibility(View.GONE);
             titleView.setVisibility(View.GONE);

@@ -34,6 +34,7 @@ import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
@@ -66,37 +67,26 @@ import org.telegram.ui.Components.Premium.GLIcon.GLIconRenderer;
 import org.telegram.ui.Components.Premium.GLIcon.GLIconTextureView;
 import org.telegram.ui.Components.Premium.boosts.cells.TextInfoCell;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.PremiumFeatureCell;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.Stories.recorder.HintView2;
-
-import java.util.ArrayList;
 
 public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate {
 
-    protected ArrayList<PremiumPreviewFragment.PremiumFeatureData> premiumFeatures = new ArrayList<>();
     int currentAccount;
     protected TLRPC.User user;
     protected GiftPremiumBottomSheet.GiftTier giftTier;
     protected TL_stars.StarGift gift;
     boolean isOutboundGift;
 
-    PremiumFeatureCell dummyCell;
-    int totalGradientHeight;
-
     protected int rowCount;
     protected int paddingRow;
     protected int additionStartRow;
     protected int additionEndRow;
-    protected int featuresStartRow;
-    protected int featuresEndRow;
     protected int sectionRow;
     protected int helpUsRow;
     protected int buttonRow;
     protected int termsRow;
 
     FireworksOverlay fireworksOverlay;
-    PremiumGradient.PremiumGradientTools gradientTools;
     StarParticlesView starParticlesView;
     GLIconTextureView iconTextureView;
     ViewGroup iconContainer;
@@ -121,7 +111,6 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
 
     boolean animateConfetti;
     boolean animateConfettiWithStars;
-    FrameLayout buttonContainer;
     FrameLayout bulletinContainer;
 
     public PremiumPreviewBottomSheet(BaseFragment fragment, int currentAccount, TLRPC.User user, Theme.ResourcesProvider resourcesProvider) {
@@ -137,36 +126,10 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
         this.currentAccount = currentAccount;
         this.giftTier = gift;
         this.gift = stargift;
-        dummyCell = new PremiumFeatureCell(getContext());
-        PremiumPreviewFragment.fillPremiumFeaturesList(premiumFeatures, currentAccount, false);
-
-        if (giftTier != null || UserConfig.getInstance(currentAccount).isPremium()) {
-            buttonContainer.setVisibility(View.GONE);
-        }
-
-        gradientTools = new PremiumGradient.PremiumGradientTools(Theme.key_premiumGradient1, Theme.key_premiumGradient2, Theme.key_premiumGradient3, Theme.key_premiumGradient4);
-        gradientTools.exactly = true;
-        gradientTools.x1 = 0;
-        gradientTools.y1 = 1f;
-        gradientTools.x2 = 0;
-        gradientTools.y2 = 0f;
-        gradientTools.cx = 0;
-        gradientTools.cy = 0;
-
         updateRows();
 
         recyclerListView.setPadding(AndroidUtilities.dp(6), 0, AndroidUtilities.dp(6), 0);
-        recyclerListView.setOnItemClickListener((view, position) -> {
-            if (view instanceof PremiumFeatureCell) {
-                PremiumFeatureCell cell = (PremiumFeatureCell) view;
-                PremiumPreviewFragment.sentShowFeaturePreview(currentAccount, cell.data.type);
-                showDialog(new PremiumFeatureBottomSheet(fragment, cell.data.type, false));
-            }
-            onAdditionItemClicked(view);
-        });
-
-        MediaDataController.getInstance(currentAccount).preloadPremiumPreviewStickers();
-        PremiumPreviewFragment.sentShowScreenStat("profile");
+        recyclerListView.setOnItemClickListener((view, position) -> onAdditionItemClicked(view));
 
         fireworksOverlay = new FireworksOverlay(getContext());
         container.addView(fireworksOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -181,11 +144,8 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
 
     protected void updateRows() {
         paddingRow = rowCount++;
-        featuresStartRow = rowCount;
-        rowCount += premiumFeatures.size();
-        featuresEndRow = rowCount;
         sectionRow = rowCount++;
-        if (!UserConfig.getInstance(currentAccount).isPremium() && giftTier == null) {
+        if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !UserConfig.getInstance(currentAccount).isPremium() && giftTier == null) {
             buttonRow = rowCount++;
         }
     }
@@ -222,39 +182,8 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
     }
 
     @Override
-    public void onViewCreated(FrameLayout containerView) {
-        super.onViewCreated(containerView);
-        currentAccount = UserConfig.selectedAccount;
-
-        PremiumButtonView premiumButtonView = new PremiumButtonView(getContext(), false, resourcesProvider);
-        premiumButtonView.setButton(PremiumPreviewFragment.getPremiumButtonText(currentAccount, null), v -> {
-            PremiumPreviewFragment.sentPremiumButtonClick();
-            PremiumPreviewFragment.buyPremium(fragment, "profile");
-        });
-
-        buttonContainer = new FrameLayout(getContext());
-
-        View buttonDivider = new View(getContext());
-        ThemeBind.backgroundColor(buttonDivider, Theme.key_divider, resourcesProvider);
-        buttonContainer.addView(buttonDivider, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1));
-        buttonDivider.getLayoutParams().height = 1;
-        AndroidUtilities.updateViewVisibilityAnimated(buttonDivider, true, 1f, false);
-
-        if (!UserConfig.getInstance(currentAccount).isPremium() && needDefaultPremiumBtn()) {
-            buttonContainer.addView(premiumButtonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_VERTICAL, 16, 0, 16, 0));
-            ThemeBind.backgroundColor(buttonContainer, Theme.key_dialogBackground, resourcesProvider);
-            containerView.addView(buttonContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 68, Gravity.BOTTOM));
-        }
-    }
-
-    protected boolean needDefaultPremiumBtn() {
-        return true;
-    }
-
-    @Override
     protected void onPreMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onPreMeasure(widthMeasureSpec, heightMeasureSpec);
-        measureGradient(View.MeasureSpec.getSize(widthMeasureSpec), View.MeasureSpec.getSize(heightMeasureSpec));
         container.getLocationOnScreen(coords);
     }
 
@@ -600,17 +529,7 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
                     view = frameLayout;
                     break;
                 default:
-                case 1:
-                    view = new PremiumFeatureCell(context, resourcesProvider) {
-                        @Override
-                        protected void dispatchDraw(Canvas canvas) {
-                            AndroidUtilities.rectTmp.set(imageView.getLeft(), imageView.getTop(), imageView.getRight(), imageView.getBottom());
-                            gradientTools.gradientMatrix(0, 0, getMeasuredWidth(), totalGradientHeight, 0, -data.yOffset);
-                            canvas.drawRoundRect(AndroidUtilities.rectTmp, AndroidUtilities.dp(8), AndroidUtilities.dp(8), gradientTools.paint);
-                            super.dispatchDraw(canvas);
-                        }
-                    };
-                    break;
+                    throw new IllegalArgumentException("Unknown preview row type: " + viewType);
                 case 2:
                     view = new ShadowSectionCell(context, 12, getThemedColor(Theme.key_windowBackgroundGray));
                     ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, resourcesProvider);
@@ -650,9 +569,7 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            if (position >= featuresStartRow && position < featuresEndRow) {
-                ((PremiumFeatureCell) holder.itemView).setData(premiumFeatures.get(position - featuresStartRow), position != featuresEndRow - 1);
-            } else if (position >= additionStartRow && position < additionEndRow) {
+            if (position >= additionStartRow && position < additionEndRow) {
                 onBindAdditionCell(holder.itemView, position);
             }
         }
@@ -668,8 +585,6 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
                 return 0;
             } else if (position >= additionStartRow && position < additionEndRow) {
                 return getAdditionItemViewType(position);
-            } else if (position >= featuresStartRow && position < featuresEndRow) {
-                return 1;
             } else if (position == sectionRow) {
                 return 2;
             } else if (position == buttonRow) {
@@ -684,7 +599,7 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return holder.getItemViewType() == 1 || isAdditionViewClickable(holder.getItemViewType());
+            return isAdditionViewClickable(holder.getItemViewType());
         }
     }
 
@@ -704,20 +619,11 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
 
     }
 
-    private void measureGradient(int w, int h) {
-        int yOffset = 0;
-        for (int i = 0; i < premiumFeatures.size(); i++) {
-            dummyCell.setData(premiumFeatures.get(i), false);
-            dummyCell.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST));
-            premiumFeatures.get(i).yOffset = yOffset;
-            yOffset += dummyCell.getMeasuredHeight();
-        }
-
-        totalGradientHeight = yOffset;
-    }
-
     @Override
     public void show() {
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED && giftTier == null && !isEmojiStatus && emojiStatusCollectible == null && statusStickerSet == null) {
+            return;
+        }
         super.show();
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 4);
         if (animateConfetti) {
@@ -886,13 +792,13 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
     @Override
     public void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getInstance(UserConfig.selectedAccount).addWeakObserver(this, NotificationCenter.groupStickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.groupStickersDidLoad);
     }
 
     @Override
     public void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        NotificationCenter.getInstance(UserConfig.selectedAccount).removeObserver(this, NotificationCenter.groupStickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.groupStickersDidLoad);
     }
 
     @Override

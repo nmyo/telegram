@@ -34,7 +34,6 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LoginActivity;
-import org.telegram.ui.PremiumPreviewFragment;
 
 import java.text.NumberFormat;
 import java.util.ArrayList;
@@ -306,9 +305,6 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
     public void onPurchasesUpdatedInternal(@NonNull BillingResult billing, @Nullable List<Purchase> list, @Nullable Runnable onDone) {
         FileLog.d("Billing: Purchases updated: " + billing + ", " + list);
         if (billing.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-            if (billing.getResponseCode() == BillingClient.BillingResponseCode.USER_CANCELED) {
-                PremiumPreviewFragment.sentPremiumBuyCanceled();
-            }
             if (onCanceled != null) {
                 onCanceled.run();
                 onCanceled = null;

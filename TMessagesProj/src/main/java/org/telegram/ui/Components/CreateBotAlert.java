@@ -25,6 +25,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.AppGlobalConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
@@ -260,8 +261,9 @@ public class CreateBotAlert {
             }
         };
         final String visibleSuffixes = formatSuffixes(allowedBotSuffixes);
-        final CharSequence usernameHint = TextUtils.isEmpty(visibleSuffixes)
-                ? getString(R.string.CreateManagedBotUsernameInfo)
+        final CharSequence usernameHint = !BuildVars.TELEGRAM_PREMIUM_ENABLED
+                ? formatString(R.string.CreateManagedBotUsernameSuffixMissing, "bot")
+                : TextUtils.isEmpty(visibleSuffixes) ? getString(R.string.CreateManagedBotUsernameInfo)
                 : AndroidUtilities.replaceSingleLinkKey(
                 formatString(R.string.CreateManagedBotUsernameSuffixesInfo, visibleSuffixes),
                 Theme.key_chat_messageLinkIn, resourcesProvider, openPremium);
@@ -401,14 +403,15 @@ public class CreateBotAlert {
                         AndroidUtilities.shakeViewSpring(usernameEditInfo, shake[0] = -shake[0]);
                     } else if ("BOT_CREATE_LIMIT_EXCEEDED".equalsIgnoreCase(err.text)) {
                         final MessagesController m = MessagesController.getInstance(currentAccount);
-                        final boolean premium = UserConfig.getInstance(currentAccount).isPremium();
+                        final boolean premium = UserConfig.getInstance(currentAccount).hasPremiumSubscription();
                         BulletinFactory.of(sheet.topBulletinContainer, resourcesProvider)
                             .createSimpleBulletin(
                                 R.raw.error,
                                 getString(R.string.CreateManagedBotLimitTitle),
                                 highlightBotFather(
                                     context,
-                                    replaceSingleLink(
+                                    !BuildVars.TELEGRAM_PREMIUM_ENABLED ? formatString(R.string.CreateManagedBotLimitText,
+                                            premium ? m.config.botsCreateLimitPremium.get() : m.config.botsCreateLimitDefault.get()) : replaceSingleLink(
                                         premium ?
                                             formatString(R.string.CreateManagedBotLimitText, m.config.botsCreateLimitPremium.get()) :
                                             formatString(R.string.CreateManagedBotLimitTextPremium, m.config.botsCreateLimitPremium.get(), m.config.botsCreateLimitDefault.get()),
@@ -558,6 +561,9 @@ public class CreateBotAlert {
         }
         switch (error.toUpperCase(Locale.US)) {
             case "PREMIUM_ACCOUNT_REQUIRED": {
+                if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                    return formatString(R.string.CreateManagedBotUsernameSuffixMissing, "bot");
+                }
                 final String suffix = getPremiumSuffix(username, allowedSuffixes);
                 final String text = suffix == null
                         ? getString(R.string.CreateManagedBotUsernamePremiumRequiredGeneric)

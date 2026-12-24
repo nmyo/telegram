@@ -5,6 +5,7 @@ import static org.telegram.tgnet.TLRPC.TL_payments_checkedGiftCode.NO_USER_ID;
 import android.content.Context;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,7 +24,6 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.Premium.boosts.BoostDialogs;
-import org.telegram.ui.Components.Premium.boosts.BoostRepository;
 import org.telegram.ui.Components.Premium.boosts.cells.ActionBtnCell;
 import org.telegram.ui.Components.Premium.boosts.cells.HeaderCell;
 import org.telegram.ui.Components.Premium.boosts.cells.LinkCell;
@@ -49,7 +49,6 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
     private BaseFragment baseFragment;
     private TLRPC.TL_payments_checkedGiftCode giftCode;
     private String slug;
-    private FrameLayout container;
 
     public GiftInfoAdapter(Theme.ResourcesProvider resourcesProvider) {
         this.resourcesProvider = resourcesProvider;
@@ -60,7 +59,6 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
         this.baseFragment = baseFragment;
         this.giftCode = giftCode;
         this.slug = slug;
-        this.container = container;
     }
 
     @Override
@@ -87,7 +85,6 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
 
     protected abstract void dismiss();
 
-    protected abstract void afterCodeApplied();
 
     protected abstract void onObjectClicked(TLObject object);
 
@@ -134,29 +131,28 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
                 } else {
                     cell.setUsedGiftLinkText();
                 }
-                if (giftCode.boost != null) {
-                    cell.setGiftLinkToUserText(giftCode.to_id, this::onObjectClicked);
-                }
-                if (giftCode.to_id == NO_USER_ID) {
+                if (isUnused && giftCode.to_id == NO_USER_ID && (giftCode.from_id != null || giftCode.via_giveaway || giftCode.boost != null)) {
                     cell.setUnclaimedText();
+                } else if (isUnused && giftCode.boost != null) {
+                    TLRPC.User recipient = baseFragment.getMessagesController().getUser(giftCode.to_id);
+                    if (recipient != null) {
+                        cell.setGiftLinkToUserText(recipient, this::onObjectClicked);
+                    }
                 }
                 break;
             }
             case HOLDER_TYPE_LINK: {
                 LinkCell cell = (LinkCell) holder.itemView;
-                cell.setSlug(slug);
-                if (giftCode.boost != null && slug == null) {
+                if (TextUtils.isEmpty(slug)) {
                     cell.hideSlug(this::onHiddenLinkClicked);
-                }
-                //unclaimed and slug visible only for giveaway creator
-                if ((slug == null || slug.isEmpty()) && giftCode.to_id == NO_USER_ID) {
-                    cell.hideSlug(this::onHiddenLinkClicked);
+                } else {
+                    cell.setSlug(slug);
                 }
                 break;
             }
             case HOLDER_TYPE_TABLE: {
                 TableCell cell = (TableCell) holder.itemView;
-                cell.setData(giftCode, this::onObjectClicked);
+                cell.setData(giftCode, baseFragment.getMessagesController(), this::onObjectClicked);
                 break;
             }
             case HOLDER_TYPE_TEXT: {
@@ -178,7 +174,7 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
                     return;
                 }
 
-                if (isUnused) {
+                if (isUnused && !TextUtils.isEmpty(slug)) {
                     SpannableStringBuilder text = AndroidUtilities.replaceSingleTag(
                             giftCode.to_id == NO_USER_ID ?
                                     LocaleController.getString(R.string.BoostingSendLinkToAnyone)
@@ -188,40 +184,25 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
                             resourcesProvider
                     );
                     cell.setText(text);
-                } else {
+                } else if (!isUnused) {
                     Date date = new Date(giftCode.used_date * 1000L);
                     String monthTxt = LocaleController.getInstance().getFormatterYear().format(date);
                     String timeTxt = LocaleController.getInstance().getFormatterDay().format(date);
                     String fullDateStr = LocaleController.formatString("formatDateAtTime", R.string.formatDateAtTime, monthTxt, timeTxt);
-                    cell.setText(LocaleController.formatString("BoostingUsedLinkDate", R.string.BoostingUsedLinkDate, fullDateStr));
+                    SpannableStringBuilder text = new SpannableStringBuilder(LocaleController.formatString("BoostingUsedLinkDate", R.string.BoostingUsedLinkDate, fullDateStr));
+                    if (giftCode.from_id == null && !TextUtils.isEmpty(slug)) {
+                        text.append("\n").append(AndroidUtilities.replaceSingleTag("**" + LocaleController.getString(R.string.ShareLink) + "**", Theme.key_chat_messageLinkIn, 0, this::share, resourcesProvider));
+                    }
+                    cell.setText(text);
+                } else {
+                    cell.setText(null);
                 }
                 break;
             }
             case HOLDER_TYPE_BUTTON: {
                 ActionBtnCell cell = (ActionBtnCell) holder.itemView;
-                cell.setOkStyle(isUnused);
-                cell.setOnClickListener(v -> {
-                    if (isUnused) {
-                        if (cell.isLoading()) {
-                            return;
-                        }
-                        cell.updateLoading(true);
-                        BoostRepository.applyGiftCode(slug, result -> {
-                            cell.updateLoading(false);
-                            afterCodeApplied();
-                            dismiss();
-                        }, error -> {
-                            cell.updateLoading(false);
-                            BoostDialogs.processApplyGiftCodeError(error, container, resourcesProvider, this::share);
-                        });
-                    } else {
-                        dismiss();
-                    }
-                });
-                if (giftCode.boost != null || giftCode.flags == -1) {
-                    cell.setCloseStyle();
-                    cell.setOnClickListener(v -> dismiss());
-                }
+                cell.setCloseStyle();
+                cell.setOnClickListener(v -> dismiss());
                 break;
             }
             default: {
@@ -231,19 +212,26 @@ public abstract class GiftInfoAdapter extends RecyclerListView.SelectionAdapter 
     }
 
     private void share() {
+        if (TextUtils.isEmpty(slug)) {
+            return;
+        }
         final String slugLink = "https://t.me/giftcode/" + slug;
         Bundle args = new Bundle();
         args.putBoolean("onlySelect", true);
         args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
+        final int account = baseFragment.getCurrentAccount();
         DialogsActivity dialogFragment = new DialogsActivity(args);
+        dialogFragment.setCurrentAccount(account);
         dialogFragment.setDelegate((fragment1, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
             long did = 0;
             for (int a = 0; a < dids.size(); a++) {
                 did = dids.get(a).dialogId;
-                baseFragment.getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(slugLink, did, null, null, null, true, null, null, null, true, 0, 0, null, false));
+                SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(slugLink, did, null, null, null, true, null, null, null, true, 0, 0, null, false));
             }
             fragment1.finishFragment();
-            BoostDialogs.showGiftLinkForwardedBulletin(did);
+            if (did != 0) {
+                BoostDialogs.showGiftLinkForwardedBulletin(account, did);
+            }
             return true;
         });
         baseFragment.presentFragment(dialogFragment);

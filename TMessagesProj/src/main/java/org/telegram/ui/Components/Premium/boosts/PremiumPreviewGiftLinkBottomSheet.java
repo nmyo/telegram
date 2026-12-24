@@ -7,10 +7,8 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.content.Context;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
@@ -20,23 +18,17 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.Bulletin;
-import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.GiftPremiumBottomSheet;
 import org.telegram.ui.Components.Premium.PremiumPreviewBottomSheet;
-import org.telegram.ui.Components.Premium.boosts.cells.ActionBtnCell;
 import org.telegram.ui.Components.Premium.boosts.cells.LinkCell;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LaunchActivity;
 
 public class PremiumPreviewGiftLinkBottomSheet extends PremiumPreviewBottomSheet {
-    private static final int BOTTOM_HEIGHT_DP = 68;
     private static final int CELL_TYPE_LINK = 6;
     private static PremiumPreviewGiftLinkBottomSheet instance;
 
-    private ActionBtnCell actionBtn;
     private final String slug;
-    private final boolean isUsed;
 
     public static void show(String slug, Browser.Progress progress) {
         GiftInfoBottomSheet.show(LaunchActivity.getLastFragment(), slug, progress);
@@ -56,7 +48,6 @@ public class PremiumPreviewGiftLinkBottomSheet extends PremiumPreviewBottomSheet
     public PremiumPreviewGiftLinkBottomSheet(BaseFragment fragment, int currentAccount, TLRPC.User user, GiftPremiumBottomSheet.GiftTier gift, String slug, boolean isUsed, Theme.ResourcesProvider resourcesProvider) {
         super(fragment, currentAccount, user, gift, null, resourcesProvider);
         this.slug = slug;
-        this.isUsed = isUsed;
         init();
     }
 
@@ -65,9 +56,6 @@ public class PremiumPreviewGiftLinkBottomSheet extends PremiumPreviewBottomSheet
         paddingRow = rowCount++;
         additionStartRow = rowCount;
         additionEndRow = ++rowCount;
-        featuresStartRow = rowCount;
-        rowCount += premiumFeatures.size();
-        featuresEndRow = rowCount;
         sectionRow = rowCount++;
     }
 
@@ -98,7 +86,7 @@ public class PremiumPreviewGiftLinkBottomSheet extends PremiumPreviewBottomSheet
                 getBaseFragment().getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(slugLink, did, null, null, null, true, null, null, null, true, 0, 0, null, false));
             }
             fragment1.finishFragment();
-            BoostDialogs.showGiftLinkForwardedBulletin(did);
+            BoostDialogs.showGiftLinkForwardedBulletin(getBaseFragment().getCurrentAccount(), did);
             return true;
         });
         getBaseFragment().presentFragment(dialogFragment);
@@ -126,38 +114,6 @@ public class PremiumPreviewGiftLinkBottomSheet extends PremiumPreviewBottomSheet
     }
 
     private void init() {
-        Bulletin.addDelegate((FrameLayout) containerView, new Bulletin.Delegate() {
-            @Override
-            public int getBottomOffset(int tag) {
-                return dp(BOTTOM_HEIGHT_DP);
-            }
-        });
-        if (!isUsed) {
-            recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, dp(BOTTOM_HEIGHT_DP));
-            actionBtn = new ActionBtnCell(getContext(), resourcesProvider);
-            actionBtn.setOnClickListener(v -> {
-                if (actionBtn.isLoading()) {
-                    return;
-                }
-                actionBtn.updateLoading(true);
-                BoostRepository.applyGiftCode(slug, result -> {
-                    actionBtn.updateLoading(false);
-                    dismiss();
-                    AndroidUtilities.runOnUIThread(() -> {
-                        PremiumPreviewBottomSheet previewBottomSheet = new PremiumPreviewBottomSheet(getBaseFragment(), UserConfig.selectedAccount, null, null, null, resourcesProvider)
-                                .setAnimateConfetti(true)
-                                .setAnimateConfettiWithStars(true)
-                                .setOutboundGift(true);
-                        getBaseFragment().showDialog(previewBottomSheet);
-                    }, 200);
-                }, error -> {
-                    actionBtn.updateLoading(false);
-                    BoostDialogs.processApplyGiftCodeError(error, (FrameLayout) containerView, resourcesProvider, this::share);
-                });
-            });
-            actionBtn.setActivateForFreeStyle();
-            containerView.addView(actionBtn, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, BOTTOM_HEIGHT_DP, Gravity.BOTTOM, 0, 0, 0, 0));
-        }
         fixNavigationBar();
     }
 

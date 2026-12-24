@@ -15,12 +15,12 @@ import android.widget.TextView;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -123,8 +123,7 @@ public class StealthModeAlert extends BottomSheet {
         button.overlayTextView.getDrawable().setSplitByWords(false);
         button.setIcon(R.raw.unlock_icon);
         ScaleStateListAnimator.apply(button);
-        TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
-        if (!user.premium) {
+        if (!UserConfig.getInstance(currentAccount).isPremium()) {
             button.setIcon(R.raw.unlock_icon);
             button.setButton(LocaleController.getString(R.string.UnlockStealthMode), v -> {
                 dismiss();
@@ -143,7 +142,7 @@ public class StealthModeAlert extends BottomSheet {
         setCustomView(frameLayout);
 
         button.setOnClickListener(v -> {
-            if (!user.premium) {
+            if (!UserConfig.getInstance(currentAccount).isPremium()) {
                 dismiss();
                 BaseFragment baseFragment = LaunchActivity.getLastFragment();
                 if (baseFragment != null) {
@@ -249,6 +248,13 @@ public class StealthModeAlert extends BottomSheet {
             ThemeBind.textColor(button.overlayTextView, ThemeBind.alpha(Theme.key_featuredStickers_buttonText, 125));
             AndroidUtilities.cancelRunOnUIThread(updateButtonRunnuble);
             AndroidUtilities.runOnUIThread(updateButtonRunnuble, 1000);
+        }
+    }
+
+    @Override
+    public void show() {
+        if (BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+            super.show();
         }
     }
 

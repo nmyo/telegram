@@ -37,7 +37,6 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
@@ -502,18 +501,9 @@ public class PostsSearchContainer extends FrameLayout {
         if (!UserConfig.getInstance(currentAccount).isPremium()) {
             emptyImageView.setVisibility(View.GONE);
             emptyTitleView.setText(getString(R.string.SearchPostsTitle));
-            emptyTextView.setText(getString(R.string.SearchPostsText));
-
-            emptyButton.setVisibility(View.VISIBLE);
-            emptyButton.setText(getString(R.string.SearchPostsButtonPremium), true);
-            emptyButton.setSubText(null, true);
-            emptyButton.setOnClickListener(v -> {
-                fragment.presentFragment(
-                    new PremiumPreviewFragment("search")
-                );
-            });
-            emptyUnderButtonTextView.setVisibility(View.VISIBLE);
-            emptyUnderButtonTextView.setText(getString(R.string.SearchPostsPremium));
+            emptyTextView.setText(getString(R.string.SearchPostsPremium));
+            emptyButton.setVisibility(View.GONE);
+            emptyUnderButtonTextView.setVisibility(View.GONE);
         } else if (!TextUtils.isEmpty(lastQuery) && messages.isEmpty() && endReached) {
             if (emptyImageView.getImageReceiver().getImageDrawable() == null) {
                 emptyImageView.setImageDrawable(new RLottieDrawable(R.raw.utyan_empty, dp(130), dp(130)));

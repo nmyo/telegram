@@ -583,7 +583,7 @@ public class MessagesController extends BaseController implements NotificationCe
         return !config.starsLocked.get();
     }
     public boolean premiumFeaturesBlocked() {
-        return config.premiumLocked.get() && !getUserConfig().isPremium();
+        return config.premiumLocked.get() && !getUserConfig().hasPremiumSubscription();
     }
     public boolean premiumPurchaseBlocked() {
         return config.premiumLocked.get();
@@ -714,7 +714,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void lockFiltersInternal() {
         boolean changed = false;
-        if (!getUserConfig().isPremium() && dialogFilters.size() - 1 > config.dialogFiltersLimitDefault.get()) {
+        if (!getUserConfig().hasPremiumSubscription() && dialogFilters.size() - 1 > config.dialogFiltersLimitDefault.get()) {
             int n = dialogFilters.size() - 1 - config.dialogFiltersLimitDefault.get();
             ArrayList<DialogFilter> filtersSortedById = new ArrayList<>(dialogFilters);
             Collections.reverse(filtersSortedById);
@@ -2436,6 +2436,12 @@ public class MessagesController extends BaseController implements NotificationCe
     /** @param onDone on the UI thread once the server answered the request, whatever the answer */
     public void updateEmojiStatus(long dialogId, TLRPC.EmojiStatus newStatus, TL_stars.StarGift gift, Runnable onDone) {
         final boolean myself = dialogId == 0 || dialogId == getUserConfig().getClientUserId();
+        if (myself && !BuildVars.TELEGRAM_PREMIUM_ENABLED && newStatus != null && !(newStatus instanceof TLRPC.TL_emojiStatusEmpty)) {
+            if (onDone != null) {
+                onDone.run();
+            }
+            return;
+        }
         if (myself) {
             beginSelfEdit();
         }
@@ -22613,7 +22619,7 @@ public class MessagesController extends BaseController implements NotificationCe
         return isUserContactBlocked(userId, false);
     }
     public TL_account.RequirementToContact isUserContactBlocked(long userId, boolean cache) {
-        if (getUserConfig().isPremium() || getUserConfig().getClientUserId() == userId) {
+        if (getUserConfig().hasPremiumSubscription() || getUserConfig().getClientUserId() == userId) {
             return null;
         }
         TL_account.RequirementToContact cached = cachedIsUserContactBlocked.get(userId);

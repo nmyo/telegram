@@ -5,12 +5,9 @@ import android.text.TextUtils;
 import android.util.Pair;
 
 import com.android.billingclient.api.BillingClient;
-import com.android.billingclient.api.BillingFlowParams;
 import com.android.billingclient.api.ProductDetails;
 import com.android.billingclient.api.QueryProductDetailsParams;
 
-import org.json.JSONObject;
-import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.BuildVars;
@@ -30,14 +27,9 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_stories;
-import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.bots.BotWebViewSheet;
-import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.PaymentFormActivity;
 
 import java.text.Collator;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -106,15 +98,6 @@ public class BoostRepository {
         return peers;
     }
 
-    public static void payGiftCode(List<TLObject> users, TLRPC.TL_premiumGiftCodeOption option, TLRPC.Chat chat, TLRPC.TL_textWithEntities message, BaseFragment baseFragment, Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
-        invalidateGiftOptionsToCache(UserConfig.selectedAccount);
-        if (!isGoogleBillingAvailable()) {
-            payGiftCodeByInvoice(users, option, chat, message, baseFragment, onSuccess, onError);
-        } else {
-            payGiftCodeByGoogle(users, option, chat, message, baseFragment, onSuccess, onError);
-        }
-    }
-
     public static boolean isGoogleBillingAvailable() {
         if (BuildVars.useInvoiceBilling()) {
             return false;
@@ -122,203 +105,42 @@ public class BoostRepository {
         return BillingController.getInstance().isReady();
     }
 
-    public static void payGiftCodeByInvoice(List<TLObject> users, TLRPC.TL_premiumGiftCodeOption option, TLRPC.Chat chat, TLRPC.TL_textWithEntities message, BaseFragment baseFragment, Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
-        MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
-        ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-
-        TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
-        TLRPC.TL_inputInvoicePremiumGiftCode invoice = new TLRPC.TL_inputInvoicePremiumGiftCode();
-        TLRPC.TL_inputStorePaymentPremiumGiftCode payload = new TLRPC.TL_inputStorePaymentPremiumGiftCode();
-
-        payload.users = new ArrayList<>();
-        for (TLObject user : users) {
-            if (user instanceof TLRPC.User) {
-                payload.users.add(controller.getInputUser((TLRPC.User) user));
-            }
-        }
-        if (message != null && !TextUtils.isEmpty(message.text)) {
-            payload.flags |= 2;
-            payload.message = message;
-        }
-
-        if (chat != null) {
-            payload.flags |= 1;
-            payload.boost_peer = controller.getInputPeer(-chat.id);
-        }
-
-        payload.currency = option.currency;
-        payload.amount = option.amount;
-
-        invoice.purpose = payload;
-        invoice.option = option;
-
-        final JSONObject themeParams = BotWebViewSheet.makeThemeParams(baseFragment.getResourceProvider());
-        if (themeParams != null) {
-            req.theme_params = new TLRPC.TL_dataJSON();
-            req.theme_params.data = themeParams.toString();
-            req.flags |= 1;
-        }
-        req.invoice = invoice;
-
-        int requestId = connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (error != null) {
-                onError.run(error);
-                return;
-            }
-            PaymentFormActivity paymentFormActivity = null;
-            if (response instanceof TLRPC.PaymentForm) {
-                TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
-                form.invoice.recurring = true;
-                controller.putUsers(form.users, false);
-                paymentFormActivity = new PaymentFormActivity(form, invoice, baseFragment);
-            } else if (response instanceof TLRPC.PaymentReceipt) {
-                paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
-            }
-            if (paymentFormActivity != null) {
-                paymentFormActivity.setPaymentFormCallback(status -> {
-                    if (status == PaymentFormActivity.InvoiceStatus.PAID) {
-                        onSuccess.run(null);
-                    } else if (status != PaymentFormActivity.InvoiceStatus.PENDING) {
-                        onError.run(null);
-                    }
-                });
-                LaunchActivity.getLastFragment().showAsSheet(paymentFormActivity, new BaseFragment.BottomSheetParams());
-            } else {
-                onError.run(null);
-            }
-        }));
-    }
-
-    public static void payGiftCodeByGoogle(List<TLObject> users, TLRPC.TL_premiumGiftCodeOption option, TLRPC.Chat chat, TLRPC.TL_textWithEntities message, BaseFragment baseFragment, Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
-        MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
-        ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-        TLRPC.TL_inputStorePaymentPremiumGiftCode payload = new TLRPC.TL_inputStorePaymentPremiumGiftCode();
-
-        payload.users = new ArrayList<>();
-        for (TLObject user : users) {
-            if (user instanceof TLRPC.User) {
-                payload.users.add(controller.getInputUser((TLRPC.User) user));
-            }
-        }
-        if (chat != null) {
-            payload.flags = 1;
-            payload.boost_peer = controller.getInputPeer(-chat.id);
-        }
-        if (message != null && !TextUtils.isEmpty(message.text)) {
-            payload.flags |= 2;
-            payload.message = message;
-        }
-
-        QueryProductDetailsParams.Product product = QueryProductDetailsParams.Product.newBuilder()
-                .setProductType(BillingClient.ProductType.INAPP)
-                .setProductId(option.store_product)
-                .build();
-        BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> {
-            ProductDetails.OneTimePurchaseOfferDetails offerDetails = list.get(0).getOneTimePurchaseOfferDetails();
-            payload.currency = offerDetails.getPriceCurrencyCode();
-            payload.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(option.currency)));
-
-            TLRPC.TL_payments_canPurchaseStore req = new TLRPC.TL_payments_canPurchaseStore();
-            req.purpose = payload;
-            connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (error != null) {
-                    onError.run(error);
-                    return;
-                }
-                if (response != null) {
-                    BillingController.getInstance().addResultListener(list.get(0).getProductId(), billingResult1 -> {
-                        if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-                            AndroidUtilities.runOnUIThread(() -> onSuccess.run(null));
-                        }
-                    });
-                    BillingController.getInstance().setOnCanceled(() -> {
-                        AndroidUtilities.runOnUIThread(() -> onError.run(null));
-                    });
-                    BillingController.getInstance().launchBillingFlow(
-                            baseFragment.getParentActivity(), AccountInstance.getInstance(UserConfig.selectedAccount), payload,
-                            Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder()
-                                    .setProductDetails(list.get(0))
-                                    .build())
-                    );
-                }
-            }));
-        });
-    }
-
-    public static void launchPreparedGiveaway(TL_stories.PrepaidGiveaway prepaidGiveaway, List<TLObject> chats, List<TLObject> selectedCountries,
-                                              TLRPC.Chat chat, int date, boolean onlyNewSubscribers, boolean winnersVisible, boolean withAdditionPrize, int users, String prizeDesc,
+    public static void launchPreparedGiveaway(TL_stories.TL_prepaidStarsGiveaway prepaidGiveaway, List<TLObject> chats, List<TLObject> selectedCountries,
+                                              TLRPC.Chat chat, int date, boolean onlyNewSubscribers, boolean winnersVisible, boolean withAdditionPrize, String prizeDesc,
                                               Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
         MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
         ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
 
-        TLRPC.InputStorePaymentPurpose finalPurpose;
-        if (prepaidGiveaway instanceof TL_stories.TL_prepaidGiveaway) {
-            TLRPC.TL_inputStorePaymentPremiumGiveaway purpose = new TLRPC.TL_inputStorePaymentPremiumGiveaway();
-            purpose.only_new_subscribers = onlyNewSubscribers;
-            purpose.winners_are_visible = winnersVisible;
-            purpose.prize_description = prizeDesc;
-            purpose.until_date = date;
-            purpose.flags |= 2;
-            purpose.flags |= 4;
-            if (withAdditionPrize) {
-                purpose.flags |= 16;
+        TLRPC.TL_inputStorePaymentStarsGiveaway purpose = new TLRPC.TL_inputStorePaymentStarsGiveaway();
+        purpose.only_new_subscribers = onlyNewSubscribers;
+        purpose.winners_are_visible = winnersVisible;
+        purpose.prize_description = prizeDesc;
+        purpose.until_date = date;
+        purpose.flags |= 2;
+        purpose.flags |= 4;
+        if (withAdditionPrize) {
+            purpose.flags |= 16;
+        }
+        purpose.random_id = System.currentTimeMillis();
+        purpose.additional_peers = new ArrayList<>();
+        purpose.boost_peer = controller.getInputPeer(-chat.id);
+        purpose.currency = "";
+        purpose.stars = prepaidGiveaway.stars;
+        purpose.users = prepaidGiveaway.quantity;
+        for (TLObject object : selectedCountries) {
+            TLRPC.TL_help_country country = (TLRPC.TL_help_country) object;
+            purpose.countries_iso2.add(country.iso2);
+        }
+        for (TLObject o : chats) {
+            if (o instanceof TLRPC.Chat) {
+                purpose.additional_peers.add(controller.getInputPeer(-((TLRPC.Chat) o).id));
             }
-            purpose.random_id = System.currentTimeMillis();
-            purpose.additional_peers = new ArrayList<>();
-            purpose.boost_peer = controller.getInputPeer(-chat.id);
-            purpose.currency = "";
-
-            for (TLObject object : selectedCountries) {
-                TLRPC.TL_help_country country = (TLRPC.TL_help_country) object;
-                purpose.countries_iso2.add(country.iso2);
-            }
-
-            for (TLObject o : chats) {
-                if (o instanceof TLRPC.Chat) {
-                    purpose.additional_peers.add(controller.getInputPeer(-((TLRPC.Chat) o).id));
-                }
-            }
-
-            finalPurpose = purpose;
-        } else if (prepaidGiveaway instanceof TL_stories.TL_prepaidStarsGiveaway) {
-            TLRPC.TL_inputStorePaymentStarsGiveaway purpose = new TLRPC.TL_inputStorePaymentStarsGiveaway();
-            purpose.only_new_subscribers = onlyNewSubscribers;
-            purpose.winners_are_visible = winnersVisible;
-            purpose.prize_description = prizeDesc;
-            purpose.until_date = date;
-            purpose.flags |= 2;
-            purpose.flags |= 4;
-            if (withAdditionPrize) {
-                purpose.flags |= 16;
-            }
-            purpose.random_id = System.currentTimeMillis();
-            purpose.additional_peers = new ArrayList<>();
-            purpose.boost_peer = controller.getInputPeer(-chat.id);
-            purpose.currency = "";
-
-            purpose.stars = ((TL_stories.TL_prepaidStarsGiveaway) prepaidGiveaway).stars;
-            purpose.users = prepaidGiveaway.quantity;
-
-            for (TLObject object : selectedCountries) {
-                TLRPC.TL_help_country country = (TLRPC.TL_help_country) object;
-                purpose.countries_iso2.add(country.iso2);
-            }
-
-            for (TLObject o : chats) {
-                if (o instanceof TLRPC.Chat) {
-                    purpose.additional_peers.add(controller.getInputPeer(-((TLRPC.Chat) o).id));
-                }
-            }
-
-            finalPurpose = purpose;
-        } else {
-            return;
         }
 
         TLRPC.TL_payments_launchPrepaidGiveaway req = new TLRPC.TL_payments_launchPrepaidGiveaway();
         req.giveaway_id = prepaidGiveaway.id;
         req.peer = controller.getInputPeer(-chat.id);
-        req.purpose = finalPurpose;
+        req.purpose = purpose;
         connection.sendRequest(req, (response, error) -> {
             if (error != null) {
                 AndroidUtilities.runOnUIThread(() -> onError.run(error));
@@ -328,160 +150,6 @@ public class BoostRepository {
                 controller.processUpdates((TLRPC.Updates) response, false);
                 AndroidUtilities.runOnUIThread(() -> onSuccess.run(null));
             }
-        });
-    }
-
-    public static void payGiveAway(List<TLObject> chats, List<TLObject> selectedCountries, TLRPC.TL_premiumGiftCodeOption option,
-                                   TLRPC.Chat chat, int date, boolean onlyNewSubscribers, BaseFragment baseFragment,
-                                   boolean winnersVisible, boolean withAdditionPrize, String prizeDesc,
-                                   Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
-        if (!isGoogleBillingAvailable()) {
-            payGiveAwayByInvoice(chats, selectedCountries, option, chat, date, onlyNewSubscribers, baseFragment, winnersVisible, withAdditionPrize, prizeDesc, onSuccess, onError);
-        } else {
-            payGiveAwayByGoogle(chats, selectedCountries, option, chat, date, onlyNewSubscribers, baseFragment, winnersVisible, withAdditionPrize, prizeDesc, onSuccess, onError);
-        }
-    }
-
-    public static void payGiveAwayByInvoice(List<TLObject> chats, List<TLObject> selectedCountries, TLRPC.TL_premiumGiftCodeOption option,
-                                            TLRPC.Chat chat, int date, boolean onlyNewSubscribers, BaseFragment baseFragment,
-                                            boolean winnersVisible, boolean withAdditionPrize, String prizeDesc,
-                                            Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
-        MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
-        ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-
-        TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
-        TLRPC.TL_inputInvoicePremiumGiftCode invoice = new TLRPC.TL_inputInvoicePremiumGiftCode();
-        TLRPC.TL_inputStorePaymentPremiumGiveaway payload = new TLRPC.TL_inputStorePaymentPremiumGiveaway();
-
-        payload.only_new_subscribers = onlyNewSubscribers;
-        payload.winners_are_visible = winnersVisible;
-        payload.prize_description = prizeDesc;
-        payload.until_date = date;
-        payload.flags |= 2;
-        payload.flags |= 4;
-        if (withAdditionPrize) {
-            payload.flags |= 16;
-        }
-        payload.random_id = System.currentTimeMillis();
-        payload.additional_peers = new ArrayList<>();
-        for (TLObject o : chats) {
-            if (o instanceof TLRPC.Chat) {
-                payload.additional_peers.add(controller.getInputPeer(-((TLRPC.Chat) o).id));
-            }
-        }
-        payload.boost_peer = controller.getInputPeer(-chat.id);
-        payload.boost_peer = controller.getInputPeer(-chat.id);
-        payload.currency = option.currency;
-        payload.amount = option.amount;
-
-        for (TLObject object : selectedCountries) {
-            TLRPC.TL_help_country country = (TLRPC.TL_help_country) object;
-            payload.countries_iso2.add(country.iso2);
-        }
-
-        invoice.purpose = payload;
-        invoice.option = option;
-
-        final JSONObject themeParams = BotWebViewSheet.makeThemeParams(baseFragment.getResourceProvider());
-        if (themeParams != null) {
-            req.theme_params = new TLRPC.TL_dataJSON();
-            req.theme_params.data = themeParams.toString();
-            req.flags |= 1;
-        }
-        req.invoice = invoice;
-
-        int requestId = connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (error != null) {
-                onError.run(error);
-                return;
-            }
-            PaymentFormActivity paymentFormActivity = null;
-            if (response instanceof TLRPC.PaymentForm) {
-                TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
-                form.invoice.recurring = true;
-                controller.putUsers(form.users, false);
-                paymentFormActivity = new PaymentFormActivity(form, invoice, baseFragment);
-            } else if (response instanceof TLRPC.PaymentReceipt) {
-                paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
-            }
-            if (paymentFormActivity != null) {
-                paymentFormActivity.setPaymentFormCallback(status -> {
-                    if (status == PaymentFormActivity.InvoiceStatus.PAID) {
-                        onSuccess.run(null);
-                    } else if (status != PaymentFormActivity.InvoiceStatus.PENDING) {
-                        onError.run(null);
-                    }
-                });
-                LaunchActivity.getLastFragment().showAsSheet(paymentFormActivity, new BaseFragment.BottomSheetParams());
-            } else {
-                onError.run(null);
-            }
-        }));
-    }
-
-    public static void payGiveAwayByGoogle(List<TLObject> chats, List<TLObject> selectedCountries, TLRPC.TL_premiumGiftCodeOption option,
-                                           TLRPC.Chat chat, int date, boolean onlyNewSubscribers, BaseFragment baseFragment,
-                                           boolean winnersVisible, boolean withAdditionPrize, String prizeDesc,
-                                           Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
-        MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
-        ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-        TLRPC.TL_inputStorePaymentPremiumGiveaway payload = new TLRPC.TL_inputStorePaymentPremiumGiveaway();
-
-        payload.only_new_subscribers = onlyNewSubscribers;
-        payload.winners_are_visible = winnersVisible;
-        payload.prize_description = prizeDesc;
-        payload.until_date = date;
-        payload.flags |= 2;
-        payload.flags |= 4;
-        if (withAdditionPrize) {
-            payload.flags |= 16;
-        }
-        payload.random_id = System.currentTimeMillis();
-        payload.additional_peers = new ArrayList<>();
-        for (TLObject o : chats) {
-            if (o instanceof TLRPC.Chat) {
-                payload.additional_peers.add(controller.getInputPeer(-((TLRPC.Chat) o).id));
-            }
-        }
-        payload.boost_peer = controller.getInputPeer(-chat.id);
-        for (TLObject object : selectedCountries) {
-            TLRPC.TL_help_country country = (TLRPC.TL_help_country) object;
-            payload.countries_iso2.add(country.iso2);
-        }
-
-        QueryProductDetailsParams.Product product = QueryProductDetailsParams.Product.newBuilder()
-                .setProductType(BillingClient.ProductType.INAPP)
-                .setProductId(option.store_product)
-                .build();
-        BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> {
-            ProductDetails.OneTimePurchaseOfferDetails offerDetails = list.get(0).getOneTimePurchaseOfferDetails();
-            payload.currency = offerDetails.getPriceCurrencyCode();
-            payload.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(option.currency)));
-
-            TLRPC.TL_payments_canPurchaseStore req = new TLRPC.TL_payments_canPurchaseStore();
-            req.purpose = payload;
-            connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (error != null) {
-                    onError.run(error);
-                    return;
-                }
-                if (response != null) {
-                    BillingController.getInstance().addResultListener(list.get(0).getProductId(), billingResult1 -> {
-                        if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-                            AndroidUtilities.runOnUIThread(() -> onSuccess.run(null));
-                        }
-                    });
-                    BillingController.getInstance().setOnCanceled(() -> {
-                        AndroidUtilities.runOnUIThread(() -> onError.run(null));
-                    });
-                    BillingController.getInstance().launchBillingFlow(
-                            baseFragment.getParentActivity(), AccountInstance.getInstance(UserConfig.selectedAccount), payload,
-                            Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder()
-                                    .setProductDetails(list.get(0))
-                                    .build())
-                    );
-                }
-            }));
         });
     }
 
@@ -638,6 +306,10 @@ public class BoostRepository {
     }
 
     public static int loadGiftOptions(int currentAccount, TLRPC.Chat chat, Utilities.Callback<List<TLRPC.TL_premiumGiftCodeOption>> onDone) {
+        if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+            onDone.run(Collections.emptyList());
+            return -1;
+        }
         if (chat == null) {
             List<TLRPC.TL_premiumGiftCodeOption> cached = getCachedGiftOptions(currentAccount);
             if (cached != null) {
@@ -825,34 +497,24 @@ public class BoostRepository {
         }));
     }
 
-    public static void checkGiftCode(String slug, Utilities.Callback<TLRPC.TL_payments_checkedGiftCode> onDone, Utilities.Callback<TLRPC.TL_error> onError) {
-        ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-        MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
+    public static void checkGiftCode(int account, String slug, Utilities.Callback<TLRPC.TL_payments_checkedGiftCode> onDone, Utilities.Callback<TLRPC.TL_error> onError) {
+        ConnectionsManager connection = ConnectionsManager.getInstance(account);
+        MessagesController controller = MessagesController.getInstance(account);
         TLRPC.TL_payments_checkGiftCode req = new TLRPC.TL_payments_checkGiftCode();
         req.slug = slug;
-        int reqId = connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+        connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (response instanceof TLRPC.TL_payments_checkedGiftCode) {
                 TLRPC.TL_payments_checkedGiftCode checkedGiftCode = (TLRPC.TL_payments_checkedGiftCode) response;
                 controller.putChats(checkedGiftCode.chats, false);
                 controller.putUsers(checkedGiftCode.users, false);
-                onDone.run((TLRPC.TL_payments_checkedGiftCode) response);
+                onDone.run(checkedGiftCode);
+            } else {
+                onError.run(error);
             }
-            onError.run(error);
         }));
     }
 
-    public static void applyGiftCode(String slug, Utilities.Callback<Void> onDone, Utilities.Callback<TLRPC.TL_error> onError) {
-        ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-        TLRPC.TL_payments_applyGiftCode req = new TLRPC.TL_payments_applyGiftCode();
-        req.slug = slug;
-        int reqId = connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (error != null) {
-                onError.run(error);
-                return;
-            }
-            onDone.run(null);
-        }), ConnectionsManager.RequestFlagFailOnServerErrors);
-    }
+
 
     public static void getGiveawayInfo(MessageObject messageObject, Utilities.Callback<TLRPC.payments_GiveawayInfo> onDone, Utilities.Callback<TLRPC.TL_error> onError) {
         ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);

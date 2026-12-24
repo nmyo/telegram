@@ -5184,7 +5184,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         giftButton.setImageResource(R.drawable.msg_input_gift);
         ThemeBind.colorFilter(giftButton, Theme.key_glass_defaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
         giftButton.setVisibility(GONE);
-        giftButton.setContentDescription(getString(R.string.GiftPremium));
+        giftButton.setContentDescription(getString(R.string.SendAGift));
         giftButton.setScaleType(ImageView.ScaleType.CENTER);
         ThemeBind.selectorBackground(giftButton, Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         attachLayout.addView(giftButton, 0, LayoutHelper.createFrame(DEFAULT_HEIGHT, DEFAULT_HEIGHT, Gravity.CENTER_VERTICAL | Gravity.RIGHT));
@@ -5211,6 +5211,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             TLRPC.User user = getParentFragment().getCurrentUser();
             if (user == null) return;
             final boolean birthday = getParentFragment().getCurrentUserInfo() != null && BirthdayController.isToday(getParentFragment().getCurrentUserInfo().birthday);
+            if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) {
+                new GiftSheet(getContext(), currentAccount, user.id, null, null).setBirthday(birthday).show();
+                return;
+            }
             final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
             progressDialog.showDelayed(200);
             final int reqId = BoostRepository.loadGiftOptions(currentAccount, null, loadedOptions -> {
@@ -12062,11 +12066,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (parentFragment == null || !ChatObject.isChannelAndNotMegaGroup(parentFragment.getCurrentChat())) {
             return;
         }
-        BulletinFactory.of(parentFragment).createCaptionLimitBulletin(MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get(), () -> {
-            if (parentFragment != null) {
-                parentFragment.presentFragment(new PremiumPreviewFragment("caption_limit"));
-            }
-        }).show();
+        BulletinFactory.of(parentFragment).createCaptionLimitBulletin().show();
     }
 
     private static class BusinessLinkPresetMessage {

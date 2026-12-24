@@ -1832,7 +1832,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                             });
                         }
 
-                        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !currentStory.isLive && !isChannel) {
+                        if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !currentStory.isLive && !isChannel) {
                             createStealthModeItem(popupLayout);
                         }
 
@@ -2065,7 +2065,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                             });
                         }
 
-                        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && currentStory.isVideo) {
+                        if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && currentStory.isVideo) {
                             createQualityItem(popupLayout);
                         }
 
@@ -2077,7 +2077,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                                         popupMenu.dismiss();
                                     }
                                 });
-                            } else if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
+                            } else if (BuildVars.TELEGRAM_PREMIUM_ENABLED && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
                                 Drawable lockIcon = ContextCompat.getDrawable(context, R.drawable.msg_gallery_locked2);
                                 lockIcon.setColorFilter(new PorterDuffColorFilter(ColorUtils.blendARGB(Color.WHITE, Color.BLACK, 0.5f), PorterDuff.Mode.MULTIPLY));
                                 CombinedDrawable combinedDrawable = new CombinedDrawable(
@@ -2865,7 +2865,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
         premiumBlockedText2.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(40), 0x1affffff, 0x32ffffff));
         premiumBlockedText2.setGravity(Gravity.CENTER);
         ScaleStateListAnimator.apply(premiumBlockedText2);
-        premiumBlockedText2.setText(getString(R.string.StoryRepliesLockedButton));
+        premiumBlockedText2.setText(getString(isGroup ? R.string.StoryRepliesLockedButton : R.string.LearnMore));
         premiumBlockedText2.setPadding(dp(7), 0, dp(7), 0);
 
         premiumBlockedText.addView(imageView, LayoutHelper.createLinear(22, 22, Gravity.CENTER_VERTICAL, 12, 1, 4, 0));
@@ -2889,7 +2889,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
             }
             if (premiumBlockedText2 != null) {
                 premiumBlockedText2.setVisibility(View.VISIBLE);
-                premiumBlockedText2.setText(getString(R.string.StoryRepliesLockedButton));
+                premiumBlockedText2.setText(getString(isGroup ? R.string.StoryRepliesLockedButton : R.string.LearnMore));
             }
         }
     }
@@ -2989,19 +2989,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
         if (dialogId >= 0) {
             username = UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(dialogId));
         }
-        Bulletin bulletin;
-        if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
-            bulletin = BulletinFactory.of(storyContainer, resourcesProvider)
-                    .createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedRepliesNonPremium, username)));
-        } else {
-            bulletin = BulletinFactory.of(storyContainer, resourcesProvider)
-                .createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedRepliesNonPremium, username)), getString(R.string.UserBlockedNonPremiumButton), () -> {
-                    if (storyViewer != null) {
-                        storyViewer.presentFragment(new PremiumPreviewFragment("noncontacts"));
-                    }
-                });
-        }
-        bulletin.show();
+        BulletinFactory.of(storyContainer, resourcesProvider).createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedRepliesNonPremium, username))).show();
     }
 
     private void updateSpeedItem(boolean isFinal) {

@@ -78,6 +78,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
@@ -10091,7 +10092,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     }
                 }
             }
-            more = chats.isEmpty() || UserConfig.getInstance(profileActivity.getCurrentAccount()).isPremium() ? 0 : rec.more;
+            more = !BuildVars.TELEGRAM_PREMIUM_ENABLED || chats.isEmpty() || UserConfig.getInstance(profileActivity.getCurrentAccount()).isPremium() ? 0 : rec.more;
             if (notify) {
                 notifyDataSetChanged();
             }
@@ -11805,33 +11806,10 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
     public void showPremiumFloodWaitBulletin(final boolean isUpload) {
         if (profileActivity == null) return;
 
-//        final long now = System.currentTimeMillis();
-//        if (now - ConnectionsManager.lastPremiumFloodWaitShown < 1000L * MessagesController.getInstance(currentAccount).uploadPremiumSpeedupNotifyPeriod) {
-//            return;
-//        }
-//        ConnectionsManager.lastPremiumFloodWaitShown = now;
-//        if (UserConfig.getInstance(currentAccount).isPremium() || MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
-//            return;
-//        }
-
-        final int currentAccount = profileActivity.getCurrentAccount();
-
-        final float n;
-        if (isUpload) {
-            n = (float) MessagesController.getInstance(currentAccount).config.uploadPremiumSpeedupUpload.get();
-        } else {
-            n = (float) MessagesController.getInstance(currentAccount).config.uploadPremiumSpeedupDownload.get();
-        }
-        SpannableString boldN = new SpannableString(Double.toString(Math.round(n * 10) / 10.0).replaceAll("\\.0$", ""));
-        boldN.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, boldN.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-
         if (profileActivity.hasStoryViewer()) return;
         BulletinFactory.of(profileActivity).createSimpleBulletin(
             R.raw.speed_limit,
-            LocaleController.getString(isUpload ? R.string.UploadSpeedLimited : R.string.DownloadSpeedLimited),
-            AndroidUtilities.replaceCharSequence("%d", AndroidUtilities.premiumText(LocaleController.getString(isUpload ? R.string.UploadSpeedLimitedMessage : R.string.DownloadSpeedLimitedMessage), () -> {
-                profileActivity.presentFragment(new PremiumPreviewFragment(isUpload ? "upload_speed" : "download_speed"));
-            }), boldN)
+            LocaleController.getString(isUpload ? R.string.UploadSpeedLimited : R.string.DownloadSpeedLimited)
         ).setDuration(8000).show(true);
     }
 

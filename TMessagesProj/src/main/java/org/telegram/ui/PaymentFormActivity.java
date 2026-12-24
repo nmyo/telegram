@@ -3576,7 +3576,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.paymentFinished);
 
                 if (getMessagesController().newMessageCallback == null) {
-                    if (!onCheckoutSuccess(getParentLayout(), getParentActivity()) && !isFinishing()) {
+                    if (!onCheckoutSuccess(getParentLayout()) && !isFinishing()) {
                         finishFragment();
                     }
                 } else {
@@ -3609,7 +3609,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
         }
     }
 
-    private boolean onCheckoutSuccess(INavigationLayout parentLayout, Activity parentActivity) {
+    private boolean onCheckoutSuccess(INavigationLayout parentLayout) {
         if (invoiceInput != null) {
             if (parentLayout != null) {
                 for (BaseFragment fragment : new ArrayList<>(parentLayout.getFragmentStack())) {
@@ -3620,25 +3620,6 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 return true;
             }
             return false;
-        }
-        if (botUser.username != null && botUser.username.equalsIgnoreCase(getMessagesController().config.premiumBotUsername.get()) && invoiceSlug == null || invoiceSlug != null && getMessagesController().config.premiumInvoiceSlug.get() != null && Objects.equals(invoiceSlug, getMessagesController().config.premiumInvoiceSlug.get())) {
-            if (parentLayout != null) {
-                for (BaseFragment fragment : new ArrayList<>(parentLayout.getFragmentStack())) {
-                    if (fragment instanceof ChatActivity || fragment instanceof PremiumPreviewFragment) {
-                        fragment.removeSelfFromStack();
-                    }
-                }
-
-                parentLayout.presentFragment(new PremiumPreviewFragment(null).setForcePremium(), !isFinishing());
-                if (parentActivity instanceof LaunchActivity) {
-                    try {
-                        fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                    } catch (Exception ignored) {
-                    }
-                    ((LaunchActivity) parentActivity).getFireworksOverlay().start();
-                }
-                return true;
-            }
         }
         return false;
     }
@@ -4420,7 +4401,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                     paymentStatusSent = true;
                                     invoiceStatus = InvoiceStatus.PAID;
 
-                                    onCheckoutSuccess(parentLayout, parentActivity);
+                                    onCheckoutSuccess(parentLayout);
 
                                     final boolean isStars = invoiceInput instanceof TLRPC.TL_inputInvoiceStars;
                                     final boolean isStarsGift = isStars && ((TLRPC.TL_inputInvoiceStars) invoiceInput).purpose instanceof TLRPC.TL_inputStorePaymentStarsGift;

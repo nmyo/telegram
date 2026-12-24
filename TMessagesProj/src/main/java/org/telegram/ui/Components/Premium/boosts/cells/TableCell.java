@@ -32,7 +32,6 @@ import org.telegram.messenger.Emoji;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
@@ -68,10 +67,9 @@ public class TableCell extends FrameLayout {
     private final Paint linePaint = new Paint();
     private final Path roundPath = new Path();
     private final RectF roundRect = new RectF();
-    private TLRPC.TL_payments_checkedGiftCode giftCode;
     private FrameLayout fromFrameLayout;
     private FrameLayout toFrameLayout;
-    private TableRow tableRow4;
+    private final TableRow tableRow1, tableRow2, tableRow4;
 
     public TableCell(@NonNull Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
@@ -95,7 +93,7 @@ public class TableCell extends FrameLayout {
         toImageView = new BackupImageView(context);
         toImageView.setRoundRadius(AndroidUtilities.dp(12));
 
-        TableRow tableRow1 = new TableRow(context);
+        tableRow1 = new TableRow(context);
         fromFrameLayout = new FrameLayout(context);
         fromFrameLayout.addView(fromImageView, LayoutHelper.createFrame(24, 24, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? 0 : 12, 0, LocaleController.isRTL ? 12 : 0, 0));
         fromFrameLayout.addView(fromTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL, LocaleController.isRTL ? 0 : 29, 0, LocaleController.isRTL ? 29 : 0, 0));
@@ -110,7 +108,7 @@ public class TableCell extends FrameLayout {
         }
         fromFrameLayout.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(6));
 
-        TableRow tableRow2 = new TableRow(context);
+        tableRow2 = new TableRow(context);
         toFrameLayout = new FrameLayout(context);
         toFrameLayout.addView(toImageView, LayoutHelper.createFrame(24, 24, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? 0 : 12, 0, LocaleController.isRTL ? 12 : 0, 0));
         toFrameLayout.addView(toTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL, LocaleController.isRTL ? 0 : 29, 0, LocaleController.isRTL ? 29 : 0, 0));
@@ -165,10 +163,11 @@ public class TableCell extends FrameLayout {
                 super.dispatchDraw(canvas);
                 linePaint.setColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_divider, resourcesProvider), Color.WHITE, 0.1f));
                 linePaint.setStrokeWidth(AndroidUtilities.dp(1));
-                float oneRow = getHeight() / (tableRow4.getVisibility() == VISIBLE ? 5f : 4f);
-                for (int i = 1; i <= 4; i++) {
-                    float y = oneRow * i;
-                    canvas.drawLine(0, y, getWidth(), y, linePaint);
+                for (int i = 1; i < getChildCount(); i++) {
+                    View row = getChildAt(i);
+                    if (row.getVisibility() == VISIBLE && row.getTop() > 0) {
+                        canvas.drawLine(0, row.getTop(), getWidth(), row.getTop(), linePaint);
+                    }
                 }
                 float x = LocaleController.isRTL ? dateTextView.getRight() : dateTextView.getLeft();
                 canvas.drawLine(x, 0, x, getHeight(), linePaint);
@@ -200,76 +199,63 @@ public class TableCell extends FrameLayout {
         setPaddingRelative(AndroidUtilities.dp(14), AndroidUtilities.dp(18), AndroidUtilities.dp(14), 0);
     }
 
-    public void setData(TLRPC.TL_payments_checkedGiftCode giftCode, Utilities.Callback<TLObject> onObjectClicked) {
-        this.giftCode = giftCode;
+    public void setData(TLRPC.TL_payments_checkedGiftCode giftCode, MessagesController messagesController, Utilities.Callback<TLObject> onObjectClicked) {
         Date date = new Date(giftCode.date * 1000L);
         String monthTxt = LocaleController.getInstance().getFormatterYear().format(date);
         String timeTxt = LocaleController.getInstance().getFormatterDay().format(date);
-
         dateTextView.setText(LocaleController.formatString("formatDateAtTime", R.string.formatDateAtTime, monthTxt, timeTxt));
-        ThemeBind.textColor(reasonTextView, giftCode.via_giveaway ? Theme.key_dialogTextBlue : Theme.key_dialogTextBlack, resourcesProvider);
-        TLRPC.Chat fromChat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-DialogObject.getPeerDialogId(giftCode.from_id));
-        boolean isChannel = ChatObject.isChannelAndNotMegaGroup(fromChat);
+
+        long fromId = DialogObject.getPeerDialogId(giftCode.from_id);
+        TLRPC.Chat fromChat = fromId < 0 ? messagesController.getChat(-fromId) : null;
+        TLRPC.User fromUser = fromId > 0 ? messagesController.getUser(fromId) : null;
+        TLRPC.User toUser = giftCode.to_id == NO_USER_ID ? null : messagesController.getUser(giftCode.to_id);
+        boolean unclaimed = giftCode.to_id == NO_USER_ID && giftCode.via_giveaway;
+        boolean canOpenGiveaway = fromId < 0 && giftCode.giveaway_msg_id > 0;
+        tableRow1.setVisibility(fromChat != null || fromUser != null ? VISIBLE : GONE);
+        tableRow2.setVisibility(unclaimed || toUser != null ? VISIBLE : GONE);
+        tableRow4.setVisibility(giftCode.boost == null && (fromId < 0 || giftCode.via_giveaway) ? VISIBLE : GONE);
+        reasonTextView.setOnClickListener(null);
         if (giftCode.via_giveaway) {
-            SpannableStringBuilder builder = new SpannableStringBuilder();
-            builder.append("**");
-            builder.append(LocaleController.getString(R.string.BoostingGiveaway));
-            builder.append("**");
-            builder = AndroidUtilities.replaceSingleTag(builder.toString(), Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(giftCode), resourcesProvider);
-            reasonTextView.setText(builder);
-            reasonTextView.setOnClickListener(v -> onObjectClicked.run(giftCode));
+            String reason = LocaleController.getString(unclaimed ? R.string.BoostingIncompleteGiveaway : R.string.BoostingGiveaway);
+            ThemeBind.textColor(reasonTextView, canOpenGiveaway ? Theme.key_dialogTextBlue : Theme.key_dialogTextBlack, resourcesProvider);
+            reasonTextView.setText(canOpenGiveaway ? AndroidUtilities.replaceSingleTag("**" + reason + "**", Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(giftCode), resourcesProvider) : reason);
+            if (canOpenGiveaway) {
+                reasonTextView.setOnClickListener(v -> onObjectClicked.run(giftCode));
+            }
         } else {
-            reasonTextView.setText(LocaleController.getString(isChannel ? R.string.BoostingYouWereSelected : R.string.BoostingYouWereSelectedGroup));
-            reasonTextView.setOnClickListener(null);
+            ThemeBind.textColor(reasonTextView, Theme.key_dialogTextBlack, resourcesProvider);
+            reasonTextView.setText(LocaleController.getString(ChatObject.isChannelAndNotMegaGroup(fromChat) ? R.string.BoostingYouWereSelected : R.string.BoostingYouWereSelectedGroup));
         }
 
         String monthsStr = giftCode.months == 12 ? LocaleController.formatPluralString("Years", 1) : LocaleController.formatPluralString("Months", giftCode.months);
         giftTextView.setText(LocaleController.formatString("BoostingTelegramPremiumFor", R.string.BoostingTelegramPremiumFor, monthsStr));
 
+        fromFrameLayout.setOnClickListener(null);
         if (fromChat != null) {
-            SpannableStringBuilder builder = new SpannableStringBuilder();
-            builder.append("**");
-            builder.append(fromChat.title);
-            builder.append("**");
-            builder = AndroidUtilities.replaceSingleTag(builder.toString(), Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(fromChat), resourcesProvider);
-            fromTextView.setText(Emoji.replaceEmoji(builder, fromTextView.getPaint().getFontMetricsInt(), false));
+            SpannableStringBuilder text = AndroidUtilities.replaceSingleTag("**" + fromChat.title + "**", Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(fromChat), resourcesProvider);
+            fromTextView.setText(Emoji.replaceEmoji(text, fromTextView.getPaint().getFontMetricsInt(), false));
             fromImageView.setForUserOrChat(fromChat, new AvatarDrawable(fromChat));
             fromFrameLayout.setOnClickListener(v -> onObjectClicked.run(fromChat));
-        } else {
-            TLRPC.User fromUser = MessagesController.getInstance(UserConfig.selectedAccount).getUser(giftCode.from_id.user_id);
+        } else if (fromUser != null) {
             fromTextView.setText(Emoji.replaceEmoji(UserObject.getFirstName(fromUser), fromTextView.getPaint().getFontMetricsInt(), false));
             fromImageView.setForUserOrChat(fromUser, new AvatarDrawable(fromUser));
             fromFrameLayout.setOnClickListener(v -> onObjectClicked.run(fromUser));
         }
 
-        if (giftCode.to_id == NO_USER_ID && giftCode.via_giveaway) {
-            SpannableStringBuilder builder = new SpannableStringBuilder();
-            builder.append("**");
-            builder.append(LocaleController.getString(R.string.BoostingIncompleteGiveaway));
-            builder.append("**");
-            builder = AndroidUtilities.replaceSingleTag(builder.toString(), Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(giftCode), resourcesProvider);
-            reasonTextView.setText(builder);
+        toFrameLayout.setOnClickListener(null);
+        toImageView.setVisibility(unclaimed ? GONE : VISIBLE);
+        MarginLayoutParams toTextMargins = (MarginLayoutParams) toTextView.getLayoutParams();
+        toTextMargins.leftMargin = !unclaimed && !LocaleController.isRTL ? AndroidUtilities.dp(29) : 0;
+        toTextMargins.rightMargin = !unclaimed && LocaleController.isRTL ? AndroidUtilities.dp(29) : 0;
+        if (unclaimed) {
             toTextView.setText(LocaleController.getString(R.string.BoostingNoRecipient));
             ThemeBind.textColor(toTextView, Theme.key_dialogTextBlack, resourcesProvider);
-            ((MarginLayoutParams) toTextView.getLayoutParams()).leftMargin = 0;
-            ((MarginLayoutParams) toTextView.getLayoutParams()).rightMargin = 0;
-            toImageView.setVisibility(GONE);
-        } else {
-            TLRPC.User toUser = MessagesController.getInstance(UserConfig.selectedAccount).getUser(giftCode.to_id);
-            if (toUser != null) {
-                SpannableStringBuilder builder = new SpannableStringBuilder();
-                builder.append("**");
-                builder.append(UserObject.getFirstName(toUser));
-                builder.append("**");
-                builder = AndroidUtilities.replaceSingleTag(builder.toString(), Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(toUser), resourcesProvider);
-                toTextView.setText(Emoji.replaceEmoji(builder, toTextView.getPaint().getFontMetricsInt(), false));
-                toImageView.setForUserOrChat(toUser, new AvatarDrawable(toUser));
-                toFrameLayout.setOnClickListener(v -> onObjectClicked.run(toUser));
-            }
-        }
-
-        if (giftCode.boost != null) {
-            tableRow4.setVisibility(GONE);
+        } else if (toUser != null) {
+            ThemeBind.textColor(toTextView, Theme.key_windowBackgroundWhiteLinkText, resourcesProvider);
+            SpannableStringBuilder text = AndroidUtilities.replaceSingleTag("**" + UserObject.getFirstName(toUser) + "**", Theme.key_chat_messageLinkIn, 0, () -> onObjectClicked.run(toUser), resourcesProvider);
+            toTextView.setText(Emoji.replaceEmoji(text, toTextView.getPaint().getFontMetricsInt(), false));
+            toImageView.setForUserOrChat(toUser, new AvatarDrawable(toUser));
+            toFrameLayout.setOnClickListener(v -> onObjectClicked.run(toUser));
         }
     }
 

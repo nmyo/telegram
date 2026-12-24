@@ -3613,6 +3613,7 @@
     <string name="PrivacyMessagesContactsAndPremium">My Contacts and Premium users</string>
     <string name="PrivacyMessages">Messages</string>
     <string name="PrivacyMessagesInfo">You can restrict incoming messages to only contacts and Premium users.\n\n**What is Telegram Premium?**</string>
+    <string name="PrivacyMessagesInfoNoPromo">You can restrict incoming messages to only contacts and Premium users.</string>
     <string name="PrivacyVoiceMessages">Voice Messages</string>
     <string name="PrivacyMessagesTitle">Who can send me messages?</string>
     <string name="PrivacyVoiceMessagesTitle">Who can send me voice messages?</string>
@@ -6877,6 +6878,7 @@
     <string name="StoryPremiumWidgets2_other">Subscribe to **Telegram Premium** to add up to %d reactions and tags to a story.</string>
     <string name="CaptionPremiumTitle">Maximum Length Reach</string>
     <string name="CaptionPremiumSubtitle_other">Increase this limit **%1$d** times to **%2$s** symbols by subscribing to __Telegram Premium.__</string>
+    <string name="StoryViewsReactionsOnly">Only reactions are shown here.</string>
     <string name="ExpiredViewsStubPremiumDescription">To unlock viewers’ lists for expired and saved stories, subscribe to **Telegram Premium.**</string>
     <string name="LearnMore">Learn More</string>
     <string name="SaveStoryToGalleryPremiumHint">**Subscribe to Premium** to save other people’s unprotected stories to your gallery.</string>

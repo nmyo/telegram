@@ -59,8 +59,6 @@ public class SelectorBottomSheet extends BottomSheetWithRecyclerListView {
     public interface SelectedObjectsListener {
         void onChatsSelected(List<TLRPC.Chat> chats, boolean animated);
 
-        void onUsersSelected(List<TLRPC.User> users);
-
         void onCountrySelected(List<TLRPC.TL_help_country> countries);
 
         default void onShowToast(String text) {
@@ -237,7 +235,6 @@ public class SelectorBottomSheet extends BottomSheetWithRecyclerListView {
         });
 
         updateList(false, true);
-        loadData(TYPE_USER, true, null);
         loadData(TYPE_COUNTRY, true, null);
     }
 
@@ -267,17 +264,6 @@ public class SelectorBottomSheet extends BottomSheetWithRecyclerListView {
                 }
                 if (selectedObjectsListener != null) {
                     selectedObjectsListener.onChatsSelected(selectedChats, true);
-                }
-                break;
-            case TYPE_USER:
-                List<TLRPC.User> selectedUsers = new ArrayList<>();
-                for (TLObject object : allSelectedObjects.values()) {
-                    if (object instanceof TLRPC.User && selectedIds.contains(((TLRPC.User) object).id)) {
-                        selectedUsers.add((TLRPC.User) object);
-                    }
-                }
-                if (selectedObjectsListener != null) {
-                    selectedObjectsListener.onUsersSelected(selectedUsers);
                 }
                 break;
             case TYPE_COUNTRY:

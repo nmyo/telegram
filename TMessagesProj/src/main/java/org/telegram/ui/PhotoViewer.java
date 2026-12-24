@@ -8027,15 +8027,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (!(parentFragment instanceof ChatActivity) || !ChatObject.isChannelAndNotMegaGroup(((ChatActivity) parentFragment).getCurrentChat())) {
             return false;
         }
-        limitBulletin = BulletinFactory.of(view, resourcesProvider).createCaptionLimitBulletin(MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get(), ()->{
-            closePhoto(false, false);
-            if (parentAlert != null) {
-                parentAlert.dismiss(true);
-            }
-            if (parentFragment != null) {
-                parentFragment.presentFragment(new PremiumPreviewFragment("caption_limit"));
-            }
-        }).setOnHideListener(() -> {
+        limitBulletin = BulletinFactory.of(view, resourcesProvider).createCaptionLimitBulletin().setOnHideListener(() -> {
             limitBulletin = null;
         }).show();
         return true;

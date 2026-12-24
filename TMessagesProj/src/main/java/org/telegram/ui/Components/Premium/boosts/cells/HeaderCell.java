@@ -31,9 +31,7 @@ import androidx.core.graphics.ColorUtils;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
@@ -178,11 +176,10 @@ public class HeaderCell extends FrameLayout {
         subtitleView.setText(AndroidUtilities.replaceTags(LocaleController.formatString("BoostingLinkAllowsAnyone", R.string.BoostingLinkAllowsAnyone)));
     }
 
-    public void setGiftLinkToUserText(long toUserId, Utilities.Callback<TLObject> onObjectClicked) {
+    public void setGiftLinkToUserText(TLRPC.User toUser, Utilities.Callback<TLObject> onObjectClicked) {
         titleView.setText(LocaleController.formatString("BoostingGiftLink", R.string.BoostingGiftLink));
 
         CharSequence description = AndroidUtilities.replaceTags(LocaleController.getString(R.string.BoostingLinkAllowsToUser));
-        TLRPC.User toUser = MessagesController.getInstance(UserConfig.selectedAccount).getUser(toUserId);
 
         SpannableStringBuilder link = AndroidUtilities.replaceSingleTag(
                 "**" + UserObject.getUserName(toUser) + "**",

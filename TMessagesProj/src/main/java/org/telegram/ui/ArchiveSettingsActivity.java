@@ -105,9 +105,7 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
             } else if (item.id == 7) {
                 if (!getUserConfig().isPremium() && !getMessagesController().config.autoarchiveAvailable.get() && !settings.archive_and_mute_new_noncontact_peers) {
                     final Bulletin.SimpleLayout layout = new Bulletin.SimpleLayout(getContext(), getResourceProvider());
-                    layout.textView.setText(AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.UnlockPremium), Theme.key_undo_cancelColor, 0, () -> {
-                        presentFragment(new PremiumPreviewFragment("settings"));
-                    }));
+                    layout.textView.setText(LocaleController.getString(R.string.OptionPremiumRequiredTitle));
                     layout.textView.setSingleLine(false);
                     layout.textView.setPadding(0, dp(4), 0, dp(4));
                     layout.imageView.setImageResource(R.drawable.msg_settings_premium);
