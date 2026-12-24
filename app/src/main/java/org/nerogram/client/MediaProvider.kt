@@ -1,19 +1,13 @@
 package org.nerogram.client
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.*
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
-import android.view.Gravity
-import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.MediaController
 import android.widget.Toast
-import android.widget.VideoView
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.UUID
@@ -71,72 +65,9 @@ class MediaProvider : ContentProvider() {
 
 fun openAttachment(activity: Activity, attachment: Attachment) {
     try {
-        if (attachment.kind == MediaKind.VIDEO) {
-            VideoDialog(activity).apply {
-                show()
-                play(attachment)
-            }
-            return
-        }
-        val uri = MediaProvider.grant(activity, attachment)
-        when (attachment.kind) {
-            MediaKind.AUDIO, MediaKind.VOICE -> playAttachment(activity, attachment, uri)
-            else -> openExternally(activity, uri)
-        }
+        openExternally(activity, MediaProvider.grant(activity, attachment))
     } catch (_: Exception) {
         Toast.makeText(activity, "无法打开附件，请检查文件和查看器", Toast.LENGTH_SHORT).show()
-    }
-}
-
-private fun playAttachment(activity: Activity, attachment: Attachment, uri: Uri) {
-    val player = VideoView(activity)
-    val controls = MediaController(activity)
-    val frame = FrameLayout(activity).apply {
-        val metrics = resources.displayMetrics
-        val height = (128 * metrics.density).toInt()
-        addView(player, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, height, Gravity.CENTER))
-    }
-    val dialog = AlertDialog.Builder(activity)
-        .setTitle(attachment.name.ifBlank { "音频" })
-        .setView(frame)
-        .setNegativeButton("关闭", null)
-        .setPositiveButton("用其他应用打开") { _, _ -> openExternally(activity, uri) }
-        .create()
-    dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    fun release() {
-        controls.hide()
-        player.setMediaController(null)
-        player.stopPlayback()
-    }
-    dialog.setOnDismissListener { release() }
-    fun failed() {
-        release()
-        if (dialog.isShowing) {
-            frame.visibility = android.view.View.GONE
-            dialog.setTitle("播放失败，可用其他应用打开")
-        }
-    }
-    player.setMediaController(controls)
-    player.setOnPreparedListener {
-        // VideoView enables and briefly shows its controller after this callback.
-        frame.post {
-            if (dialog.isShowing && frame.isAttachedToWindow) {
-                controls.hide()
-                controls.show(0)
-            }
-        }
-    }
-    player.setOnCompletionListener { controls.show(0) }
-    player.setOnErrorListener { _, _, _ ->
-        player.post { failed() }
-        true
-    }
-    dialog.show()
-    try {
-        player.setVideoURI(uri)
-        player.start()
-    } catch (_: Exception) {
-        failed()
     }
 }
 

@@ -808,11 +808,25 @@ class MainActivity : Activity() {
         val accountSettings = AccountSettings(this, client, account) { dialog = it }
         section("设置")
         val sections = mutableMapOf<String, () -> Unit>()
-        fun category(icon: Int, title: String, onOpen: () -> Unit = {}) {
-            container = body
-            val group = column()
-            val open = {
+        val noUpdate: (Screen) -> Unit = {}
+        var renderPage = noUpdate
+        fun category(icon: Int, title: String, onOpen: () -> Unit = {}, build: () -> (Screen) -> Unit) {
+            val page by lazy(LazyThreadSafetyMode.NONE) {
+                val group = column()
+                container = group
+                val bind = build()
+                container = body
+                group to bind
+            }
+            sections[title] = {
+                val (group, bind) = page
+                val previous = scroll.getChildAt(0)
+                val previousTitle = memory.settingsTitle.takeUnless { previous === body }
+                val previousClose = closeSettings
+                val previousRender = renderPage
                 val position = scroll.scrollY
+                renderPage = bind
+                bind(client.state.value)
                 memory.settingsTitle = title
                 heading.text = ui(title)
                 scroll.removeAllViews()
@@ -820,22 +834,21 @@ class MainActivity : Activity() {
                 scroll.scrollTo(0, 0)
                 group.enter(x = 24)
                 closeSettings = {
-                    closeSettings = null
-                    memory.settingsTitle = null
-                    heading.text = ui("设置")
+                    closeSettings = previousClose
+                    memory.settingsTitle = previousTitle
+                    heading.text = ui(previousTitle ?: "设置")
+                    renderPage = previousRender
+                    renderPage(client.state.value)
                     scroll.removeAllViews()
-                    scroll.addView(body, fill, wrap)
-                    body.enter(x = -24)
-                    scroll.post { if (body.parent === scroll) scroll.scrollTo(0, position) }
+                    scroll.addView(previous, fill, wrap)
+                    previous.enter(x = -24)
+                    scroll.post { if (previous.parent === scroll) scroll.scrollTo(0, position) }
                 }
                 onOpen()
             }
-            sections[title] = open
-            row(icon, title, value("›"), click = open)
+            row(icon, title, value("›")) { sections.getValue(title).invoke() }
             divider()
-            container = group
         }
-        category(R.drawable.ic_dialog_email, "聊天")
         fun choice(icon: Int, key: String, title: String, items: Array<String>) {
             val index = if (key == "size") fontIndex else appearance.getInt(key, 0).coerceIn(items.indices)
             val labels = items.map { ui(it) }.toTypedArray()
@@ -851,11 +864,6 @@ class MainActivity : Activity() {
             }
             divider()
         }
-        choice(R.drawable.ic_menu_day, "theme", "主题", arrayOf("跟随系统", "浅色", "深色"))
-        choice(R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
-        choice(R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
-        choice(R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
-        choice(R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
         fun toggle(icon: Int, title: String): MaterialSwitch {
             val control = MaterialSwitch(this).apply {
                 isClickable = false
@@ -873,101 +881,227 @@ class MainActivity : Activity() {
             }
             return control
         }
-        val previews = toggle(R.drawable.ic_dialog_email, "聊天列表显示消息预览")
-        divider()
-        val timestamps = toggle(R.drawable.ic_menu_recent_history, "会话气泡显示时间")
-        var binding = false
-        val save = CompoundButton.OnCheckedChangeListener { _, _ ->
-            if (!binding) client.preferences(previews.isChecked, timestamps.isChecked)
-        }
-        previews.setOnCheckedChangeListener(save)
-        timestamps.setOnCheckedChangeListener(save)
-
         fun localToggle(icon: Int, title: String, key: String) {
             toggle(icon, title).apply {
                 isChecked = appearance.getBoolean(key, true)
                 setOnCheckedChangeListener { _, checked -> appearance.edit().putBoolean(key, checked).apply() }
             }
         }
-        category(R.drawable.ic_lock_lock, "隐私与安全")
-        accountSettings.privacyLabels.forEachIndexed { i, title ->
-            row(R.drawable.ic_lock_lock, title, value("›")) { accountSettings.privacy(i) }
+        category(R.drawable.ic_dialog_email, "聊天") {
+            choice(R.drawable.ic_menu_day, "theme", "主题", arrayOf("跟随系统", "浅色", "深色"))
+            choice(R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
+            choice(R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
+            choice(R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
+            choice(R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
+            val previews = toggle(R.drawable.ic_dialog_email, "聊天列表显示消息预览")
             divider()
+            val timestamps = toggle(R.drawable.ic_menu_recent_history, "会话气泡显示时间")
+            var binding = false
+            val save = CompoundButton.OnCheckedChangeListener { _, _ ->
+                if (!binding) client.preferences(previews.isChecked, timestamps.isChecked)
+            }
+            previews.setOnCheckedChangeListener(save)
+            timestamps.setOnCheckedChangeListener(save)
+            fun bind(s: Screen) {
+                binding = true
+                previews.isChecked = s.previews
+                timestamps.isChecked = s.timestamps
+                binding = false
+            }
+            ::bind
         }
-        category(R.drawable.ic_dialog_info, "通知")
-        row(R.drawable.ic_menu_manage, "私聊、群组和频道", value("›")) { accountSettings.notifications() }
-        divider()
-        localToggle(R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
-        category(R.drawable.ic_menu_save, "数据与存储") { client.storage(false) }
-        localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
-        divider()
-        val limits = CACHE_LIMITS
-        val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }.toTypedArray()
-        val key = "appCacheLimitGiB"
-        var currentLimit = limits.indexOf(accountPrefs.getInt(key, 0)).let { if (it < 0) limits.lastIndex else it }
-        val limitValue = value(limitLabels[currentLimit])
-        row(R.drawable.ic_menu_save, "缓存上限", limitValue) {
-            dialog = MaterialAlertDialogBuilder(this).setTitle(ui("缓存上限"))
-                .setSingleChoiceItems(limitLabels, currentLimit) { picker, index ->
-                    picker.dismiss()
-                    fun applyLimit() {
-                        currentLimit = index
-                        limitValue.text = limitLabels[index]
-                        accountPrefs.edit().putInt(key, limits[index]).apply()
-                        client.cacheLimit(limits[index])
+        category(R.drawable.ic_lock_lock, "隐私与安全") {
+            row(R.drawable.ic_lock_lock, "两步验证状态", value("›")) { accountSettings.security() }
+            row(R.drawable.ic_menu_manage, "设备", value("›")) { sections["设备"]?.invoke() }
+            accountSettings.privacyLabels.forEach { title ->
+                divider()
+                row(R.drawable.ic_lock_lock, title, value("›")) { accountSettings.privacy(title) }
+            }
+            divider()
+            row(R.drawable.ic_menu_recent_history, "离线多久后自动删除账号", value("›")) { accountSettings.accountTtl() }
+            noUpdate
+        }
+        category(R.drawable.ic_dialog_info, "通知") {
+            row(R.drawable.ic_menu_manage, "私聊、群组和频道", value("›")) { accountSettings.notifications() }
+            divider()
+            localToggle(R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
+            noUpdate
+        }
+        category(R.drawable.ic_menu_save, "数据与存储", onOpen = { client.storage(false) }) {
+            localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
+            divider()
+            val limits = CACHE_LIMITS
+            val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }.toTypedArray()
+            val key = "appCacheLimitGiB"
+            var currentLimit = limits.indexOf(accountPrefs.getInt(key, 0)).let { if (it < 0) limits.lastIndex else it }
+            val limitValue = value(limitLabels[currentLimit])
+            row(R.drawable.ic_menu_save, "缓存上限", limitValue) {
+                dialog = MaterialAlertDialogBuilder(this).setTitle(ui("缓存上限"))
+                    .setSingleChoiceItems(limitLabels, currentLimit) { picker, index ->
+                        picker.dismiss()
+                        fun applyLimit() {
+                            currentLimit = index
+                            limitValue.text = limitLabels[index]
+                            accountPrefs.edit().putInt(key, limits[index]).apply()
+                            client.cacheLimit(limits[index])
+                        }
+                        if (limits[index] == 0) applyLimit()
+                        else if (index != currentLimit) confirm(ui("缓存上限"),
+                            ui("所有账号共用此上限。超出时清理当前账号较旧的下载缓存，其他账号切换后清理。不删除聊天记录。"), ui("确认")) { applyLimit() }
+                    }.setNegativeButton(ui("取消"), null).show()
+            }
+            divider()
+            val cache = value()
+            row(R.drawable.ic_popup_sync, "全部账号缓存", cache) { client.storage(false) }
+            divider()
+            row(R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
+                confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
+            }
+            var lastBytes: Long? = null
+            cache.text = ui("未知")
+            fun bind(s: Screen) {
+                if (lastBytes == s.cacheBytes) return
+                lastBytes = s.cacheBytes
+                cache.text = s.cacheBytes?.let { Formatter.formatFileSize(this, it) } ?: ui("未知")
+            }
+            ::bind
+        }
+        category(R.drawable.ic_menu_agenda, "聊天文件夹") {
+            row(R.drawable.ic_menu_add, "新建文件夹") { accountSettings.folder(null) }
+            val folderRows = column()
+            container.addView(folderRows, fill, wrap)
+            var shownFolders = emptyList<ChatFolder>()
+            var source: List<ChatFolder>? = null
+            var order: String? = null
+            fun bind(s: Screen) {
+                val stored = accountPrefs.getString("folderOrder-$account", null)
+                if (source == s.folders && order == stored) return
+                source = s.folders
+                order = stored
+                val ordered = s.folders.inLocalOrder(stored)
+                if (shownFolders == ordered) return
+                shownFolders = ordered
+                folderRows.removeAllViews()
+                container = folderRows
+                for (folder in ordered) {
+                    divider()
+                    val move = value(ui("移动")).apply {
+                        minimumHeight = dp(48); minimumWidth = dp(56); gravity = Gravity.CENTER
+                        setOnClickListener { moveFolder(folder) }
                     }
-                    if (limits[index] == 0) applyLimit()
-                    else if (index != currentLimit) confirm(ui("缓存上限"),
-                        ui("所有账号共用此上限。超出时清理当前账号较旧的下载缓存，其他账号切换后清理。不删除聊天记录。"), ui("确认")) { applyLimit() }
-                }.setNegativeButton(ui("取消"), null).show()
+                    row(R.drawable.ic_menu_agenda, "", move) {
+                        if (folder.id == 0) moveFolder(folder) else accountSettings.folder(folder)
+                    }.apply {
+                        (getChildAt(1) as TextView).text = if (folder.id == 0) ui("全部") else folder.title
+                        setOnLongClickListener { moveFolder(folder); true }
+                    }
+                }
+                container = body
+            }
+            ::bind
         }
-        divider()
-        val cache = value()
-        row(R.drawable.ic_popup_sync, "全部账号缓存", cache) { client.storage(false) }
-        divider()
-        row(R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
-            confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
+        category(R.drawable.ic_menu_manage, "设备", onOpen = { client.devices() }) {
+            val deviceValue = value()
+            val devices = column()
+            val deviceStatus = label("", 14, muted).apply { pad(16, 8) }
+            deviceStatus.setBackgroundColor(white)
+            val deviceContent = column().apply {
+                addView(deviceStatus, fill, wrap)
+                addView(devices, fill, wrap)
+            }
+            val refresh = row(R.drawable.ic_popup_sync, "刷新", deviceValue) { client.devices() }
+            deviceContent.setBackgroundColor(white)
+            container.addView(deviceContent, fill, wrap)
+            var displayed: List<Device>? = null
+            val exits = mutableListOf<View>()
+            var loading: Boolean? = null
+            var error: String? = null
+            fun bind(s: Screen) {
+                if (loading == s.loadingDevices && displayed == s.devices && error == s.error) return
+                loading = s.loadingDevices
+                error = s.error
+                refresh.available(!s.loadingDevices)
+                deviceValue.text = when {
+                    s.loadingDevices -> "正在处理…"
+                    s.devices == null -> ui("查看")
+                    else -> "${s.devices.size} 台"
+                }
+                deviceStatus.text = when {
+                    s.loadingDevices -> "正在处理…"
+                    !s.error.isNullOrBlank() -> s.error
+                    s.devices.isNullOrEmpty() -> ui("暂无设备信息")
+                    else -> ""
+                }
+                deviceStatus.visibility = if (deviceStatus.text.isEmpty()) View.GONE else View.VISIBLE
+                if (displayed != s.devices) {
+                    displayed = s.devices
+                    devices.removeAllViews()
+                    exits.clear()
+                    for (device in s.devices.orEmpty()) {
+                        val model = device.name.ifBlank { ui("未知设备") }
+                        val date = DateFormat.format("yyyy-MM-dd HH:mm", device.active * 1000L)
+                        val details = LinearLayout(this).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            pad(16, 9)
+                            setBackgroundColor(white)
+                            addView(column().apply {
+                                addView(label(model, 15, ink, true))
+                                if (device.app.isNotBlank()) addView(label(device.app, 13, muted))
+                                if (device.active > 0) addView(label(ui("最近活跃") + " · " + date, 12, muted))
+                            }, flex())
+                        }
+                        if (device.current) details.addView(label(ui("当前设备"), 13, blue, true))
+                        else {
+                            val exit = action(ui("退出")) {
+                                confirm("退出 $model？", ui("该设备需要重新登录。不会退出当前设备。"), ui("退出")) { client.terminate(device) }
+                            }.apply {
+                                contentDescription = ui("退出此设备") + " " + model
+                                textSize = 13f; pad(10, 0); insetTop = dp(8); insetBottom = dp(8)
+                                setTextColor(danger)
+                            }
+                            exits.add(exit)
+                            details.addView(exit, wrap, dp(48))
+                        }
+                        if (devices.childCount > 0) devices.addView(View(this).apply { setBackgroundColor(subtle) }, fill, 1)
+                        devices.addView(details, fill, wrap)
+                    }
+                }
+                exits.forEach { it.available(!s.loadingDevices) }
+            }
+            ::bind
         }
-
-        category(R.drawable.ic_menu_agenda, "聊天文件夹")
-        row(R.drawable.ic_menu_add, "新建文件夹") { accountSettings.folder(null) }
-        val folderRows = column()
-        container.addView(folderRows, fill, wrap)
-        var shownFolders = emptyList<ChatFolder>()
-        category(R.drawable.ic_menu_manage, "设备") { client.devices() }
-        val deviceValue = value()
-        val devices = column()
-        val deviceStatus = label("", 14, muted).apply { pad(16, 8) }
-        deviceStatus.setBackgroundColor(white)
-        val deviceContent = column().apply {
-            addView(deviceStatus, fill, wrap)
-            addView(devices, fill, wrap)
+        category(R.drawable.ic_lock_idle_low_battery, "省电") {
+            val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")
+            power.isChecked = appearance.getBoolean("power", false)
+            power.setOnCheckedChangeListener { _, enabled ->
+                appearance.edit().putBoolean("power", enabled).apply()
+                (application as NeroApp).notices.powerSaving = enabled
+            }
+            divider()
+            noUpdate
         }
-        val refresh = row(R.drawable.ic_popup_sync, "刷新", deviceValue) { client.devices() }
-        deviceContent.setBackgroundColor(white)
-        container.addView(deviceContent, fill, wrap)
-        var displayed: List<Device>? = null
-        val exits = mutableListOf<View>()
-        category(R.drawable.ic_lock_idle_low_battery, "省电")
-        val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")
-        power.isChecked = appearance.getBoolean("power", false)
-        power.setOnCheckedChangeListener { _, enabled ->
-            appearance.edit().putBoolean("power", enabled).apply()
-            (application as NeroApp).notices.powerSaving = enabled
+        category(R.drawable.ic_menu_sort_alphabetically, "语言") {
+            choice(R.drawable.ic_menu_sort_alphabetically, "language", "语言", arrayOf("简体中文", "English", "跟随系统"))
+            noUpdate
         }
-        divider()
-        category(R.drawable.ic_menu_sort_alphabetically, "语言")
-        choice(R.drawable.ic_menu_sort_alphabetically, "language", "语言", arrayOf("简体中文", "English", "跟随系统"))
         container = body
         section("账号")
         row(R.drawable.ic_lock_power_off, "注销", destructive = true) {
             confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
         }
         body.addView(Space(this), fill, dp(16))
-        sections[memory.settingsTitle]?.invoke()
-
-        update = { s ->
+        var lastProfile: Person? = null
+        var lastEditable: Boolean? = null
+        var lastBio = false
+        var picking = false
+        renderPage = home@{ s ->
             val me = s.profile
+            val editable = me != null && !s.searching && !s.savingProfile
+            if (lastProfile == me && lastEditable == editable && lastBio == s.bioLoaded && picking == (pick != null)) return@home
+            lastProfile = me
+            lastEditable = editable
+            lastBio = s.bioLoaded
+            picking = pick != null
             val accounts = accountPrefs.accounts().map { info ->
                 if (info.slot == account && me != null) info.copy(name = me.name) else info
             }
@@ -983,69 +1117,39 @@ class MainActivity : Activity() {
                 .joinToString("  ·  ").ifBlank { if (me == null) "" else "未设置用户名" }
             displayName.text = title.orEmpty()
             bio.text = me?.bio?.ifBlank { ui("暂无简介") }
-            val editable = me != null && !s.searching && !s.savingProfile
             username.text = me?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ui("未设置")
             changePhoto.available(editable && pick == null)
             editUsername.available(editable)
             rename.available(editable)
             editBio.available(editable && s.bioLoaded)
-            binding = true
-            previews.isChecked = s.previews
-            timestamps.isChecked = s.timestamps
-            binding = false
-            cache.text = s.cacheBytes?.let { Formatter.formatFileSize(this, it) } ?: ui("未知")
-            refresh.available(!s.loadingDevices)
-            deviceValue.text = when {
-                s.loadingDevices -> "正在处理…"
-                s.devices == null -> ui("查看")
-                else -> "${s.devices.size} 台"
-            }
-            if (shownFolders != s.folders) {
-                shownFolders = s.folders
-                folderRows.removeAllViews()
-                container = folderRows
-                for (folder in s.folders.filter { it.id != 0 }) {
-                    divider()
-                    row(R.drawable.ic_menu_agenda, "", value("›")) { accountSettings.folder(folder) }.apply {
-                        (getChildAt(1) as TextView).text = folder.title
-                    }
-                }
-                container = body
-            }
-            deviceStatus.text = when {
-                s.loadingDevices -> "正在处理…"
-                !s.error.isNullOrBlank() -> s.error
-                s.devices.isNullOrEmpty() -> ui("暂无设备信息")
-                else -> ""
-            }
-            deviceStatus.visibility = if (deviceStatus.text.isEmpty()) View.GONE else View.VISIBLE
-            if (displayed != s.devices) {
-                displayed = s.devices
-                devices.removeAllViews()
-                exits.clear()
-                for (device in s.devices.orEmpty()) {
-                    val model = device.name.ifBlank { ui("未知设备") }
-                    val date = DateFormat.format("yyyy-MM-dd HH:mm", device.active * 1000L)
-                    val details = column().apply {
-                        pad(16, 10)
-                        addView(label(model + if (device.current) ui(" · 当前设备") else "", 16, ink, true))
-                        addView(label("${device.app} · 最近活跃 $date", 14, muted))
-                    }
-                    if (!device.current) {
-                        val exit = action(ui("退出此设备")) {
-                            confirm("退出 $model？", ui("该设备需要重新登录。不会退出当前设备。"), ui("退出")) { client.terminate(device) }
-                        }
-                        exits.add(exit)
-                        details.addView(exit)
-                    }
-                    devices.addView(details, fill, wrap)
-                }
-            }
-            exits.forEach { it.available(!s.loadingDevices) }
         }
-        client.storage(false)
+        update = { renderPage(it) }
+        sections[memory.settingsTitle]?.invoke()
     }
 
+
+    private fun Screen.orderedFolders() = folders.inLocalOrder(accountPrefs.getString("folderOrder-$account", null))
+
+    private fun moveFolder(item: ChatFolder) {
+        val before = client.state.value
+        val ordered = before.orderedFolders()
+        if (item !in ordered) return
+        val names = ordered.mapIndexed { i, f ->
+            "${i + 1}. " + if (f.id == 0) ui("全部") else f.title
+        }.toTypedArray()
+        dialog = MaterialAlertDialogBuilder(this).setTitle(ui("移动到位置"))
+            .setSingleChoiceItems(names, ordered.indexOf(item)) { d, target ->
+                d.dismiss()
+                val now = client.state.value
+                if (now.account == before.account && now.folders == before.folders && now.selected == null) {
+                    val moved = ordered.toMutableList()
+                    moved.remove(item)
+                    moved.add(target, item)
+                    accountPrefs.edit().putString("folderOrder-${now.account}", moved.joinToString(",") { it.id.toString() }).apply()
+                    update(now)
+                }
+            }.setNegativeButton(ui("取消"), null).show()
+    }
 
     private fun searchBar(query: String) {
         val header = toolbar()
@@ -1244,9 +1348,10 @@ class MainActivity : Activity() {
                     list.enter(x = if (forward) 32 else -32)
                     list.setSelection(0)
                 }
-                if (switched || folders != s.folders) {
+                val ordered = s.orderedFolders()
+                if (switched || folders != ordered) {
                     folder = s.folder
-                    folders = s.folders
+                    folders = ordered
                     strip.visibility = if (folders.size > 1) View.VISIBLE else View.GONE
                     tabs.removeAllViews()
                     for (item in folders) {
@@ -1265,6 +1370,7 @@ class MainActivity : Activity() {
                                 animate().scaleX(1f).scaleY(1f).setDuration(190).setInterpolator(easing).start()
                             }
                             setOnClickListener { if (active) list.setSelection(0) else client.selectFolder(item.id) }
+                            setOnLongClickListener { moveFolder(item); true }
                         }
                         tabs.addView(tab, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(4); marginEnd = dp(4) })
                         if (active) tab.post {
@@ -1291,7 +1397,7 @@ class MainActivity : Activity() {
     private val avatarColors = intArrayOf(0xffc65754.toInt(), 0xffbf762f.toInt(), 0xff8768ca.toInt(),
         0xff43966d.toInt(), 0xff31939e.toInt(), 0xff4789c4.toInt(), 0xffc35589.toInt())
     private val pictures by lazy { Pictures(client) }
-    private fun viewImage(file: Int, title: String) {
+    private fun viewImage(file: Int, title: String, preview: ImageView? = null) {
         val viewer = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
         val image = pictures.Picture(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -1309,7 +1415,7 @@ class MainActivity : Activity() {
             systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsets.Type.systemBars())
         }
-        image.bind(file, 2048) {
+        image.bind(file, 2048, (preview?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap) {
             viewer.dismiss()
             Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
         }
@@ -1476,6 +1582,53 @@ class MainActivity : Activity() {
         update(client.state.value)
     }
 
+    private fun groupProfile(chat: Chat, jump: (Long) -> Unit) {
+        if (chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) return
+        val info = label(ui("正在获取个人资料…"), 15, muted).apply { setTextIsSelectable(true); pad(12, 12) }
+        val panel = column().apply { pad(14, 12); addView(info, fill, wrap) }
+        val profile = MaterialAlertDialogBuilder(this).setTitle(chat.displayTitle())
+            .setView(ScrollView(this).apply { addView(panel) }).setNegativeButton(ui("关闭"), null).show()
+        dialog = profile
+        fun option(title: String, block: () -> Unit) {
+            panel.addView(action(title) { profile.dismiss(); block() }, fill, wrap)
+        }
+        fun browse(mediaOnly: Boolean) {
+            val all = client.state.value.messages.asReversed().filter { !mediaOnly || it.attachment != null }
+            val query = input("搜索").apply { setSingleLine() }
+            val list = ListView(this)
+            val content = column().apply { pad(16, 4); addView(query); addView(list, fill, dp(320)) }
+            val picker = MaterialAlertDialogBuilder(this).setTitle(ui(if (mediaOnly) "共享媒体" else "搜索已加载消息"))
+                .setView(content).setNegativeButton(ui("关闭"), null).show()
+            dialog = picker
+            fun filter(text: String) {
+                val results = all.filter { it.text.contains(text, true) || it.sender.contains(text, true) }
+                list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, results.map { it.text.take(100) })
+                list.setOnItemClickListener { _, _, i, _ -> picker.dismiss(); jump(results[i].id) }
+                query.hint = ui("搜索") + " (" + results.size + ")"
+            }
+            query.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable) = filter(s.toString())
+            })
+            filter("")
+        }
+        option("搜索已加载消息") { browse(false) }
+        option("共享媒体") { browse(true) }
+        option("加入/退出") { membership(chat) }
+        client.groupInfo(chat.id) { handle, description, count -> runOnUiThread {
+            if (profile.isShowing && client.state.value.selected?.id == chat.id) {
+                info.text = listOfNotNull(handle.takeIf { it.isNotBlank() }?.let { "@$it" },
+                    if (count > 0) "$count " + ui(if (chat.kind == ChatKind.CHANNEL) "订阅者" else "成员") else null,
+                    description.takeIf { it.isNotBlank() }).joinToString("\n").ifBlank { ui("暂无简介") }
+                if (handle.isNotBlank()) option("分享链接") {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "https://t.me/$handle"), null))
+                }
+            }
+        } }
+    }
+
     private fun membership(chat: Chat) {
         val type = when (chat.kind) {
             ChatKind.PRIVATE, ChatKind.SECRET -> return
@@ -1560,10 +1713,14 @@ class MainActivity : Activity() {
         header.addView(icon, dp(40), dp(40))
         val title = label("", 17, Color.WHITE, true).line()
         val subtitle = label("", 13, 0xffd5e6f5.toInt()).line()
-        header.addView(column().apply { pad(10, 0); addView(title); addView(subtitle) }, flex())
-        val members = action(ui("加入/退出")) {
-            client.state.value.selected?.takeIf { it.id == id }?.let { membership(it) }
+        var jumpToMessage: (Long) -> Unit = {}
+        fun details() {
+            client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage) }
         }
+        header.addView(column().apply {
+            pad(10, 0); addView(title); addView(subtitle); setOnClickListener { details() }
+        }, flex())
+        val members = tool(R.drawable.ic_menu_info_details, ui("资料")) { details() }
         header.addView(members)
         val close = action(ui("结束")) {
             dialog = MaterialAlertDialogBuilder(this).setTitle(ui("结束秘密聊天？"))
@@ -1604,6 +1761,10 @@ class MainActivity : Activity() {
             dividerHeight = dp(4)
             pad(8, 6)
             isStackFromBottom = true
+            jumpToMessage = { messageId ->
+                val index = rows.items.indexOfFirst { it.id == messageId }
+                if (index >= 0) setSelectionFromTop(index, dp(32))
+            }
             transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
             adapter = rows
             nearEdge(true, { first, count, total ->
@@ -1742,6 +1903,7 @@ class MainActivity : Activity() {
             clipToOutline = true
         }
         private val media = label("", 15, blue, true).apply { pad(0, 10) }
+        private val download = action("下载") {}
         private val stamp = label("", 11, muted).apply { gravity = Gravity.END; setPadding(0, dp(4), 0, 0) }
         private val box = column().apply {
             pad(11, 6)
@@ -1749,6 +1911,7 @@ class MainActivity : Activity() {
             addView(reply)
             addView(preview, dp(234), dp(176))
             addView(media)
+            addView(download)
             addView(body)
             addView(stamp)
         }
@@ -1780,17 +1943,39 @@ class MainActivity : Activity() {
             if (m.senderUsername.isNotBlank() && client.state.value.selected?.kind == ChatKind.GROUP) {
                 sender.setOnClickListener { mention() }
             }
-            media.visibility = if (m.attachment == null) View.GONE else View.VISIBLE
-            media.tag = m.attachment?.fileId
+            val photo = m.attachment?.takeIf { it.kind == MediaKind.PHOTO }
+            media.visibility = if (m.attachment == null || photo != null) View.GONE else View.VISIBLE
+            download.visibility = View.GONE
+            download.setOnClickListener(null)
             media.setOnClickListener(null)
             val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
-            preview.visibility = if (thumb > 0) View.VISIBLE else View.GONE
-            preview.bind(thumb, 640)
+            preview.visibility = if (thumb > 0 || photo != null) View.VISIBLE else View.GONE
+            preview.contentDescription = if (photo != null) ui("图片") else null
+            preview.bind(thumb, 640) {
+                if (photo != null) preview.setImageResource(R.drawable.ic_menu_gallery)
+            }
+            if (photo != null && thumb == 0) preview.setImageResource(R.drawable.ic_menu_gallery)
             preview.setOnLongClickListener(menu)
-            preview.setOnClickListener { media.performClick() }
-            m.attachment?.let { a ->
+            preview.setOnClickListener {
+                if (photo != null) viewImage(photo.fileId, ui("图片"), preview) else media.performClick()
+            }
+            m.attachment?.takeUnless { it.kind == MediaKind.PHOTO }?.let { a ->
+                val file = a.kind == MediaKind.DOCUMENT || a.kind == MediaKind.STICKER
+                if (file || a.path.isBlank()) {
+                    download.visibility = View.VISIBLE
+                    download.isEnabled = !a.downloading
+                    download.text = when {
+                        a.path.isNotBlank() -> ui("打开")
+                        a.downloading && a.bytes > 0 -> ui("下载中…") + " " + (100.0 * a.downloaded / a.bytes).toInt().coerceIn(0, 100) + "%"
+                        a.downloading -> ui("下载中…")
+                        else -> ui("下载")
+                    }
+                    download.setOnClickListener {
+                        if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
+                        else if (!a.downloading) client.download(a.fileId)
+                    }
+                }
                 val state = when {
-                    a.kind == MediaKind.PHOTO -> ui("查看大图")
                     a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) && !a.downloading -> ui("播放")
                     a.path.isNotBlank() && a.kind in listOf(MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE) -> ui("播放")
                     a.path.isNotBlank() -> ui("打开")
@@ -1798,53 +1983,31 @@ class MainActivity : Activity() {
                     else -> ui("下载")
                 }
                 val description = when (a.kind) {
-                    MediaKind.PHOTO -> ui("图片")
                     MediaKind.VIDEO -> ui("▶ 视频")
                     MediaKind.AUDIO -> ui("♫ 音频")
                     MediaKind.VOICE -> ui("语音")
                     else -> ui("附件")
                 }
                 val duration = if (a.duration > 0) " %d:%02d".format(a.duration / 60, a.duration % 60) else ""
-                media.text = if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
+                media.text = if (file) {
+                    val size = if (a.bytes > 0) " · " + Formatter.formatFileSize(context, a.bytes) else ""
+                    a.name.ifBlank { description } + size
+                } else if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
                     val size = if (a.bytes > 0) Formatter.formatFileSize(context, a.bytes) else ""
                     val detail = listOf(duration.trim(), size, state).filter { it.isNotBlank() }.joinToString(" · ")
                     "$description  ${a.name}\n$detail"
                 } else "${a.name.ifBlank { description }}$duration · $state"
                 media.setOnClickListener {
-                    if (a.kind == MediaKind.PHOTO) viewImage(a.fileId, ui("图片"))
-                    else if (a.kind == MediaKind.VIDEO) collection?.let {
-                        playVideo(this@MainActivity, client, it, chatId, m)
-                    }
-                    else if (a.kind == MediaKind.AUDIO || a.kind == MediaKind.VOICE) {
-                        val account = client.state.value.account
-                        val owner = collection ?: return@setOnClickListener
-                        val original = media.text
-                        media.text = a.name.ifBlank { description } + " · " + ui("下载中…")
-                        CoroutineScope(owner + Dispatchers.IO).launch {
-                            val path = try {
-                                MediaProvider.localFile(this@MainActivity, a.path, account)?.path
-                                    ?: client.resolve(account, a.fileId, 24)
-                            } catch (_: Exception) { null }
-                            runOnUiThread {
-                                val now = client.state.value
-                                if (owner.isActive && now.account == account && now.selected?.id == chatId &&
-                                    now.messages.any { it.id == m.id && it.attachment?.fileId == a.fileId }) {
-                                    if (media.tag == a.fileId) media.text = original
-                                    if (path != null) openAttachment(this@MainActivity, a.copy(path = path))
-                                    else Toast.makeText(this@MainActivity, ui("下载失败"), Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                    if (!file) collection?.let {
+                        playMedia(this@MainActivity, client, it, chatId, m)
                     }
                     else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
                     else if (!a.downloading) client.download(a.fileId)
                 }
             }
-            body.visibility = if (m.text.isEmpty()) View.GONE else View.VISIBLE
-            body.bindLinks(m)
-            if (m.attachment?.kind == MediaKind.VIDEO && m.links.isEmpty() && m.text == "[视频]") {
-                body.visibility = View.GONE
-            }
+            val content = m.bubbleContent()
+            body.visibility = if (content.text.isEmpty()) View.GONE else View.VISIBLE
+            body.bindLinks(content) { client.openMention(chatId, it) }
             stamp.text = if (timestamps) {
                 (DateFormat.format("MM/dd HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
             } else m.status

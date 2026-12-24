@@ -7,6 +7,17 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal val privacyBases = listOf("AllowAll", "AllowContacts", "RestrictAll").map { "userPrivacySettingRule$it" }
+internal fun JSONArray.withPrivacyBase(base: String): JSONArray {
+    require(base in privacyBases)
+    val updated = JSONArray()
+    for (i in 0 until length()) {
+        val rule = getJSONObject(i)
+        if (rule.type !in privacyBases) updated.put(rule)
+    }
+    return updated.put(td(base))
+}
+
 internal class AccountSettings(private val host: Activity, private val client: Client, private val account: Int,
                                private val show: (AlertDialog) -> Unit) {
     private fun send(query: JSONObject, next: (JSONObject) -> Unit = {
@@ -16,7 +27,8 @@ internal class AccountSettings(private val host: Activity, private val client: C
             host.runOnUiThread {
                 val s = client.state.value
                 if (!host.isFinishing && !host.isDestroyed && s.account == account && s.panel == Panel.SETTINGS && s.auth == Auth.READY)
-                    next(result)
+                    if (result.type == "error") Toast.makeText(host, result.optString("message"), Toast.LENGTH_LONG).show()
+                    else next(result)
             }
         }
     }
@@ -25,32 +37,63 @@ internal class AccountSettings(private val host: Activity, private val client: C
     private fun pick(title: String, labels: List<String>, choice: (Int) -> Unit) {
         show(dialog(title).setItems(labels.map { host.ui(it) }.toTypedArray()) { _, i -> choice(i) }.show())
     }
-    val privacyLabels = listOf("手机号码", "最后上线时间", "个人头像", "通话", "群组邀请", "个人简介")
-    fun privacy(i: Int) {
-        val settings = listOf("ShowPhoneNumber", "ShowStatus", "ShowProfilePhoto", "AllowCalls", "AllowChatInvites", "ShowBio")
-        val labels = privacyLabels
-            val setting = td("userPrivacySetting" + settings[i])
-            send(td("getUserPrivacySettingRules", "setting" to setting)) { current ->
-                val rules = current.optJSONArray("rules") ?: return@send
-                val options = listOf("AllowAll", "AllowContacts", "RestrictAll").map { "userPrivacySettingRule" + it }
-                val types = (0 until rules.length()).map { rules.getJSONObject(it).type }
-                // Never discard an existing exception or a nonstandard privacy policy.
-                if (types.any { it !in options } || types.size > 1 && types != listOf(options[1], options[2])) {
-                    show(dialog(labels[i]).setMessage(host.ui("已有自定义隐私规则，请在官方客户端管理例外。")).show())
-                    return@send
+    private val privacy = linkedMapOf(
+        "手机号码" to "ShowPhoneNumber", "通过号码找到我" to "AllowFindingByPhoneNumber",
+        "最后上线时间" to "ShowStatus", "个人头像" to "ShowProfilePhoto", "个人简介" to "ShowBio",
+        "生日" to "ShowBirthdate", "转发消息" to "ShowLinkInForwardedMessages", "通话" to "AllowCalls",
+        "点对点通话" to "AllowPeerToPeerCalls", "群组邀请" to "AllowChatInvites",
+        "语音和视频消息" to "AllowPrivateVoiceAndVideoNoteMessages", "个人资料音乐" to "ShowProfileAudio"
+    )
+    val privacyLabels get() = privacy.keys
+    fun privacy(title: String) {
+        val name = privacy.getValue(title)
+        val setting = td("userPrivacySetting$name")
+        val waiting = dialog(title).setMessage(host.ui("正在获取设置…")).show()
+        show(waiting)
+        val timeout = Runnable {
+            if (waiting.isShowing) waiting.setMessage(host.ui("获取超时，请检查网络后重试"))
+        }
+        host.window.decorView.postDelayed(timeout, 12000)
+        client.setting(account, td("getUserPrivacySettingRules", "setting" to setting)) { current ->
+            host.runOnUiThread {
+                host.window.decorView.removeCallbacks(timeout)
+                if (!waiting.isShowing || host.isFinishing || host.isDestroyed || client.state.value.account != account) return@runOnUiThread
+                val rules = current.optJSONArray("rules")
+                if (rules == null) {
+                    waiting.setMessage(current.optString("message", host.ui("获取失败，请重试")))
+                    return@runOnUiThread
                 }
-                val values = listOf("所有人", "我的联系人", "没有人").map { host.ui(it) }.toTypedArray()
-                val selected = options.indexOf(types.firstOrNull() ?: options.last())
-                show(dialog(labels[i]).setSingleChoiceItems(values, selected) { picker, index ->
+                waiting.dismiss()
+                val options = if (name == "AllowFindingByPhoneNumber") privacyBases.take(2) else privacyBases
+                val labels = listOf("所有人", "我的联系人", "没有人").take(options.size).map { host.ui(it) }.toTypedArray()
+                val types = (0 until rules.length()).map { rules.getJSONObject(it).type }
+                val selected = options.indexOf(types.firstOrNull { it in privacyBases } ?: privacyBases.last())
+                show(dialog(title).setSingleChoiceItems(labels, selected) { picker, index ->
                     picker.dismiss()
-                    if (index != selected) show(dialog(labels[i]).setMessage(values[index])
-                        .setPositiveButton(host.ui("保存")) { _, _ ->
-                            val updated = JSONArray().put(td(options[index]))
+                    if (index != selected) {
+                        val updated = rules.withPrivacyBase(options[index])
+                        val note = if (updated.length() > 1) "\n" + host.ui("保留已有例外规则") else ""
+                        show(dialog(title).setMessage(labels[index] + note).setPositiveButton(host.ui("保存")) { _, _ ->
                             send(td("setUserPrivacySettingRules", "setting" to setting,
                                 "rules" to td("userPrivacySettingRules", "rules" to updated)))
                         }.show())
+                    }
                 }.show())
             }
+        }
+    }
+    fun security() = send(td("getPasswordState")) { state ->
+        show(dialog("两步验证").setMessage(host.ui(if (state.optBoolean("has_password")) "已开启" else "未开启")).show())
+    }
+    fun accountTtl() = send(td("getAccountTtl")) { state ->
+        val days = listOf(30, 90, 180, 365, 730)
+        val labels = days.map { "$it " + host.ui("天") }.toTypedArray()
+        show(dialog("离线多久后自动删除账号").setSingleChoiceItems(labels, days.indexOf(state.optInt("days"))) { d, index ->
+            d.dismiss()
+            show(dialog("离线多久后自动删除账号").setMessage(labels[index]).setPositiveButton(host.ui("保存")) { _, _ ->
+                send(td("setAccountTtl", "ttl" to td("accountTtl", "days" to days[index])))
+            }.show())
+        }.show())
     }
     fun notifications() {
         val types = listOf("PrivateChats", "GroupChats", "ChannelChats")

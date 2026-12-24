@@ -13,7 +13,7 @@ internal fun JSONObject?.portrait(): Portrait? {
 }
 
 data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false,
-    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L)
+    val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L, val downloaded: Long = 0L)
 data class FavoriteSticker(val fileId: Int, val emoji: String, val width: Int, val height: Int)
 
 internal fun JSONObject.audioLabel(): String {
@@ -28,6 +28,9 @@ internal fun JSONObject.attachment(): Attachment? {
     val (kind, key) = when (type) {
         "messagePhoto" -> MediaKind.PHOTO to "photo"
         "messageVideo" -> MediaKind.VIDEO to "video"
+        "messageVideoNote" -> MediaKind.VIDEO to "video_note"
+        "messageAnimation" -> (if (optJSONObject("animation")?.optString("mime_type") == "video/mp4")
+            MediaKind.VIDEO else MediaKind.DOCUMENT) to "animation"
         "messageAudio" -> MediaKind.AUDIO to "audio"
         "messageDocument" -> MediaKind.DOCUMENT to "document"
         "messageVoiceNote" -> MediaKind.VOICE to "voice_note"
@@ -41,6 +44,7 @@ internal fun JSONObject.attachment(): Attachment? {
             (0 until sizes.length()).mapNotNull { sizes.optJSONObject(it) }
                 .maxByOrNull { it.optLong("width") * it.optLong("height") }?.optJSONObject("photo")
         }
+        MediaKind.VIDEO -> media.optJSONObject(if (key == "animation") "animation" else "video")
         MediaKind.VOICE -> media.optJSONObject("voice")
         else -> media.optJSONObject(key)
     } ?: return null
@@ -54,8 +58,7 @@ internal fun JSONObject.attachment(): Attachment? {
                 ?.getJSONObject("photo")?.optInt("id") ?: 0
         }
         MediaKind.AUDIO -> media.optJSONObject("album_cover_thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
-        MediaKind.VIDEO -> media.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
-        else -> 0
+        else -> media.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
     }
     val actual = if (kind == MediaKind.DOCUMENT && media.audioDocument()) MediaKind.AUDIO else kind
     val name = if (actual == MediaKind.AUDIO) media.audioLabel() else media.optString("file_name", media.optString("emoji"))
@@ -66,14 +69,15 @@ internal fun JSONObject.attachment(): Attachment? {
 private fun Attachment.updated(file: JSONObject): Attachment {
     val local = file.optJSONObject("local") ?: return this
     return copy(path = if (local.optBoolean("is_downloading_completed")) local.optString("path") else "",
-        downloading = local.optBoolean("is_downloading_active"))
+        bytes = maxOf(bytes, file.optLong("size"), file.optLong("expected_size")),
+        downloaded = local.optLong("downloaded_size"), downloading = local.optBoolean("is_downloading_active"))
 }
 
-internal fun Screen.playableVideo(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
+internal fun Screen.playableMedia(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
     if (auth != Auth.READY || account != expectedAccount || selected?.id != chatId ||
         selected.kind == ChatKind.SECRET) return null
     return messages.firstOrNull { it.id == messageId && it.shareable }?.attachment
-        ?.takeIf { it.kind == MediaKind.VIDEO && it.fileId > 0 }
+        ?.takeIf { it.kind in setOf(MediaKind.AUDIO, MediaKind.VOICE, MediaKind.VIDEO) && it.fileId > 0 }
 }
 
 internal fun Screen.updateFile(file: JSONObject): Screen {

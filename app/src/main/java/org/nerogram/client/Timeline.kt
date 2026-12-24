@@ -118,7 +118,27 @@ internal class Timeline {
         "messageVideo" -> "[视频]"
         "messageAudio" -> "[音频] " + optJSONObject("audio")?.audioLabel().orEmpty()
         "messageVoiceNote" -> "[语音]"
-        "messageSticker" -> "[贴纸]"
+        "messageSticker" -> "[贴纸]" + optJSONObject("sticker")?.optString("emoji").orEmpty()
+        "messageAnimation" -> "[动图]"
+        "messageVideoNote" -> "[视频消息]"
+        "messageAnimatedEmoji" -> optString("emoji")
+        "messageDice" -> listOf(optString("emoji"), optInt("value").takeIf { it > 0 }?.toString().orEmpty()).joinToString(" ").trim()
+        "messageContact" -> optJSONObject("contact")?.let {
+            listOf("[联系人]", it.optString("first_name"), it.optString("last_name"), it.optString("phone_number"))
+                .filter(String::isNotBlank).joinToString(" ")
+        } ?: "[联系人]"
+        "messageVenue" -> optJSONObject("venue")?.let { "[地点] " + it.optString("title") + "\n" + it.optString("address") } ?: "[地点]"
+        "messageLocation" -> optJSONObject("location")?.let { "[位置] " + it.optString("latitude") + ", " + it.optString("longitude") } ?: "[位置]"
+        "messagePoll" -> optJSONObject("poll")?.let { poll ->
+            val options = poll.optJSONArray("options")
+            buildString {
+                append("[投票] ").append(poll.optJSONObject("question")?.optString("text").orEmpty())
+                for (i in 0 until (options?.length() ?: 0)) {
+                    val option = options?.optJSONObject(i) ?: continue
+                    append("\n• ").append(option.optJSONObject("text")?.optString("text").orEmpty())
+                }
+            }
+        } ?: "[投票]"
         else -> "[暂不支持此消息]"
     } + optJSONObject("caption")?.optString("text")?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
 

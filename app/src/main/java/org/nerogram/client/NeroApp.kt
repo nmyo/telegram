@@ -134,6 +134,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     }
     override fun selectFolder(id: Int) { actions.add { selectFolder(id) } }
     override fun loadChats() { actions.add { loadChats() } }
+    override fun openMention(chatId: Long, link: MessageLink) { actions.add { openMention(chatId, link) } }
     override fun open(chat: Chat) { actions.add { open(chat) } }
     override fun resendCode() { actions.add { resendCode() } }
     override fun back() { actions.add { back() } }
@@ -158,6 +159,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         prefs.edit().putBoolean("previews", previews).putBoolean("timestamps", timestamps).apply()
         actions.add { preferences(previews, timestamps) }
     }
+    override fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit) { actions.add { groupInfo(chatId, done) } }
     override fun membership(chatId: Long, join: Boolean) { actions.add { membership(chatId, join) } }
     override fun pin(chatId: Long, pinned: Boolean) { actions.add { pin(chatId, pinned) } }
     override fun reply(chatId: Long, messageId: Long, text: String) { actions.add { reply(chatId, messageId, text) } }

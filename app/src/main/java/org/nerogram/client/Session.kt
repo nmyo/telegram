@@ -54,12 +54,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
         if (!inSettings() || screen.account != account || query.type !in setOf(
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
+                "getPasswordState", "getAccountTtl", "setAccountTtl",
                 "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder")) return
         val page = generation
         request(query) { result ->
             if (page != generation) return@request
-            if (result.type == "error") screen = screen.copy(error = result.errorMessage())
-            else done(result)
+            done(result)
         }
     }
 
@@ -75,7 +75,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 val id = item.optString("id").toLongOrNull() ?: return@mapNotNull null
                 Device(id, item.optString("device_model"), item.optString("application_name"),
                     item.optBoolean("is_current", true), item.optLong("last_active_date"))
-            }.sortedByDescending { it.current } }
+            }.sortedWith(compareByDescending<Device> { it.current }.thenByDescending { it.active }) }
             screen = screen.copy(devices = devices, loadingDevices = false, error = result.errorMessage())
         }
     }
@@ -433,6 +433,23 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             action(td("closeSecretChat", "secret_chat_id" to chat.secretId))
     }
 
+    private var mentionRequest = 0L
+    fun openMention(chatId: Long, link: MessageLink) {
+        if (screen.auth != Auth.READY || screen.selected?.id != chatId) return
+        val query = when {
+            link.userId > 0 -> td("createPrivateChat", "user_id" to link.userId, "force" to false)
+            publicHandle.matches(link.url) -> td("searchPublicChat", "username" to link.url.drop(1))
+            else -> return
+        }
+        val page = generation
+        val ticket = ++mentionRequest
+        request(query) { response ->
+            if (page != generation || ticket != mentionRequest || screen.selected?.id != chatId) return@request
+            if (response.type == "chat") open(store.readChat(response))
+            else screen = screen.copy(error = response.errorMessage() ?: "无法打开链接")
+        }
+    }
+
     fun openPerson(person: Person) {
         if (screen.panel != Panel.CONTACTS || screen.selected != null) return
         val page = ++generation
@@ -503,6 +520,27 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             }
             screen = screen.copy(error = notice)
             if (result.type == "message") screen = store.upsert(screen, result)
+        }
+    }
+
+    fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit) {
+        val chat = screen.selected ?: return
+        if (chat.id != chatId || chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) return
+        val page = generation
+        request(td("getChat", "chat_id" to chatId)) { result ->
+            if (page != generation) return@request
+            val key = if (chat.supergroup) "supergroup_id" else "basic_group_id"
+            val id = result.optJSONObject("type")?.optLong(key) ?: 0L
+            if (id <= 0) { done("", "", 0); return@request }
+            val method = if (chat.supergroup) "getSupergroup" else "getBasicGroup"
+            request(td(method, key to id)) summary@{ group ->
+                if (page != generation) return@summary
+                val handle = group.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
+                request(td(method + "FullInfo", key to id)) { full ->
+                    if (page == generation) done(handle, full.optString("description"),
+                        full.optInt("member_count", group.optInt("member_count")))
+                }
+            }
         }
     }
 

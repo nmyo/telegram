@@ -14,10 +14,12 @@ internal class Pictures(private val client: Client) {
     private val images = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
+    private var lastFull: Pair<String, Bitmap>? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(3))
     fun clear() {
         scope.coroutineContext.cancelChildren()
         images.evictAll()
+        lastFull = null
     }
     inner class Picture(context: Context) : ImageView(context) {
         private var job: Job? = null
@@ -31,7 +33,7 @@ internal class Pictures(private val client: Client) {
             job?.cancel()
             super.onDetachedFromWindow()
         }
-        fun bind(file: Int, edge: Int, failed: (() -> Unit)? = null) {
+        fun bind(file: Int, edge: Int, placeholder: Bitmap? = null, failed: (() -> Unit)? = null) {
             val account = client.state.value.account
             val token = "$account:$file:$edge"
             if (key == token && (drawable != null || job?.isActive == true)) return
@@ -43,8 +45,9 @@ internal class Pictures(private val client: Client) {
             load = null
             if (file <= 0) return
             load = {
-                val cached = images.get(token)
+                val cached = if (edge <= 640) images.get(token) else lastFull?.takeIf { it.first == token }?.second
                 if (cached != null) setImageBitmap(cached) else {
+                    if (placeholder != null) setImageBitmap(placeholder)
                     job = scope.launch {
                         if (edge <= 640) delay(75)
                         val path = client.resolve(account, file, if (edge > 640) 24 else 6)
@@ -54,8 +57,9 @@ internal class Pictures(private val client: Client) {
                             if (token == key && isAttachedToWindow && client.state.value.account == account) {
                                 if (bitmap == null) failed?.invoke() else {
                                     if (edge <= 640) images.put(token, bitmap)
+                                    else lastFull = token to bitmap
                                     setImageBitmap(bitmap)
-                                    if (context.motionEnabled()) {
+                                    if (placeholder == null && context.motionEnabled()) {
                                         alpha = 0f
                                         animate().alpha(1f).setDuration(140).start()
                                     }

@@ -18,6 +18,58 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun photoBubblesKeepOnlyOriginalCaptionAndMention() {
+        val caption = td("formattedText", "text" to "😀 @test_user mail@example.com")
+        val photo = td("messagePhoto", "caption" to caption)
+        val msg = Timeline().message(msg(1).put("content", photo)).copy(attachment = Attachment(4, MediaKind.PHOTO, ""))
+        val body = msg.bubbleContent()
+        assertEquals(caption.getString("text"), body.text)
+        assertEquals(MessageLink(3, 13, "@test_user"), body.links.single())
+        assertEquals("", msg.copy(text = "[图片]").bubbleContent().text)
+    }
+
+    @Test fun internalMentionsRespectEntitiesAndNavigation() {
+        val entities = JSONArray().put(linkEntity(0, 3).put("type", td("textEntityTypeMentionName", "user_id" to 55)))
+            .put(linkEntity(4, 5).put("type", td("textEntityTypeMention")))
+        val content = td("messageText", "text" to td("formattedText", "text" to "Tom @user", "entities" to entities))
+        val links = content.messageLinks("Tom @user")
+        auth("Ready"); chat(1, "5"); client.open(client.screen.chats.first())
+        client.openMention(1, links.first()); val first = wire.last()
+        assertEquals(55L, first.getLong("user_id"))
+        client.openMention(1, links.last()); val last = wire.last()
+        assertEquals("user", last.getString("username"))
+        reply(first, td("chat", "id" to 3, "title" to "stale"))
+        assertEquals(1L, client.screen.selected?.id)
+        reply(last, td("chat", "id" to 4, "title" to "target"))
+        assertEquals(4L, client.screen.selected?.id)
+    }
+
+    @Test fun folderOrderIncludesMainAndNewFolders() {
+        val folders = (0..3).map { ChatFolder(it, it.toString()) }
+        assertEquals(listOf(2, 0, 1, 3), folders.inLocalOrder("2,9,0,1").map { it.id })
+    }
+
+    @Test fun privacyChangesKeepExplicitExceptions() {
+        val exception = td("userPrivacySettingRuleRestrictUsers", "user_ids" to JSONArray().put(42))
+        val rules = JSONArray().put(exception).put(td(privacyBases[1])).put(td(privacyBases[2]))
+        val updated = rules.withPrivacyBase(privacyBases[0])
+        assertEquals(2, updated.length()); assertSame(exception, updated.getJSONObject(0))
+        assertEquals(privacyBases[0], updated.getJSONObject(1).type)
+    }
+
+    @Test fun videoNotesAnimationsAndVoicePlayback() {
+        val file = td("file", "id" to 5)
+        val video = td("messageVideoNote", "video_note" to td("videoNote", "video" to file))
+        assertEquals(5, video.attachment()?.fileId)
+        val gif = td("messageAnimation", "animation" to td("animation", "animation" to file, "mime_type" to "video/mp4"))
+        assertEquals(MediaKind.VIDEO, gif.attachment()?.kind)
+        val voice = Message(3, "", false, 1, shareable = true, attachment = Attachment(5, MediaKind.VOICE, ""))
+        val screen = Screen(auth = Auth.READY, selected = Chat(7, "", "", 0, 0), messages = listOf(voice))
+        assertEquals(5, screen.playableMedia(1, 7, 3)?.fileId)
+        assertNull(screen.playableMedia(2, 7, 3))
+        assertNull(screen.copy(messages = listOf(voice.copy(shareable = false))).playableMedia(1, 7, 3))
+    }
+
     @Test fun audioDocumentsAndMusicAreVisible() {
         val audio = td("messageAudio", "audio" to td("audio", "title" to "Song", "performer" to "Artist",
             "album_cover_thumbnail" to td("thumbnail", "file" to td("file", "id" to 18)),
