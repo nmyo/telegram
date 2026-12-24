@@ -20,13 +20,36 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null)
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
-    val links: List<MessageLink> = emptyList())
+    val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false)
+
+internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
+    outgoing == other.outgoing && attachment != null && other.attachment != null
 data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false, val userId: Long = 0)
 internal fun List<ChatFolder>.inLocalOrder(saved: String?): List<ChatFolder> {
     if (saved.isNullOrEmpty()) return this
     val ids = saved.split(',').mapNotNull { it.toIntOrNull() }
     return sortedBy { ids.indexOf(it.id).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
 }
+internal enum class SharedTab(val title: String) {
+    MEDIA("共享媒体"), FILES("文件"), LINKS("链接"), AUDIO("音频"), ALL("全部");
+    fun accepts(m: Message, query: String): Boolean {
+        val kind = m.attachment?.kind
+        val included = when (this) {
+            MEDIA -> kind == MediaKind.PHOTO || kind == MediaKind.VIDEO
+            FILES -> kind == MediaKind.DOCUMENT || kind == MediaKind.STICKER
+            AUDIO -> kind == MediaKind.AUDIO || kind == MediaKind.VOICE
+            LINKS -> m.links.any { it.url.startsWith("http", true) }
+            ALL -> true
+        }
+        return included && when {
+            query.isBlank() -> true
+            query.startsWith("#") -> m.links.any { it.isTag && it.url.equals(query, true) }
+            else -> m.text.contains(query, true) || m.sender.contains(query, true) ||
+                m.links.any { it.url.contains(query, true) }
+        }
+    }
+}
+
 data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long)
 data class ChatFolder(val id: Int, val title: String)
 enum class Connection(val title: String?) {

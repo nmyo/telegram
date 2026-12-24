@@ -148,6 +148,23 @@ internal class PlaybackDialog(private val host: Activity) :
         })
         controls.addView(back, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START))
         controls.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        // PlayerView fits the video inside its content frame. Follow the actual surface, not the window.
+        fun alignBar() {
+            val picture = surface.videoSurfaceView ?: return
+            if (!video || picture.height <= 0 || surface.height <= 0) return
+            val bounds = android.graphics.Rect()
+            picture.getDrawingRect(bounds)
+            surface.offsetDescendantRectToMyCoords(picture, bounds)
+            val params = bar.layoutParams as FrameLayout.LayoutParams
+            val offset = (surface.height - bounds.bottom).coerceAtLeast(0)
+            if (params.bottomMargin != offset) {
+                params.bottomMargin = offset
+                bar.layoutParams = params
+            }
+        }
+        val resize = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignBar() }
+        surface.addOnLayoutChangeListener(resize)
+        surface.videoSurfaceView?.addOnLayoutChangeListener(resize)
         surface.setOnClickListener {
             if (controls.visibility == View.VISIBLE && video) controls.visibility = View.GONE else showControls()
         }

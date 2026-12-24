@@ -521,6 +521,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         val page = generation
         request(query) { result ->
             if (generation != page) return@request
+            if (query.type == "leaveChat" && result.type == "ok" && screen.selected?.id == query.optLong("chat_id")) {
+                showPanel(Panel.CHATS)
+                return@request
+            }
             val notice = when (result.type) {
                 "chatJoinResultRequestSent" -> "已发送加入申请"
                 "chatJoinResultGuardBotApprovalRequired" -> "需要通过机器人验证"

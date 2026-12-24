@@ -50,10 +50,10 @@ class MainActivity : Activity() {
     }
 
     private val dark by lazy { resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES }
-    private val sky by lazy { if (dark) 0xff101418.toInt() else 0xfff7f9ff.toInt() }
-    private val white by lazy { if (dark) 0xff1c2025.toInt() else Color.WHITE }
-    private val ink by lazy { if (dark) 0xffe1e3e9.toInt() else 0xff191c20.toInt() }
-    private val muted by lazy { if (dark) 0xffc1c7ce.toInt() else 0xff41484e.toInt() }
+    private val sky by lazy { if (dark) 0xff141e28.toInt() else 0xffebf1f6.toInt() }
+    private val white by lazy { if (dark) 0xff1b2733.toInt() else 0xfffcfdff.toInt() }
+    private val ink by lazy { if (dark) 0xffe6edf4.toInt() else 0xff1c2b39.toInt() }
+    private val muted by lazy { if (dark) 0xffbfcedb.toInt() else 0xff455e73.toInt() }
     private val blue by lazy { NeroStyle.accent(sky) }
     private val ice by lazy {
         when (appearance.getInt("palette", 0)) {
@@ -62,8 +62,9 @@ class MainActivity : Activity() {
             else -> NeroStyle.outgoing(sky)
         }
     }
-    private val toolbarColor get() = if (dark) 0xff242f3d.toInt() else 0xff517da2.toInt()
-    private val subtle get() = if (dark) 0xff9cabb9.toInt() else 0xff73818c.toInt()
+    private val toolbarColor get() = if (dark) 0xff293e51.toInt() else 0xff476d8c.toInt()
+    private val chrome get() = if (dark) 0xff213141.toInt() else 0xffeff5fa.toInt()
+    private val subtle get() = if (dark) 0xffa2b5c6.toInt() else 0xff586e80.toInt()
     private val compact by lazy { appearance.getInt("density", 0) == 1 }
     private val bubbleRadius by lazy { listOf(17, 6, 24).getOrElse(appearance.getInt("radius", 0)) { 17 } }
     private val fill = ViewGroup.LayoutParams.MATCH_PARENT
@@ -79,6 +80,9 @@ class MainActivity : Activity() {
     private var rendered: Screen? = null
     private var unregisterBack: (() -> Unit)? = null
     private var dialog: android.app.Dialog? = null
+    private lateinit var pages: FrameLayout
+    private var closeProfile: (() -> Unit)? = null
+    private var refreshProfile: ((Screen) -> Unit)? = null
     private var closeSettings: (() -> Unit)? = null
 
     // Never retain a picker result or a copy job across Activity instances.
@@ -104,19 +108,20 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         memory = lastNonConfigurationInstance as? Memory ?: Memory(client.state.value.account)
         root = column().apply { setBackgroundColor(sky) }
+        pages = FrameLayout(this).apply { addView(root, fill, fill); setBackgroundColor(sky) }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.statusBarColor = sky
-        window.navigationBarColor = white
+        window.navigationBarColor = chrome
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            root.setOnApplyWindowInsetsListener { v, insets ->
+            pages.setOnApplyWindowInsetsListener { v, insets ->
                 val i = insets.getInsets(WindowInsets.Type.systemBars() or
                     WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
                 v.setPadding(i.left, i.top, i.right, i.bottom)
                 insets
             }
         }
-        setContentView(root)
+        setContentView(pages)
         if (Build.VERSION.SDK_INT >= 30) {
             val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -166,6 +171,7 @@ class MainActivity : Activity() {
     }
 
     private fun goBack() {
+        closeProfile?.let { it(); return }
         closeSettings?.let { it(); return }
         cancelPick()
         hideKeyboard()
@@ -224,6 +230,7 @@ class MainActivity : Activity() {
             memory = Memory(s.account)
         }
         if (page != key) {
+            closeProfile?.invoke()
             searchJob?.cancel()
             cancelPick()
             if (memory.pending?.id != id) memory.pending = null
@@ -283,6 +290,7 @@ class MainActivity : Activity() {
             } else if (!s.sending && s.error != null) memory.pending = null
         }
         update(s)
+        refreshProfile?.invoke(s)
         updateStickers?.invoke(s.stickers)
     }
 
@@ -580,7 +588,7 @@ class MainActivity : Activity() {
         nav.menu.add(0, 1, 0, ui("消息")).setIcon(R.drawable.ic_chats)
         nav.menu.add(0, 2, 1, ui("联系人")).setIcon(R.drawable.ic_people)
         nav.menu.add(0, 3, 2, ui("设置")).setIcon(R.drawable.ic_settings)
-        nav.setBackgroundColor(white)
+        nav.setBackgroundColor(chrome)
         nav.elevation = 0f
         nav.minimumHeight = dp(56)
         nav.isItemActiveIndicatorEnabled = false
@@ -690,7 +698,7 @@ class MainActivity : Activity() {
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
         val body = column()
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(white)
+            setBackgroundColor(sky)
             addView(body, fill, wrap)
         }
         root.addView(scroll, weight())
@@ -1209,11 +1217,22 @@ class MainActivity : Activity() {
 
     private fun chats(query: String? = null) {
         val search = query != null
-        var heading: TextView? = null
+        var heading: TextSwitcher? = null
         var shownConnection: Connection? = null
         if (query != null) searchBar(query) else {
             val header = toolbar(false)
-            heading = label("", 20, Color.WHITE, true).line().apply { pad(16, 0) }
+            heading = TextSwitcher(this).apply {
+                setFactory { label("", 20, Color.WHITE, true).line().apply { pad(16, 0) } }
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                fun roll(from: Float, to: Float, entering: Boolean) = android.view.animation.AnimationSet(true).apply {
+                    addAnimation(android.view.animation.TranslateAnimation(0f, 0f, from, to))
+                    addAnimation(android.view.animation.AlphaAnimation(if (entering) 0f else 1f, if (entering) 1f else 0f))
+                    duration = 320L
+                    interpolator = android.view.animation.PathInterpolator(0.28f, 0.05f, 0.22f, 1f)
+                }
+                inAnimation = roll(dp(22).toFloat(), 0f, true)
+                outAnimation = roll(0f, -dp(22).toFloat(), false)
+            }
             header.addView(heading, flex())
             header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
         }
@@ -1225,9 +1244,44 @@ class MainActivity : Activity() {
             row
         }
         val list = listView()
-        val tabs = LinearLayout(this).apply { pad(6, 0) }
+        val slideDuration = 350L
+        val slideCurve = android.view.animation.PathInterpolator(0.32f, 0.08f, 0.22f, 1f)
+        val tabs = object : LinearLayout(this) {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = blue }
+            private val line = android.graphics.RectF()
+            private var slide: android.animation.ValueAnimator? = null
+            init { pad(6, 0) }
+            fun highlight(tab: View, animate: Boolean) {
+                slide?.cancel()
+                val left = (tab.left + dp(13)).toFloat()
+                val right = (tab.right - dp(13)).toFloat()
+                val start = line.left
+                val end = line.right
+                fun drawAt(t: Float) {
+                    line.set(start + (left - start) * t, (height - dp(3)).toFloat(),
+                        end + (right - end) * t, height.toFloat())
+                    invalidate()
+                }
+                if (!animate || line.isEmpty) drawAt(1f)
+                else slide = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = slideDuration
+                    interpolator = slideCurve
+                    addUpdateListener { drawAt(it.animatedFraction) }
+                    start()
+                }
+            }
+            override fun dispatchDraw(canvas: android.graphics.Canvas) {
+                super.dispatchDraw(canvas)
+                val radius = dp(2).toFloat()
+                canvas.drawRoundRect(line, radius, radius, paint)
+            }
+            override fun onDetachedFromWindow() {
+                slide?.cancel()
+                super.onDetachedFromWindow()
+            }
+        }
         val strip = HorizontalScrollView(this).apply {
-            setBackgroundColor(white)
+            setBackgroundColor(chrome)
             elevation = 0f
             isHorizontalScrollBarEnabled = false
             visibility = View.GONE
@@ -1315,8 +1369,8 @@ class MainActivity : Activity() {
                         android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL,
                         android.view.MotionEvent.ACTION_POINTER_DOWN -> {
                             dragging = false
-                            list.animate().translationX(0f).alpha(1f).setInterpolator(easing)
-                                .setDuration(if (motionEnabled()) 170L else 0L).start()
+                            list.animate().translationX(0f).alpha(1f).setInterpolator(slideCurve)
+                                .setDuration(if (motionEnabled()) 260L else 0L).start()
                             if (e.actionMasked == android.view.MotionEvent.ACTION_UP && index >= 0 && next != null &&
                                 kotlin.math.abs(dx) >= minOf(dp(72).toFloat(), width * 0.17f)) client.selectFolder(next.id)
                         }
@@ -1347,14 +1401,27 @@ class MainActivity : Activity() {
             }
             if (!search) {
                 if (shownConnection != s.connection) {
+                    val title = s.connection.title?.let { ui(it) } ?: applicationInfo.loadLabel(packageManager)
+                    heading?.let { switcher ->
+                        if (shownConnection != null && motionEnabled() && switcher.isShown) switcher.setText(title)
+                        else {
+                            for (i in 0 until switcher.childCount) switcher.getChildAt(i).clearAnimation()
+                            switcher.setCurrentText(title)
+                        }
+                    }
                     shownConnection = s.connection
-                    heading?.text = s.connection.title?.let { ui(it) } ?: applicationInfo.loadLabel(packageManager)
                 }
                 val switched = folder != s.folder
+                val animateSwitch = switched && folder != -1 && motionEnabled()
                 if (switched && folder != -1) {
                     memory.listAnchor = null
                     val forward = folders.indexOfFirst { it.id == s.folder } > folders.indexOfFirst { it.id == folder }
-                    list.enter(x = if (forward) 32 else -32)
+                    list.animate().cancel()
+                    val distance = minOf(dp(76).toFloat(), list.width * 0.18f)
+                    list.translationX = if (!animateSwitch) 0f else if (forward) distance else -distance
+                    list.alpha = if (animateSwitch) 0.72f else 1f
+                    if (animateSwitch) list.animate().translationX(0f).alpha(1f)
+                        .setInterpolator(slideCurve).setDuration(slideDuration).start()
                     list.setSelection(0)
                 }
                 val ordered = s.orderedFolders()
@@ -1380,11 +1447,9 @@ class MainActivity : Activity() {
                         val active = item.id == folder
                         tab.isSelected = active
                         tab.setTextColor(if (active) blue else muted)
-                        tab.background = if (!active) null else android.graphics.drawable.InsetDrawable(
-                            round(blue, 2), dp(13), dp(43), dp(13), 0)
-                        tab.pad(16, 0)
                         if (active) tab.post {
                             if (tab.parent === tabs && tab.isSelected) {
+                                tabs.highlight(tab, animateSwitch)
                                 val x = tab.left - (strip.width - tab.width) / 2
                                 if (motionEnabled()) strip.smoothScrollTo(x, 0) else strip.scrollTo(x, 0)
                             }
@@ -1592,51 +1657,130 @@ class MainActivity : Activity() {
         update(client.state.value)
     }
 
-    private fun groupProfile(chat: Chat, jump: (Long) -> Unit) {
-        if (chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) return
-        val info = label(ui("正在获取个人资料…"), 15, muted).apply { setTextIsSelectable(true); pad(12, 12) }
-        val panel = column().apply { pad(14, 12); addView(info, fill, wrap) }
-        val profile = MaterialAlertDialogBuilder(this).setTitle(chat.displayTitle())
-            .setView(ScrollView(this).apply { addView(panel) }).setNegativeButton(ui("关闭"), null).show()
-        dialog = profile
-        fun option(title: String, block: () -> Unit) {
-            panel.addView(action(title) { profile.dismiss(); block() }, fill, wrap)
+    private fun groupProfile(chat: Chat, jump: (Long) -> Unit, tag: String? = null) {
+        if (closeProfile != null || (tag == null && chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL))) return
+        hideKeyboard()
+        val account = client.state.value.account
+        val sheet = column().apply { setBackgroundColor(white) }
+        fun current() = sheet.parent === pages && client.state.value.let { it.account == account && it.selected?.id == chat.id }
+        fun close() {
+            hideKeyboard()
+            pages.removeView(sheet)
+            root.visibility = View.VISIBLE
+            closeProfile = null
+            refreshProfile = null
         }
-        fun browse(mediaOnly: Boolean) {
-            val all = client.state.value.messages.asReversed().filter { !mediaOnly || it.attachment != null }
-            val query = input("搜索").apply { setSingleLine() }
-            val list = ListView(this)
-            val content = column().apply { pad(16, 4); addView(query); addView(list, fill, dp(320)) }
-            val picker = MaterialAlertDialogBuilder(this).setTitle(ui(if (mediaOnly) "共享媒体" else "搜索已加载消息"))
-                .setView(content).setNegativeButton(ui("关闭"), null).show()
-            dialog = picker
-            fun filter(text: String) {
-                val results = all.filter { it.text.contains(text, true) || it.sender.contains(text, true) }
-                list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, results.map { it.text.take(100) })
-                list.setOnItemClickListener { _, _, i, _ -> picker.dismiss(); jump(results[i].id) }
-                query.hint = ui("搜索") + " (" + results.size + ")"
+        closeProfile = ::close
+        root.visibility = View.INVISIBLE
+        pages.addView(sheet, fill, fill)
+        val query = input("搜索已加载消息").apply {
+            setSingleLine(); setText(tag.orEmpty()); visibility = if (tag == null) View.GONE else View.VISIBLE
+        }
+        val header = LinearLayout(this).apply {
+            setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
+            addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
+            addView(label(chat.title.ifBlank { ui("未命名会话") }, 18, Color.WHITE, true).line(), flex())
+        }
+        sheet.addView(header, fill, dp(56))
+        sheet.addView(query, fill, wrap)
+        val list = listView()
+        val summary = column()
+        val tabs = LinearLayout(this)
+        var selected = if (tag == null) SharedTab.MEDIA else SharedTab.ALL
+        val results = Rows<Message>({ it.id }) { m, recycled ->
+            val row = recycled as? LinearLayout ?: LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; pad(14, 9)
+                addView(pictures.Picture(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }, dp(56), dp(56))
+                addView(column().apply {
+                    pad(10, 0); addView(label("", 15, ink).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                    addView(label("", 13, subtle).line())
+                }, flex())
             }
-            query.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable) = filter(s.toString())
-            })
-            filter("")
+            val preview = row.getChildAt(0) as Pictures.Picture
+            val thumb = m.attachment?.takeIf { !it.spoiler && appearance.getBoolean("thumbnails", true) && !appearance.getBoolean("power", false) }?.previewId ?: 0
+            preview.visibility = if (thumb > 0) View.VISIBLE else View.GONE
+            preview.bind(thumb, 160)
+            val lines = row.getChildAt(1) as LinearLayout
+            (lines.getChildAt(0) as TextView).text = m.bubbleContent().text.ifBlank { m.text }
+            (lines.getChildAt(1) as TextView).text = listOf(m.sender, DateFormat.format("yyyy-MM-dd HH:mm", Date(m.date * 1000L)).toString()).filter { it.isNotBlank() }.joinToString(" · ")
+            row
         }
-        option("搜索已加载消息") { browse(false) }
-        option("共享媒体") { browse(true) }
-        option("加入/退出") { membership(chat) }
-        client.groupInfo(chat.id) { handle, description, count -> runOnUiThread {
-            if (profile.isShowing && client.state.value.selected?.id == chat.id) {
-                info.text = listOfNotNull(handle.takeIf { it.isNotBlank() }?.let { "@$it" },
-                    if (count > 0) "$count " + ui(if (chat.kind == ChatKind.CHANNEL) "订阅者" else "成员") else null,
-                    description.takeIf { it.isNotBlank() }).joinToString("\n").ifBlank { ui("暂无简介") }
-                if (handle.isNotBlank()) option("分享链接") {
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "https://t.me/$handle"), null))
+        val noResults = label(ui("没有匹配的消息"), 15, muted).apply { gravity = Gravity.CENTER; pad(12, 18) }
+        val older = action("加载更早的消息") { if (current()) client.loadOlder() }
+        var source: List<Message>? = null
+        fun filter() {
+            val term = query.text.toString().trim()
+            val matches = source.orEmpty().asReversed().filter { selected.accepts(it, term) }
+            results.replace(matches)
+            noResults.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
+            for (i in 0 until tabs.childCount) {
+                val item = tabs.getChildAt(i) as TextView
+                item.isSelected = item.tag == selected
+                item.setTextColor(if (item.isSelected) blue else muted)
+                item.background = if (item.isSelected) round(ice, 16) else null
+            }
+        }
+        if (tag == null) {
+            val identity = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(toolbarColor); pad(18, 14) }
+            identity.addView(Avatar(28).apply { bind(chat.id, chat.title, chat.avatar) }, dp(74), dp(74))
+            val kind = ui(if (chat.kind == ChatKind.CHANNEL) "频道" else "群组")
+            val countLabel = label(kind, 14, Color.WHITE)
+            identity.addView(column().apply {
+                pad(16, 0); addView(label(chat.title, 20, Color.WHITE, true)); addView(countLabel)
+            }, flex())
+            summary.addView(identity, fill, wrap)
+            val actions = LinearLayout(this).apply { pad(8, 6); setBackgroundColor(chrome) }
+            actions.addView(action("聊天") { close() }, flex())
+            actions.addView(action("加入/退出") { membership(chat) }, flex())
+            summary.addView(actions, fill, wrap)
+            val bio = label(ui("正在获取个人资料…"), 16, ink).apply { setTextIsSelectable(true); pad(18, 12) }
+            summary.addView(bio, fill, wrap)
+            val link = label("", 16, blue).apply { visibility = View.GONE; pad(18, 10); setTextIsSelectable(true) }
+            summary.addView(link, fill, wrap)
+            client.groupInfo(chat.id) { handle, description, count -> runOnUiThread {
+                if (current()) {
+                    if (count > 0) countLabel.text = "$count " + ui(if (chat.kind == ChatKind.CHANNEL) "订阅者" else "成员")
+                    bio.text = description.ifBlank { ui("暂无简介") }
+                    if (handle.isNotBlank()) {
+                        val url = "https://t.me/$handle"
+                        link.text = url; link.visibility = View.VISIBLE
+                        actions.addView(action("分享链接") {
+                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
+                        }, flex())
+                    }
                 }
-            }
-        } }
+            } }
+            for (mode in SharedTab.values()) tabs.addView(label(ui(mode.title), 15, muted, true).apply {
+                this.tag = mode; gravity = Gravity.CENTER; pad(14, 0)
+                setOnClickListener { selected = mode; filter() }
+            }, wrap, dp(44))
+            summary.addView(HorizontalScrollView(this).apply { setBackgroundColor(chrome); addView(tabs) }, fill, wrap)
+            list.addHeaderView(summary, null, false)
+            header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) {
+                query.visibility = View.VISIBLE; selected = SharedTab.ALL; filter(); list.setSelection(1)
+                query.requestFocus(); getSystemService(InputMethodManager::class.java)?.showSoftInput(query, 0)
+            })
+        }
+        list.addFooterView(column().apply { addView(noResults, fill, wrap); addView(older, fill, wrap) }, null, false)
+        list.adapter = results
+        list.setOnItemClickListener { _, _, position, _ ->
+            val message = results.items.getOrNull(position - list.headerViewsCount)
+            if (message != null && current()) { close(); jump(message.id) }
+        }
+        sheet.addView(list, weight())
+        query.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable) { filter(); list.setSelection(list.headerViewsCount) }
+        })
+        refreshProfile = { state ->
+            if (source !== state.messages) { source = state.messages; filter() }
+            older.visibility = if (state.hasOlder) View.VISIBLE else View.GONE
+            older.available(!state.loadingHistory)
+            older.text = ui(if (state.loadingHistory) "正在读取消息…" else "加载更早的消息")
+        }
+        refreshProfile?.invoke(client.state.value)
+        sheet.enter(x = 24)
     }
 
     private fun membership(chat: Chat) {
@@ -1747,9 +1891,13 @@ class MainActivity : Activity() {
         header.addView(close)
         val field = input("写消息…")
         var timestamps = false
+        var albumPositions = emptyMap<Long, Pair<Boolean, Boolean>>()
         val rows = Rows<Message>({ it.id }) { msg, recycled ->
             val row = recycled as? Bubble ?: Bubble()
-            row.bind(id, msg, timestamps) {
+            val joins = albumPositions[msg.id]
+            row.bind(id, msg, timestamps, joins?.first == true, joins?.second == true, { tag ->
+                client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage, tag) }
+            }) {
                 if (canSend(id)) {
                     field.append(mentionSuffix(field.text, msg.senderUsername))
                     field.requestFocus()
@@ -1773,9 +1921,9 @@ class MainActivity : Activity() {
         }
         var prior = -1
         val list = listView().apply {
-            setBackgroundColor(if (dark) 0xff101b26.toInt() else 0xffd8e6e8.toInt())
+            setBackgroundColor(if (dark) 0xff121d28.toInt() else 0xffdfeaf3.toInt())
             divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-            dividerHeight = dp(4)
+            dividerHeight = 0
             pad(8, 6)
             isStackFromBottom = true
             jumpToMessage = { messageId ->
@@ -1817,7 +1965,7 @@ class MainActivity : Activity() {
         }
         root.addView(layer, weight())
         list.emptyView = empty
-        val composer = bar().apply { setBackgroundColor(white); pad(4, 3) }
+        val composer = bar().apply { setBackgroundColor(chrome); pad(4, 3) }
         field.background = null
         field.pad(4, 8)
         field.apply {
@@ -1889,6 +2037,14 @@ class MainActivity : Activity() {
                 val prepend = !first && rows.items.first().id != s.messages.firstOrNull()?.id
                 val appended = !first && !prepend && rows.count + 1 == s.messages.size &&
                     list.lastVisiblePosition == rows.count - 1 && rows.items.last().id == s.messages[s.messages.lastIndex - 1].id
+                if (rows.items !== s.messages) {
+                    albumPositions = buildMap {
+                        s.messages.forEachIndexed { i, m ->
+                            if (m.albumId != 0L) put(m.id, m.sameAlbum(s.messages.getOrNull(i - 1)) to
+                                m.sameAlbum(s.messages.getOrNull(i + 1)))
+                        }
+                    }
+                }
                 rows.replace(s.messages)
                 if (appended && motionEnabled() && list.isAttachedToWindow) {
                     val observer = list.viewTreeObserver
@@ -1913,7 +2069,13 @@ class MainActivity : Activity() {
     private inner class Bubble : LinearLayout(this@MainActivity) {
         private val sender = label("", 13, blue, true)
         private val reply = label("", 13, muted).line()
-        private val body = label("", sizes[fontIndex], ink).apply { setTextIsSelectable(true) }
+        private val body = label("", sizes[fontIndex], ink).apply {
+            setTextIsSelectable(true)
+            setHorizontallyScrolling(false)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            setLinkTextColor(blue)
+        }
         private val preview = pictures.Picture(this@MainActivity).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = round(subtle, 10)
@@ -1962,7 +2124,7 @@ class MainActivity : Activity() {
         private val incoming = round(white, bubbleRadius)
         private val outgoing = round(ice, bubbleRadius)
         init { addView(layer, wrap, wrap) }
-        fun bind(chatId: Long, m: Message, timestamps: Boolean, mention: () -> Unit) {
+        fun bind(chatId: Long, m: Message, timestamps: Boolean, joinedTop: Boolean, joinedBottom: Boolean, searchTag: (String) -> Unit, mention: () -> Unit) {
             animate().cancel()
             translationY = 0f
             alpha = 1f
@@ -1975,12 +2137,22 @@ class MainActivity : Activity() {
             box.setOnLongClickListener(menu)
             body.setOnLongClickListener(menu)
             media.setOnLongClickListener(menu)
-            reply.visibility = if (m.replyId == 0L) View.GONE else View.VISIBLE
+            reply.visibility = if (joinedTop || m.replyId == 0L) View.GONE else View.VISIBLE
             reply.text = "回复消息 #${m.replyId}"
             gravity = if (m.outgoing) Gravity.END else Gravity.START
-            setPaddingRelative(if (m.outgoing) dp(42) else 0, 0, if (m.outgoing) 0 else dp(42), 0)
-            box.background = if (m.outgoing) outgoing else incoming
-            sender.visibility = if (!m.outgoing && m.sender.isNotBlank()) View.VISIBLE else View.GONE
+            setPaddingRelative(if (m.outgoing) dp(42) else 0, if (joinedTop) 0 else dp(4), if (m.outgoing) 0 else dp(42), 0)
+            val content = m.bubbleContent()
+            val bare = content.isBareAttachment()
+            val bubble = if (m.outgoing) outgoing else incoming
+            val top = if (joinedTop) 0f else dp(bubbleRadius).toFloat()
+            val bottom = if (joinedBottom) 0f else dp(bubbleRadius).toFloat()
+            bubble.cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
+            box.background = if (bare) null else bubble
+            if (bare) box.setPadding(0, 0, 0, if (joinedBottom) dp(2) else 0)
+            else box.setPadding(dp(11), dp(if (joinedTop) 1 else 6), dp(11), dp(if (joinedBottom) 1 else 6))
+            layer.layoutParams.width = if (!bare && (joinedTop || joinedBottom)) fill else wrap
+            box.layoutParams.width = layer.layoutParams.width
+            sender.visibility = if (!joinedTop && !m.outgoing && m.sender.isNotBlank()) View.VISIBLE else View.GONE
             sender.text = m.sender
             sender.setOnClickListener(null)
             sender.isClickable = false
@@ -1993,9 +2165,12 @@ class MainActivity : Activity() {
             val audio = a?.kind == MediaKind.AUDIO || a?.kind == MediaKind.VOICE
             val side = minOf(resources.configuration.screenWidthDp, resources.configuration.screenHeightDp).coerceAtLeast(160)
             val size = if (video) a.videoSize(side, resources.configuration.smallestScreenWidthDp >= 600) else 234 to 176
-            visual.layoutParams = LinearLayout.LayoutParams(dp(size.first), dp(size.second))
+            visual.layoutParams = LinearLayout.LayoutParams(dp(size.first), dp(size.second)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
             play.visibility = if (video) View.VISIBLE else View.GONE
-            preview.background = round(if (video) 0xff29323b.toInt() else subtle, if (a?.roundVideo == true) size.first else 10)
+            preview.background = if (a?.kind == MediaKind.STICKER && bare) null else
+                round(if (video) 0xff29323b.toInt() else subtle, if (a?.roundVideo == true) size.first else 10)
             audioPlay.visibility = if (audio) View.VISIBLE else View.GONE
             audioPlay.setOnLongClickListener(menu)
             info.setOnLongClickListener(menu)
@@ -2051,20 +2226,27 @@ class MainActivity : Activity() {
                     else if (!a.downloading) client.download(a.fileId)
                 }
             }
-            val content = m.bubbleContent()
-            body.visibility = if (content.text.isEmpty()) View.GONE else View.VISIBLE
-            body.bindLinks(content) { client.openMention(chatId, it) }
+            val above = m.captionAbove && visual.visibility == View.VISIBLE
+            if ((box.indexOfChild(body) < box.indexOfChild(visual)) != above) {
+                box.removeView(body)
+                box.addView(body, if (above) box.indexOfChild(visual) else box.childCount)
+            }
+            body.maxWidth = if (video && !joinedTop && !joinedBottom) dp(size.first) else Int.MAX_VALUE
+            body.visibility = if (content.text.isBlank()) View.GONE else View.VISIBLE
+            body.bindLinks(content) { if (it.isTag) searchTag(it.url) else client.openMention(chatId, it) }
             stamp.text = if (timestamps) {
                 (DateFormat.format("HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
             } else m.status
-            stamp.visibility = if (stamp.text.isBlank()) View.GONE else View.VISIBLE
-            val textEnd = body.visibility == View.VISIBLE
+            stamp.visibility = if (stamp.text.isBlank() || (joinedBottom && m.status.isBlank())) View.GONE else View.VISIBLE
+            val textEnd = !above && body.visibility == View.VISIBLE
             val reserve = if (stamp.visibility == View.VISIBLE) {
                 stamp.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
                 stamp.measuredWidth + dp(4)
             } else 0
-            body.setPadding(0, 0, if (textEnd) reserve else 0, 0)
-            media.setPadding(if (audio) dp(7) else 0, 0, if (!textEnd) reserve else 0, 0)
+            val caption = textEnd && a != null
+            body.setPadding(0, if (caption) dp(4) else 0, if (textEnd && !caption) reserve else 0,
+                if (caption && reserve > 0) stamp.measuredHeight + dp(3) else if (above) dp(4) else 0)
+            media.setPadding(if (audio) dp(7) else 0, 0, if (!textEnd && !above) reserve + dp(5) else 0, 0)
         }
     }
 

@@ -164,7 +164,8 @@ internal class Timeline {
             raw.optBoolean("is_outgoing") && content.type == "messageText",
             raw.optJSONObject("reply_to")?.optLong("message_id") ?: 0,
             if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
-            if (concealed) emptyList() else content.messageLinks(text))
+            if (concealed) emptyList() else content.messageLinks(text),
+            raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"))
     }
 
     fun upsert(screen: Screen, raw: JSONObject, oldId: Long = 0): Screen {
@@ -215,6 +216,7 @@ internal class Timeline {
                 val text = content.body()
                 return screen.copy(messages = screen.messages.map {
                     if (it.id == event.getLong("message_id")) it.copy(text = text, links = content.messageLinks(text),
+                        captionAbove = content.optBoolean("show_caption_above_media"),
                         attachment = if (it.shareable) content.attachment() else null) else it
                 })
             } else return screen

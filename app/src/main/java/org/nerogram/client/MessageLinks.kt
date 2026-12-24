@@ -18,6 +18,10 @@ import kotlin.math.abs
 internal val publicHandle = Regex("@[a-zA-Z][a-zA-Z0-9_]{0,31}")
 private val bareMention = Regex("(?<![a-zA-Z0-9_@./+%-])" + publicHandle.pattern + "(?![a-zA-Z0-9_])")
 
+private val hashtag = Regex("""#[\p{L}\p{M}\p{N}_]+""")
+private val bareTag = Regex("""(?<![\p{L}\p{M}\p{N}_/#])""" + hashtag.pattern)
+internal val MessageLink.isTag get() = !hidden && userId == 0L && hashtag.matches(url)
+
 private val webLink = Regex(
     """(?<![\w.@:/+-])(?:https?://|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b)[^\s<>"“”‘’，。！？；、（）]*""",
     RegexOption.IGNORE_CASE
@@ -56,13 +60,21 @@ internal fun JSONObject.messageLinks(body: String): List<MessageLink> {
         val kind = entity.optJSONObject("type") ?: continue
         val hidden = kind.type == "textEntityTypeTextUrl"
         val mention = kind.type == "textEntityTypeMention" || kind.type == "textEntityTypeMentionName"
-        if (!hidden && !mention && kind.type != "textEntityTypeUrl") continue
+        val tag = kind.type == "textEntityTypeHashtag"
+        if (!hidden && !mention && !tag && kind.type !in listOf("textEntityTypeUrl", "textEntityTypeCode", "textEntityTypePre", "textEntityTypePreCode")) continue
         // TDLib and Kotlin both count UTF-16 code units.
         val start = entity.optString("offset").toIntOrNull() ?: continue
         val length = entity.optString("length").toIntOrNull() ?: continue
         if (start !in text.indices || length !in 1..(text.length - start)) continue
         val end = start + length
         if (text[start].isLowSurrogate() || text[end - 1].isHighSurrogate()) continue
+        if (tag || kind.type in listOf("textEntityTypeCode", "textEntityTypePre", "textEntityTypePreCode")) {
+            if ((start until end).any { reserved[it] }) continue
+            reserved.fill(true, start, end)
+            val value = text.substring(start, end)
+            if (tag && hashtag.matches(value)) links.add(MessageLink(base + start, base + end, value))
+            continue
+        }
         if (mention) {
             if ((start until end).any { reserved[it] }) continue
             reserved.fill(true, start, end)
@@ -81,6 +93,10 @@ internal fun JSONObject.messageLinks(body: String): List<MessageLink> {
         val start = match.range.first
         add(start, start + raw.length, raw, false)
     }
+    for (match in bareTag.findAll(text)) {
+        if (match.range.none { reserved[it] }) links.add(MessageLink(base + match.range.first,
+            base + match.range.last + 1, match.value))
+    }
     for (match in bareMention.findAll(text)) {
         if (match.range.none { reserved[it] }) links.add(MessageLink(base + match.range.first,
             base + match.range.last + 1, match.value))
@@ -94,7 +110,7 @@ private class WebSpan(private val link: MessageLink, private val mention: (Messa
         val context = view.context
         fun open() {
             if ((view.text as? Spanned)?.getSpanStart(this) != link.start) return
-            if (link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
+            if (link.isTag || link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE)
             runCatching { context.startActivity(intent) }.onFailure {
                 Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
@@ -123,6 +139,9 @@ private fun TextView.linkAt(event: MotionEvent): WebSpan? {
     }
 }
 
+// Apply after bubbleContent strips the synthetic chat-list preview header.
+internal fun Message.isBareAttachment() = attachment != null && text.isBlank()
+
 internal fun Message.bubbleContent(): Message {
     if (attachment == null) return this
     val header = text.substringBefore('\n')
@@ -145,7 +164,7 @@ internal fun TextView.bindLinks(m: Message, mention: (MessageLink) -> Unit) {
     val styled = SpannableString(m.text)
     for (link in m.links) {
         if (link.start < 0 || link.end <= link.start || link.end > styled.length) continue
-        if (link.userId <= 0 && !publicHandle.matches(link.url) && webUrl(link.url) != link.url) continue
+        if (!link.isTag && link.userId <= 0 && !publicHandle.matches(link.url) && webUrl(link.url) != link.url) continue
         styled.setSpan(WebSpan(link, mention), link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     text = styled

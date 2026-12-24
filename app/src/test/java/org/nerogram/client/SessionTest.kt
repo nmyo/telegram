@@ -110,6 +110,31 @@ class SessionTest {
         assertEquals(240 to 240, item.copy(roundVideo = true).videoSize(400, false))
     }
 
+    @Test fun attachmentFrameDependsOnRealCaptionNotPreviewOrFileName() {
+        val file = Timeline().message(msg(1).put("can_be_saved", true).put("content",
+            td("messageDocument", "document" to td("document", "file_name" to "report.pdf",
+                "document" to td("file", "id" to 7)))))
+        assertTrue(file.bubbleContent().isBareAttachment())
+        assertTrue(file.copy(text = file.text + "\n  ").bubbleContent().isBareAttachment())
+        assertFalse(file.copy(text = file.text + "\n说明").bubbleContent().isBareAttachment())
+        assertFalse(file.copy(text = "", attachment = null).isBareAttachment())
+    }
+
+    @Test fun videoCaptionAndAlbumFollowTelegramMetadataOnly() {
+        fun video(id: Long, album: String) = Timeline().message(msg(id).put("can_be_saved", true)
+            .put("media_album_id", album).put("content", td("messageVideo", "show_caption_above_media" to true,
+                "video" to td("video", "video" to td("file", "id" to 5)),
+                "caption" to td("formattedText", "text" to "第 1 行\n第 2 行"))))
+        val album = "9223372036854775806"
+        val first = video(1, album)
+        assertTrue(first.captionAbove)
+        assertEquals("第 1 行\n第 2 行", first.bubbleContent().text)
+        assertTrue(first.sameAlbum(video(2, album)))
+        assertFalse(first.sameAlbum(video(3, "7")))
+        assertFalse(video(4, "0").sameAlbum(video(5, "0")))
+        assertFalse(first.sameAlbum(Timeline().message(msg(6))))
+    }
+
     @Test fun videoNotesAnimationsAndVoicePlayback() {
         val file = td("file", "id" to 5)
         val video = td("messageVideoNote", "video_note" to td("videoNote", "video" to file))
@@ -327,6 +352,44 @@ class SessionTest {
         assertEquals("closeChat", wire.last().type)
     }
 
+    @Test fun onlyConfirmedLeaveReturnsToChats() {
+        auth("Ready")
+        client.showPanel(Panel.SEARCH)
+        val group = Chat(-10, "group", "", 0, 0, ChatKind.GROUP)
+        client.open(group)
+        client.membership(-10, false)
+        reply(wire.last(), td("error", "code" to 400, "message" to "FAILED"))
+        assertEquals(-10L, client.screen.selected?.id)
+        client.membership(-10, false)
+        val late = wire.last()
+        client.back(); client.open(group)
+        reply(late, td("ok"))
+        assertEquals(-10L, client.screen.selected?.id)
+        client.membership(-10, false)
+        reply(wire.last(), td("ok"))
+        assertNull(client.screen.selected)
+        assertEquals(Panel.CHATS, client.screen.panel)
+    }
+
+    @Test fun photoCaptionKeepsLongTextLinkAndExactTags() {
+        val title = "完整的可点击文字".repeat(40)
+        val text = "😀$title\n#旅行 #旅行日记 https://example.org/#fragment"
+        val entities = JSONArray().put(td("textEntity", "offset" to 2, "length" to title.length,
+            "type" to td("textEntityTypeTextUrl", "url" to "https://example.org/")))
+            .put(td("textEntity", "offset" to text.indexOf('#'), "length" to 3, "type" to td("textEntityTypeHashtag")))
+        val content = td("messagePhoto", "caption" to td("formattedText", "text" to text, "entities" to entities))
+        val m = Timeline().message(msg(1).put("content", content)).copy(attachment = Attachment(1, MediaKind.PHOTO, ""))
+        val body = m.bubbleContent()
+        assertEquals(text, body.text)
+        assertEquals(title, body.links.first().let { body.text.substring(it.start, it.end) })
+        assertEquals(listOf("#旅行", "#旅行日记"), body.links.filter { it.isTag }.map { it.url })
+        assertTrue(SharedTab.ALL.accepts(m, "#旅行"))
+        assertFalse(SharedTab.ALL.accepts(m, "#旅"))
+        assertTrue(SharedTab.LINKS.accepts(m, "example.org"))
+        assertTrue(SharedTab.MEDIA.accepts(m, ""))
+        assertFalse(SharedTab.FILES.accepts(m, ""))
+    }
+
     @Test fun channelMembershipAndPinNeverRevokeMessages() {
         auth("Ready")
         client.receive(td("updateNewChat", "chat" to td("chat", "id" to -10, "title" to "channel",
@@ -339,6 +402,8 @@ class SessionTest {
         client.receive(td("updateNewMessage", "message" to msg(5, -10)))
         client.delete(-10, 5); assertEquals("joinChat", wire.last().type)
         client.membership(-10, false); assertEquals("leaveChat", wire.last().type)
+        reply(wire.last(), td("ok")); assertNull(client.screen.selected)
+        assertEquals(Panel.CHATS, client.screen.panel)
     }
 
     @Test fun slotSwitchClosesWithoutLogoutAndDiscardsPendingData() {

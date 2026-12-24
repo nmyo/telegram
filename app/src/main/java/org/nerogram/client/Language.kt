@@ -11,6 +11,15 @@ internal fun Context.ui(text: String): String {
     }
     if (!english) return text
     return when (text) {
+        "共享媒体" -> "Media"
+        "文件" -> "Files"
+        "链接" -> "Links"
+        "搜索已加载消息" -> "Search loaded messages"
+        "加载更早的消息" -> "Load earlier messages"
+        "分享链接" -> "Share link"
+        "订阅者" -> "subscribers"
+        "成员" -> "members"
+        "没有匹配的消息" -> "No matching messages"
         "回到最新消息" -> "Jump to latest message"
         "缓存上限" -> "Cache limit"
         "不限制" -> "Unlimited"
