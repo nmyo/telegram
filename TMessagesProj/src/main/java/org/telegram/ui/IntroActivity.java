@@ -152,7 +152,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public View createView(Context context) {
-        titles[0] = "Nmyo";
+        titles[0] = "nerogram";
         messages[0] = "Unofficial client using the Telegram API.\nNot affiliated with Telegram.";
 
 

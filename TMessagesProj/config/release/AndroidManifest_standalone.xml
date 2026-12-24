@@ -36,7 +36,7 @@
     <application
         android:icon="@drawable/nmyo_launcher"
         android:roundIcon="@drawable/nmyo_launcher"
-        android:label="Nmyo"
+        android:label="nerogram"
         android:theme="@style/Theme.TMessages.Start"
         android:hardwareAccelerated="true"
         android:largeHeap="true"

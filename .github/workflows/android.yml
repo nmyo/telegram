@@ -162,7 +162,7 @@ jobs:
     needs: build
     concurrency: android-release-publish
     env:
-      RELEASE_TAG: nmyo-v${{ needs.build.outputs.version }}
+      RELEASE_TAG: nerogram-v${{ needs.build.outputs.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -196,17 +196,17 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 "${apks[0]}" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias release \
             --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_STORE_PASSWORD \
-            --out Nmyo-arm64.apk "$RUNNER_TEMP/aligned.apk"
+            --out nerogram.apk "$RUNNER_TEMP/aligned.apk"
           unset SIGNING_STORE_PASSWORD
-          "$tools/apksigner" verify --verbose --print-certs Nmyo-arm64.apk | tee "$RUNNER_TEMP/verify.txt"
+          "$tools/apksigner" verify --verbose --print-certs nerogram.apk | tee "$RUNNER_TEMP/verify.txt"
           grep -Fxi 'Signer #1 certificate SHA-256 digest: f7e819d49a81da71032a31913d04a7738ec398c2d1e4cb7ea81b15b5a9953a30' "$RUNNER_TEMP/verify.txt"
-          sha256sum Nmyo-arm64.apk > Nmyo-arm64.apk.sha256
+          sha256sum nerogram.apk > nerogram.apk.sha256
 
       - name: Publish verified APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --check Nmyo-arm64.apk.sha256
-          gh release create "$RELEASE_TAG" Nmyo-arm64.apk Nmyo-arm64.apk.sha256 \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Nmyo $RELEASE_TAG" \
+          sha256sum --check nerogram.apk.sha256
+          gh release create "$RELEASE_TAG" nerogram.apk nerogram.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
             --notes "Unofficial ARM64 Android client using the Telegram API. Not affiliated with Telegram. Source and build instructions: https://github.com/$GITHUB_REPOSITORY/tree/$RELEASE_TAG (see PERSONAL-ANDROID.md and LICENSE)."
