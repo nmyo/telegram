@@ -4,8 +4,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.replaceSingleTag;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
-import static org.telegram.ui.PremiumPreviewFragment.applyNewSpan;
-import static org.telegram.ui.PremiumPreviewFragment.applyNewSpanTimed;
 import static org.telegram.ui.Stars.StarGiftSheet.replaceUnderstood;
 
 import android.animation.Animator;
@@ -82,6 +80,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SharedPrefsHelper;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
+import org.telegram.ui.Cells.MaterialSettingsRow;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Wallet.GramWallet;
 import org.telegram.ui.Wallet.WalletActivity;
@@ -1229,110 +1228,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         return super.onBackPressed(invoked);
     }
 
-    public static class SettingCell extends LinearLayout implements Theme.Colorable {
-
-        private final Theme.ResourcesProvider resourcesProvider;
-        private final Background iconBackground;
-        private final FrameLayout iconLayout;
-        private final ImageView iconView;
-        private final LinearLayout textLayout;
-        private final TextView titleView;
-        private final TextView subtitleView;
-        private final TextView valueView;
-        private final boolean mini;
-        private boolean hasBackground = true;
-
-        public SettingCell(Context context, Theme.ResourcesProvider resourcesProvider) {
-            this(context, resourcesProvider, false);
-        }
-
-        public SettingCell(Context context, Theme.ResourcesProvider resourcesProvider, boolean mini) {
-            super(context);
-
-            this.resourcesProvider = resourcesProvider;
-            this.mini = mini;
-            setOrientation(HORIZONTAL);
-
-            iconLayout = new FrameLayout(context);
-            iconLayout.setBackground(iconBackground = new Background());
-
-            iconView = new ImageView(context);
-            iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iconLayout.addView(iconView, LayoutHelper.createFrame(24, 24, Gravity.CENTER));
-
-            textLayout = new LinearLayout(context);
-            textLayout.setOrientation(VERTICAL);
-
-            titleView = new TextView(context);
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-            textLayout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 0));
-
-            subtitleView = new TextView(context);
-            subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-            textLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 0));
-
-            valueView = new TextView(context);
-            valueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-            if (LocaleController.isRTL) {
-                addView(valueView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 20, 0, 0, 0));
-                addView(textLayout, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL, 20, 0, mini ? 12 : 18, 0));
-                addView(iconLayout, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL | Gravity.RIGHT, 0, 0, mini ? 9 : 18, 0));
-            } else {
-                addView(iconLayout, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL | Gravity.LEFT, mini ? 9 : 18, 0, 0, 0));
-                addView(textLayout, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL,  mini ? 12 : 18, 0, 20, 0));
-                addView(valueView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 0, 0, 20, 0));
-            }
-            updateColors();
-        }
-
-        @Override
-        public void updateColors() {
-            titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
-            subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
-            valueView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
-            iconBackground.setDrawBorder(hasBackground && (resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark()));
-        }
-        @Override
-        public void addColorKeys(HashSet<Integer> colors) {
-            colors.add(Theme.key_windowBackgroundWhiteBlackText);
-            colors.add(Theme.key_windowBackgroundWhiteGrayText);
-            colors.add(Theme.key_windowBackgroundWhiteBlueText);
-        }
-
-        private boolean twoLines;
-
-        public void set(
-            int iconColorTop, int iconColorBottom, int icon,
-            CharSequence title,
-            CharSequence subtitle,
-            CharSequence value
-        ) {
-            hasBackground = iconColorTop != 0 || iconColorBottom != 0;
-            iconLayout.setVisibility(icon != 0 ? View.VISIBLE : View.GONE);
-            titleView.setTranslationX(icon == 0 ? dp(2) : 0);
-            subtitleView.setTranslationX(icon == 0 ? dp(2) : 0);
-
-            iconBackground.setColor(iconColorTop, iconColorBottom);
-            iconView.setImageResource(icon);
-            titleView.setText(title);
-            subtitleView.setVisibility((twoLines = !TextUtils.isEmpty(subtitle)) ? View.VISIBLE : View.GONE);
-            subtitleView.setText(subtitle);
-            setValue(value);
-            updateColors();
-        }
-
-        public void setValue(CharSequence value) {
-            valueView.setVisibility(!TextUtils.isEmpty(value) ? View.VISIBLE : View.GONE);
-            valueView.setText(value);
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(
-                MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(dp(mini ? 44 : twoLines ? 60 : 50), MeasureSpec.EXACTLY)
-            );
-        }
+    public static class SettingCell {
 
         public static class Background extends Drawable {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1384,24 +1280,18 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             }
         }
 
-        public static class Factory extends UItem.UItemFactory<SettingCell> {
+        public static class Factory extends UItem.UItemFactory<MaterialSettingsRow> {
             static { setup(new Factory()); }
 
             @Override
-            public SettingCell createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
-                return new SettingCell(context, resourcesProvider);
+            public MaterialSettingsRow createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
+                return new MaterialSettingsRow(context, resourcesProvider);
             }
 
             @Override
             public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
-                int iconColorTop    = (int) item.longValue;
-                int iconColorBottom = (int) (item.longValue >>> 32);
-                ((SettingCell) view).set(
-                    iconColorTop, iconColorBottom, item.iconResId,
-                    item.text,
-                    item.subtext,
-                    item.textValue
-                );
+                // A zero color pair marks artwork (such as the wallet) that keeps its own colors.
+                ((MaterialSettingsRow) view).bind(item.iconResId, item.longValue != 0L, item.text, item.subtext, item.textValue);
             }
 
             public static UItem of(int id, int iconColorTop, int iconColorBottom, int icon, CharSequence title) {
