@@ -138,7 +138,7 @@ import org.telegram.ui.BasePermissionsActivity;
 import org.telegram.ui.Business.ChatAttachAlertQuickRepliesLayout;
 import org.telegram.ui.Business.QuickRepliesController;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
+
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
@@ -168,7 +168,7 @@ import org.telegram.ui.PaymentFormActivity;
 import org.telegram.ui.PhotoPickerActivity;
 import org.telegram.ui.PhotoPickerSearchActivity;
 import org.telegram.ui.PhotoViewer;
-import org.telegram.ui.PremiumPreviewFragment;
+
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
 import org.telegram.ui.Stars.MessageSuggestionOfferSheet;
@@ -251,8 +251,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     public boolean isPollAttach;
     private int pollAllowedLayouts;
     public Utilities.Callback2<String, TLRPC.InputDocument> customStickerHandler;
-    private int currentLimit;
-    private int codepointCount;
+    private final CaptionCounter captionCounter = new CaptionCounter();
 
     public boolean canOpenPreview = false;
     private boolean isSoundPicker = false;
@@ -1568,7 +1567,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     private final boolean forceDarkTheme;
     private final boolean showingFromDialog;
 
-    protected boolean captionLimitBulletinShown = false;
 
     private abstract static class AttachButtonBase extends FrameLayout {
         protected GlassTabView glassTabView;
@@ -3059,7 +3057,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         aiButton.setScaleX(0.6f);
         aiButton.setScaleY(0.6f);
 
-        currentLimit = MessagesController.getInstance(UserConfig.selectedAccount).getCaptionMaxLengthLimit();
+        captionCounter.setLimit(MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit());
 
         commentTextView = new EditTextEmoji(context, sizeNotifierFrameLayout, null, EditTextEmoji.STYLE_DIALOG, true, resourcesProvider) {
 
@@ -3222,45 +3220,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     Emoji.replaceEmoji(editable, commentTextView.getEditText().getPaint().getFontMetricsInt(), false);
                     processChange = false;
                 }
-                int beforeLimit;
-                codepointCount = Character.codePointCount(editable, 0, editable.length());
-                animatorCaptionNotEmpty.setValue(codepointCount > 0, true);
-                boolean sendButtonEnabledLocal = true;
-                if (currentLimit > 0 && (beforeLimit = currentLimit - codepointCount) <= 100) {
-                    if (beforeLimit < -9999) {
-                        beforeLimit = -9999;
-                    }
-                    captionLimitView.setText(LocaleController.formatNumber(beforeLimit, ','), captionLimitView.getVisibility() == View.VISIBLE);
-                    if (captionLimitView.getVisibility() != View.VISIBLE) {
-                        captionLimitView.setVisibility(View.VISIBLE);
-                        captionLimitView.setAlpha(0);
-                        captionLimitView.setScaleX(0.5f);
-                        captionLimitView.setScaleY(0.5f);
-                    }
-                    captionLimitView.animate().setListener(null).cancel();
-                    captionLimitView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(100).start();
-                    if (beforeLimit < 0) {
-                        sendButtonEnabledLocal = false;
-                        ThemeBind.textColor(captionLimitView, Theme.key_text_RedRegular, ChatAttachAlert.this.resourcesProvider);
-                    } else {
-                        ThemeBind.textColor(captionLimitView, Theme.key_windowBackgroundWhiteGrayText, ChatAttachAlert.this.resourcesProvider);
-                    }
-                    topCaptionLimitView.setText(LocaleController.formatNumber(beforeLimit, ','), false);
-                    topCaptionLimitView.setAlpha(1.0f);
-                } else {
-                    captionLimitView.animate().alpha(0).scaleX(0.5f).scaleY(0.5f).setDuration(100).setListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            captionLimitView.setVisibility(View.GONE);
-                        }
-                    });
-                    topCaptionLimitView.setAlpha(0.0f);
-                }
-
-                if (sendButtonEnabled != sendButtonEnabledLocal) {
-                    sendButtonEnabled = sendButtonEnabledLocal;
-                    writeButton.invalidate();
-                }
+                updateCaptionCounter(editable, captionLimitView, topCaptionLimitView);
 
                 if (!captionAbove) {
                     showAiButton(commentTextView.getEditText().getLineCount() > 2 && !TextUtils.isEmpty(commentTextView.getText().toString().trim()));
@@ -3379,50 +3339,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     Emoji.replaceEmoji(editable, topCommentTextView.getEditText().getPaint().getFontMetricsInt(), false);
                     processChange = false;
                 }
-                int beforeLimit;
-                codepointCount = Character.codePointCount(editable, 0, editable.length());
-                animatorCaptionNotEmpty.setValue(codepointCount > 0, true);
-                boolean sendButtonEnabledLocal = true;
-                if (currentLimit > 0 && (beforeLimit = currentLimit - codepointCount) <= 100) {
-                    if (beforeLimit < -9999) {
-                        beforeLimit = -9999;
-                    }
-                    topCaptionLimitView.setText(LocaleController.formatNumber(beforeLimit, ','), topCaptionLimitView.getVisibility() == View.VISIBLE);
-                    if (topCaptionLimitView.getVisibility() != View.VISIBLE) {
-                        topCaptionLimitView.setVisibility(View.VISIBLE);
-                        topCaptionLimitView.setAlpha(0);
-                        topCaptionLimitView.setScaleX(0.5f);
-                        topCaptionLimitView.setScaleY(0.5f);
-                    }
-                    topCaptionLimitView.animate().setListener(null).cancel();
-                    topCaptionLimitView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(100).start();
-                    if (beforeLimit < 0) {
-                        sendButtonEnabledLocal = false;
-                        ThemeBind.textColor(topCaptionLimitView, Theme.key_text_RedRegular, ChatAttachAlert.this.resourcesProvider);
-                    } else {
-                        ThemeBind.textColor(topCaptionLimitView, Theme.key_windowBackgroundWhiteGrayText, ChatAttachAlert.this.resourcesProvider);
-                    }
-                    captionLimitView.setText(LocaleController.formatNumber(beforeLimit, ','), false);
-                    captionLimitView.setAlpha(1.0f);
-                } else {
-                    topCaptionLimitView.animate().alpha(0).scaleX(0.5f).scaleY(0.5f).setDuration(100).setListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            topCaptionLimitView.setVisibility(View.GONE);
-                        }
-                    });
-                    captionLimitView.setAlpha(0.0f);
-                }
-
-                if (sendButtonEnabled != sendButtonEnabledLocal) {
-                    sendButtonEnabled = sendButtonEnabledLocal;
-                    writeButton.invalidate();
-                }
-
-                if (!captionLimitBulletinShown && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !UserConfig.getInstance(currentAccount).isPremium() && codepointCount > MessagesController.getInstance(currentAccount).config.captionLengthLimitDefault.get() && codepointCount < MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get()) {
-                    captionLimitBulletinShown = true;
-                    showCaptionLimitBulletin(parentFragment);
-                }
+                updateCaptionCounter(editable, topCaptionLimitView, captionLimitView);
 
                 if (captionAbove) {
                     showAiButton(topCommentTextView.getEditText().getLineCount() > 2 && !TextUtils.isEmpty(topCommentTextView.getText().toString().trim()));
@@ -3559,7 +3476,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             onWriteButtonPressed();
         });
         writeButton.setOnLongClickListener(view -> {
-            if ((dialogId == 0 && !(baseFragment instanceof ChatActivity)) || currentLimit - codepointCount < 0 || animatorEphemeralMessageVisibility.getValue()) {
+            if ((dialogId == 0 && !(baseFragment instanceof ChatActivity)) || captionCounter.isOverLimit() || animatorEphemeralMessageVisibility.getValue()) {
                 return false;
             }
             ChatActivity chatActivity = null;
@@ -3594,15 +3511,13 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             messageSendPreview.setSendButton(writeButton, false, v -> {
                 final long effectId = messageSendPreview != null ? messageSendPreview.getSelectedEffect() : 0;
                 writeButton.setEffect(ChatAttachAlert.this.effectId = effectId);
-                if (currentLimit - codepointCount < 0) {
+                if (captionCounter.isOverLimit()) {
                     AndroidUtilities.shakeView(captionLimitView);
                     AndroidUtilities.shakeView(topCaptionLimitView);
                     try {
                         writeButton.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                     } catch (Exception ignored) {}
-                    if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get() > codepointCount) {
-                        showCaptionLimitBulletin(parentFragment);
-                    }
+                    showCaptionLimitBulletin();
                     if (messageSendPreview != null) {
                         messageSendPreview.dismiss(false);
                         messageSendPreview = null;
@@ -4223,16 +4138,14 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             }
         }
 
-        if (currentLimit - codepointCount < 0) {
+        if (captionCounter.isOverLimit()) {
             AndroidUtilities.shakeView(captionLimitView);
             AndroidUtilities.shakeView(topCaptionLimitView);
             try {
                 writeButton.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
             } catch (Exception ignored) {}
 
-            if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get() > codepointCount) {
-                showCaptionLimitBulletin(baseFragment);
-            }
+            showCaptionLimitBulletin();
             return;
         }
         if (editingMessageObject == null && baseFragment instanceof ChatActivity && ((ChatActivity) baseFragment).isInScheduleMode()) {
@@ -4285,18 +4198,34 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
     // External pickers keep the text being edited as the caption, without this sheet's send-time limit check
     public boolean checkEditingCaptionLimit() {
-        if (editingMessageObject == null || currentLimit - codepointCount >= 0) {
+        if (editingMessageObject == null || !captionCounter.isOverLimit()) {
             return true;
         }
         BulletinFactory.of(sizeNotifierFrameLayout, resourcesProvider).createErrorBulletin(getString(R.string.TooLongError), resourcesProvider).show();
         return false;
     }
 
-    private void showCaptionLimitBulletin(BaseFragment parentFragment) {
-        if (!(parentFragment instanceof ChatActivity) || !ChatObject.isChannelAndNotMegaGroup(((ChatActivity) parentFragment).getCurrentChat())) {
-            return;
+    private void updateCaptionCounter(CharSequence text, AnimatedTextView active, AnimatedTextView mirror) {
+        captionCounter.update(text, captionCounter.getLimit());
+        animatorCaptionNotEmpty.setValue(captionCounter.getCount() > 0, true);
+        if (captionCounter.shouldShow()) {
+            String value = LocaleController.formatNumber(captionCounter.getDisplayValue(), ',');
+            active.setText(value, active.getVisibility() == View.VISIBLE);
+            mirror.setText(value, false);
+            int color = captionCounter.isOverLimit() ? Theme.key_text_RedRegular : Theme.key_windowBackgroundWhiteGrayText;
+            ThemeBind.textColor(active, color, resourcesProvider);
+            ThemeBind.textColor(mirror, color, resourcesProvider);
         }
+        captionCounter.updateVisibility(active);
+        mirror.setAlpha(captionCounter.shouldShow() ? 1f : 0f);
+        boolean enabled = !captionCounter.isOverLimit();
+        if (sendButtonEnabled != enabled) {
+            sendButtonEnabled = enabled;
+            writeButton.invalidate();
+        }
+    }
 
+    private void showCaptionLimitBulletin() {
         BulletinFactory.of(sizeNotifierFrameLayout, resourcesProvider).createCaptionLimitBulletin().show();
     }
 
@@ -4552,8 +4481,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             return;
         }
         if (layout == todoLayout && !UserConfig.getInstance(currentAccount).isPremium()) {
-            if (!BuildVars.TELEGRAM_PREMIUM_ENABLED) return;
-            new PremiumFeatureBottomSheet(baseFragment, PremiumPreviewFragment.PREMIUM_FEATURE_TODO, false).show();
+            BulletinFactory.of(sizeNotifierFrameLayout, resourcesProvider).createErrorBulletin(getString(R.string.DialogNotAvailable)).show();
             return;
         }
 
@@ -6739,7 +6667,12 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 buttonsAdapter.notifyDataSetChanged();
             }
         } else if (id == NotificationCenter.currentUserPremiumStatusChanged) {
-            currentLimit = MessagesController.getInstance(UserConfig.selectedAccount).getCaptionMaxLengthLimit();
+            captionCounter.setLimit(MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit());
+            if (getCommentView() == topCommentTextView) {
+                updateCaptionCounter(topCommentTextView.getText(), topCaptionLimitView, captionLimitView);
+            } else {
+                updateCaptionCounter(commentTextView.getText(), captionLimitView, topCaptionLimitView);
+            }
         }
     }
 
@@ -7759,7 +7692,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         // 5. prompts and the rest
         confirmationAlertShown = false;
         allowPassConfirmationAlert = false;
-        captionLimitBulletinShown = false;
 
         if (currentAttachLayout == photoLayout && !reshowCurrentOnInit) {
             // init() keeps the gallery as it is: the header is written from its spec here, from the values above
@@ -8968,7 +8900,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         if (baseFragment != null) {
             AndroidUtilities.setLightStatusBar(this, baseFragment.isLightStatusBar());
         }
-        captionLimitBulletinShown = false;
         super.dismiss();
         allowPassConfirmationAlert = false;
     }

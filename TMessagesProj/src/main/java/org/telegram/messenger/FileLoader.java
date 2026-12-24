@@ -1901,12 +1901,13 @@ public class FileLoader extends BaseController {
         filePathDatabase.clear();
     }
 
+    public static long getMaxUploadSize(int currentAccount) {
+        return AccountInstance.getInstance(currentAccount).getUserConfig().isPremium()
+                ? DEFAULT_MAX_FILE_SIZE_PREMIUM : DEFAULT_MAX_FILE_SIZE;
+    }
+
     public static boolean checkUploadFileSize(int currentAccount, long length) {
-        boolean premium = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium();
-        if (length < DEFAULT_MAX_FILE_SIZE || (length < DEFAULT_MAX_FILE_SIZE_PREMIUM && premium)) {
-            return true;
-        }
-        return false;
+        return length < getMaxUploadSize(currentAccount);
     }
 
     private static class LoadOperationUIObject {

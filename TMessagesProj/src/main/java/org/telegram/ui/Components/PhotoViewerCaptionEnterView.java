@@ -11,10 +11,9 @@ package org.telegram.ui.Components;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
-import android.app.Activity;
-import android.app.Dialog;
+
 import android.content.Context;
-import android.content.ContextWrapper;
+
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -54,24 +53,23 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
-import org.telegram.ui.ActionBar.BaseFragment;
+
 import org.telegram.ui.ActionBar.FloatingToolbar;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
-import org.telegram.ui.LaunchActivity;
+
 import org.telegram.ui.PhotoViewer;
-import org.telegram.ui.PremiumPreviewFragment;
+
 
 public class PhotoViewerCaptionEnterView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, SizeNotifierFrameLayout.SizeNotifierFrameLayoutDelegate {
 
     private final ImageView doneButton;
 
     public int getCaptionLimitOffset() {
-        return MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit() - codePointCount;
+        return MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit() - captionCounter.getCount();
     }
 
     public int getCodePointCount() {
-        return codePointCount;
+        return captionCounter.getCount();
     }
 
     public interface PhotoViewerCaptionEnterViewDelegate {
@@ -111,7 +109,7 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
     private boolean innerTextChange;
     private boolean popupAnimating;
 
-    private int codePointCount;
+    private final CaptionCounter captionCounter = new CaptionCounter();
 
     private PhotoViewerCaptionEnterViewDelegate delegate;
 
@@ -266,7 +264,7 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
         });
         messageEditText.addTextChangedListener(new TextWatcher() {
             boolean processChange = false;
-            boolean heightShouldBeChanged;
+
 
             @Override
             public void beforeTextChanged(CharSequence charSequence, int i, int i2, int i3) {
@@ -275,13 +273,12 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
             @Override
             public void onTextChanged(CharSequence charSequence, int start, int before, int count) {
                 if (lineCount != messageEditText.getLineCount()) {
-                    heightShouldBeChanged = (messageEditText.getLineCount() >= 4) != (lineCount >= 4);
+
                     if (!isInitLineCount && messageEditText.getMeasuredWidth() > 0) {
                         onLineCountChanged(lineCount, messageEditText.getLineCount());
                     }
                     lineCount = messageEditText.getLineCount();
-                } else {
-                    heightShouldBeChanged = false;
+
                 }
 
                 if (innerTextChange) {
@@ -316,36 +313,13 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
                     }
                 }
 
-                int beforeLimit;
-                codePointCount = Character.codePointCount(editable, 0, editable.length());
-                boolean sendButtonEnabledLocal = true;
-                if (MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit() > 0 && (beforeLimit = MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit() - codePointCount) <= 100) {
-                    if (beforeLimit < -9999) {
-                        beforeLimit = -9999;
-                    }
-                    captionLimitView.setNumber(beforeLimit, captionLimitView.getVisibility() == View.VISIBLE);
-                    if (captionLimitView.getVisibility() != View.VISIBLE) {
-                        captionLimitView.setVisibility(View.VISIBLE);
-                        captionLimitView.setAlpha(0);
-                        captionLimitView.setScaleX(0.5f);
-                        captionLimitView.setScaleY(0.5f);
-                    }
-                    captionLimitView.animate().setListener(null).cancel();
-                    captionLimitView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(100).start();
-                    if (beforeLimit < 0) {
-                        sendButtonEnabledLocal = false;
-                        captionLimitView.setTextColor(0xffEC7777);
-                    } else {
-                        captionLimitView.setTextColor(0xffffffff);
-                    }
-                } else {
-                    captionLimitView.animate().alpha(0).scaleX(0.5f).scaleY(0.5f).setDuration(100).setListener(new AnimatorListenerAdapter() {
-                        @Override
-                        public void onAnimationEnd(Animator animation) {
-                            captionLimitView.setVisibility(View.GONE);
-                        }
-                    });
+                captionCounter.update(editable, MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit());
+                if (captionCounter.shouldShow()) {
+                    captionLimitView.setNumber(captionCounter.getDisplayValue(), captionLimitView.getVisibility() == View.VISIBLE);
+                    captionLimitView.setTextColor(captionCounter.isOverLimit() ? 0xffEC7777 : 0xffffffff);
                 }
+                captionCounter.updateVisibility(captionLimitView);
+                boolean sendButtonEnabledLocal = !captionCounter.isOverLimit();
                 if (sendButtonEnabled != sendButtonEnabledLocal) {
                     sendButtonEnabled = sendButtonEnabledLocal;
                     if (sendButtonColorAnimator != null) {
@@ -362,14 +336,6 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
                     sendButtonColorAnimator.setDuration(150).start();
                 }
 
-                if (photoViewer.getParentAlert() != null && !photoViewer.getParentAlert().captionLimitBulletinShown && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !UserConfig.getInstance(currentAccount).isPremium() && codePointCount > MessagesController.getInstance(currentAccount).config.captionLengthLimitDefault.get() && codePointCount < MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get()) {
-                    photoViewer.getParentAlert().captionLimitBulletinShown = true;
-                    if (heightShouldBeChanged) {
-                        AndroidUtilities.runOnUIThread(()->photoViewer.showCaptionLimitBulletin(parent), 300);
-                    } else {
-                        photoViewer.showCaptionLimitBulletin(parent);
-                    }
-                }
             }
         });
 
@@ -383,15 +349,13 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
         doneButton.setImageDrawable(combinedDrawable);
         textFieldContainer.addView(doneButton, LayoutHelper.createLinear(48, 48, Gravity.BOTTOM));
         doneButton.setOnClickListener(view -> {
-            if (MessagesController.getInstance(currentAccount).getCaptionMaxLengthLimit() - codePointCount < 0) {
+            if (getCaptionLimitOffset() < 0) {
                 AndroidUtilities.shakeView(captionLimitView);
                 try {
                     captionLimitView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                 } catch (Exception ignored) {}
 
-                if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get() > codePointCount) {
-                    photoViewer.showCaptionLimitBulletin(parent);
-                }
+                photoViewer.showCaptionLimitError(parent);
                 return;
             }
             delegate.onCaptionEnter();
@@ -649,53 +613,6 @@ public class PhotoViewerCaptionEnterView extends FrameLayout implements Notifica
                 return true;
             }
 
-            @Override
-            public void onAnimatedEmojiUnlockClick() {
-                new PremiumFeatureBottomSheet(new BaseFragment() {
-                    @Override
-                    public int getCurrentAccount() {
-                        return currentAccount;
-                    }
-
-                    @Override
-                    public Context getContext() {
-                        return PhotoViewerCaptionEnterView.this.getContext();
-                    }
-
-                    @Override
-                    public Activity getParentActivity() {
-                        Context context = getContext();
-                        while (context instanceof ContextWrapper) {
-                            if (context instanceof Activity) {
-                                return (Activity) context;
-                            }
-                            context = ((ContextWrapper) context).getBaseContext();
-                        }
-                        return null;
-                    }
-
-                    @Override
-                    public Dialog getVisibleDialog() {
-                        return new Dialog(PhotoViewerCaptionEnterView.this.getContext()) {
-                            @Override
-                            public void dismiss() {
-                                if (getParentActivity() instanceof LaunchActivity && ((LaunchActivity) getParentActivity()).getActionBarLayout() != null) {
-                                    parentLayout = ((LaunchActivity) getParentActivity()).getActionBarLayout();
-                                    if (parentLayout != null && parentLayout.getLastFragment() != null && parentLayout.getLastFragment().getVisibleDialog() != null) {
-                                        Dialog dialog = parentLayout.getLastFragment().getVisibleDialog();
-                                        if (dialog instanceof ChatAttachAlert) {
-                                            ((ChatAttachAlert) dialog).dismiss(true);
-                                        } else {
-                                            dialog.dismiss();
-                                        }
-                                    }
-                                }
-                                PhotoViewer.getInstance().closePhoto(false, false);
-                            }
-                        };
-                    }
-                }, PremiumPreviewFragment.PREMIUM_FEATURE_ANIMATED_EMOJI, false).show();
-            }
 
             @Override
             public void onCustomEmojiSelected(long documentId, TLRPC.Document document,  String emoticon, boolean isRecent) {

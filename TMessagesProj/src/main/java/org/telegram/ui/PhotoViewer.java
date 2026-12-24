@@ -279,7 +279,7 @@ import org.telegram.ui.Components.PhotoViewerPollAttachButtons;
 import org.telegram.ui.Components.PhotoViewerWebView;
 import org.telegram.ui.Components.PickerBottomLayoutViewer;
 import org.telegram.ui.Components.PlayPauseDrawable;
-import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
+
 import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.QuoteSpan;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -7509,9 +7509,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (captionEdit.isCaptionOverLimit()) {
                 AndroidUtilities.shakeViewSpring(captionEdit.limitTextView, shiftDp = -shiftDp);
                 BotWebViewVibrationEffect.APP_ERROR.vibrate();
-                if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && MessagesController.getInstance(currentAccount).config.captionLengthLimitPremium.get() > captionEdit.getCodePointCount()) {
-                    showCaptionLimitBulletin(containerView);
-                }
+                showCaptionLimitError(containerView);
                 return;
             }
             if (parentChatActivity != null && parentChatActivity.isInScheduleMode() && !parentChatActivity.isEditingMessageMedia()) {
@@ -8027,10 +8025,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (!(parentFragment instanceof ChatActivity) || !ChatObject.isChannelAndNotMegaGroup(((ChatActivity) parentFragment).getCurrentChat())) {
             return false;
         }
+        showCaptionLimitError(view);
+        return true;
+    }
+
+    public void showCaptionLimitError(FrameLayout view) {
+        if (limitBulletin != null && Bulletin.getVisibleBulletin() == limitBulletin) return;
         limitBulletin = BulletinFactory.of(view, resourcesProvider).createCaptionLimitBulletin().setOnHideListener(() -> {
             limitBulletin = null;
         }).show();
-        return true;
     }
 
     public ChatAttachAlert getParentAlert() {
@@ -8217,17 +8220,14 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     return;
                 }
             }
-            doneButtonPressed = true;
             if (videoEditedInfo != null) {
                 long sizeToCheck = (long) (videoEditedInfo.estimatedSize * 0.9f);
-                if ((sizeToCheck > FileLoader.DEFAULT_MAX_FILE_SIZE && !UserConfig.getInstance(currentAccount).isPremium()) || sizeToCheck > FileLoader.DEFAULT_MAX_FILE_SIZE_PREMIUM) {
-                    if (parentAlert != null) {
-                        LimitReachedBottomSheet limitReachedBottomSheet = new LimitReachedBottomSheet(parentAlert.getBaseFragment(), parentAlert.getContainer().getContext(), LimitReachedBottomSheet.TYPE_LARGE_FILE, UserConfig.selectedAccount, null);
-                        limitReachedBottomSheet.show();
-                    }
+                if (sizeToCheck > FileLoader.getMaxUploadSize(currentAccount)) {
+                    BulletinFactory.of(containerView, resourcesProvider).createErrorBulletin(getString(R.string.FileTooLarge)).show();
                     return;
                 }
             }
+            doneButtonPressed = true;
             if (!replace) {
                 if (sendPhotoType == SELECT_TYPE_STICKER) {
                     Object object = imagesArrLocals.get(currentIndex);
