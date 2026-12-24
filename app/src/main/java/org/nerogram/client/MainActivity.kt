@@ -289,13 +289,17 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this)
         root.addView(frame, weight())
         val body = column().apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(32), dp(28), dp(96))
+            gravity = Gravity.CENTER
+            val side = dp(if (auth == Auth.PHONE) 16 else 28)
+            setPadding(side, dp(32), side, dp(96))
         }
-        val scroll = ScrollView(this).apply { addView(body, fill, wrap) }
+        val scroll = ScrollView(this).apply { isFillViewport = auth == Auth.PHONE; addView(body, fill, wrap) }
         frame.addView(scroll, FrameLayout.LayoutParams(minOf(dp(460), resources.displayMetrics.widthPixels), fill, Gravity.CENTER_HORIZONTAL))
-        body.addView(label(title, 20, ink, true).apply { gravity = Gravity.CENTER })
-        body.addView(label(prompt, 15, muted).apply { pad(0, 12); gravity = Gravity.CENTER })
+        body.addView(label(title, if (auth == Auth.PHONE) 18 else 20, ink, true).apply { gravity = Gravity.CENTER })
+        body.addView(label(prompt, if (auth == Auth.PHONE) 14 else 15, muted).apply {
+            gravity = Gravity.CENTER
+            if (auth == Auth.PHONE) setPadding(dp(16), dp(8), dp(16), 0) else pad(0, 12)
+        })
         val hint = label("", 14, blue).apply { pad(0, 6); gravity = Gravity.CENTER }
         body.addView(hint)
         val type = when (auth) {
@@ -334,10 +338,26 @@ class MainActivity : Activity() {
             val countries = assets.open("countries.txt").bufferedReader().useLines { lines ->
                 lines.filter { it.isNotBlank() }.map { DialCountry.parse(it) }.toList().sortedBy { it.english }
             }
-            val country = label("", 17, ink).apply {
-                background = outline(); gravity = Gravity.CENTER_VERTICAL; pad(14, 0)
-                minimumHeight = dp(56); isClickable = true; isFocusable = true
+            val border = if (dark) 0xff64717d.toInt() else 0xffb6bec6.toInt()
+            fun outlined(title: String, content: LinearLayout, gap: Int): View.OnFocusChangeListener {
+                val caption = label(title, 12, muted).apply { setBackgroundColor(white); pad(4, 0) }
+                val box = FrameLayout(this).apply {
+                    addView(content, FrameLayout.LayoutParams(fill, dp(58)).apply { topMargin = dp(9) })
+                    addView(caption, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.START).apply {
+                        marginStart = dp(12)
+                    })
+                }
+                body.addView(box, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(gap) })
+                fun highlight(active: Boolean) {
+                    content.background = round(white, 10).apply {
+                        setStroke(dp(if (active) 2 else 1), if (active) blue else border)
+                    }
+                    caption.setTextColor(if (active) blue else muted)
+                }
+                highlight(false)
+                return View.OnFocusChangeListener { _, focused -> highlight(focused) }
             }
+            val country = label("", 16, ink).apply { gravity = Gravity.CENTER_VERTICAL; line() }
             val code = input("区号").apply {
                 contentDescription = "国家或地区区号"
                 background = null
@@ -351,7 +371,7 @@ class MainActivity : Activity() {
             var preferred = java.util.Locale.getDefault().country
             fun display(c: DialCountry?) {
                 prefix = c?.code.orEmpty()
-                country.text = (c?.name ?: "请选择国家或地区") + "  ▾"
+                country.text = c?.name ?: "请选择国家或地区"
                 field.hint = c?.pattern?.takeIf { it.isNotBlank() } ?: "手机号码"
             }
             fun choose(c: DialCountry) {
@@ -398,21 +418,36 @@ class MainActivity : Activity() {
                 search.onEdit(::filter)
                 filter("")
             }
-            country.setOnClickListener(pick)
-            body.addView(country, fill, wrap)
-            row.background = null
-            val dial = LinearLayout(this).apply {
+            val region = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = outline()
-                addView(label("+", 17, ink).apply { setPadding(dp(10), 0, 0, 0) })
-                addView(code, flex())
+                pad(16, 0)
+                isFocusable = true
+                setOnClickListener(pick)
+                addView(country, flex())
+                addView(label("›", 24, muted).apply { gravity = Gravity.CENTER }, dp(24), wrap)
             }
-            row.addView(dial, LinearLayout.LayoutParams(dp(88), wrap).apply { rightMargin = dp(10) })
-            field.background = outline()
+            region.onFocusChangeListener = outlined("国家或地区", region, 15)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.pad(16, 0)
+            row.addView(label("+", 16, ink))
+            code.pad(0, 0)
+            code.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            row.addView(code, dp(46), dp(48))
+            row.addView(View(this).apply { setBackgroundColor(border) },
+                LinearLayout.LayoutParams(dp(1), dp(20)).apply { leftMargin = dp(4); rightMargin = dp(12) })
+            val focus = outlined("手机号码", row, 13)
+            code.onFocusChangeListener = focus
+            field.onFocusChangeListener = focus
+            code.setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_NEXT) field.requestFocus() else false
+            }
+            field.pad(0, 0)
+            field.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             field.contentDescription = "手机号码，不含区号"
         }
         row.addView(field, flex())
-        body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
+        if (auth != Auth.PHONE) body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
         fun submit(value: String) {
             val state = client.state.value
             if (!state.busy && state.account == account && state.loginPage == auth) client.authenticate(value)
@@ -470,6 +505,7 @@ class MainActivity : Activity() {
                 resend.removeCallbacks(tick)
                 tick.run()
             }
+            hint.visibility = if (hint.text.isBlank()) View.GONE else View.VISIBLE
             next.available(!it.busy)
             next.text = if (it.busy) "…" else "→"
         }
