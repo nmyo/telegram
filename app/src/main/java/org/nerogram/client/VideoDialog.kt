@@ -35,24 +35,42 @@ class PlaybackActivity : Activity() {
     private var content: Content? = null
     private val closeView: () -> Unit = { content?.detach(); finish() }
     private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    private fun params(): PictureInPictureParams {
+        val size = playback.engine?.videoSize
+        val ratio = if (size != null && size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else 16f / 9
+        return PictureInPictureParams.Builder().apply {
+            setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000))
+            if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(content?.video == true && playback.active)
+        }.build()
+    }
+    private fun updatePip() {
+        if (supportsPip && !isFinishing) runCatching { setPictureInPictureParams(params()) }
+    }
     private fun pip() {
         if (!supportsPip || isInPictureInPictureMode || isFinishing || content?.video != true) return
-        val size = playback.engine?.videoSize ?: return
-        val ratio = if (size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else 16f / 9
-        val params = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000)).build()
-        runCatching { enterPictureInPictureMode(params) }
+        runCatching { enterPictureInPictureMode(params()) }
     }
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (playback.engine?.isPlaying == true) pip()
+        if (Build.VERSION.SDK_INT < 31 && playback.active) pip()
     }
     override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(active, config)
         content?.mode(active)
     }
+    private fun leavePlayer() {
+        if (playback.active && content?.video == true && supportsPip && !isInPictureInPictureMode &&
+            runCatching { enterPictureInPictureMode(params()) }.getOrDefault(false)) return
+        if (playback.active && playback.closed === closeView) playback.closed = null
+        finish()
+    }
+    @Deprecated("Legacy Android back navigation")
+    override fun onBackPressed() = leavePlayer()
     override fun onCreate(state: android.os.Bundle?) {
         super.onCreate(state)
         if (playback.key == null) return finish()
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leavePlayer() }
         content = Content(this)
         playback.closed = closeView
     }
@@ -72,7 +90,6 @@ class PlaybackActivity : Activity() {
     }
     override fun onStop() {
         content?.detach()
-        if (isInPictureInPictureMode && !isChangingConfigurations && playback.closed === closeView) finish()
         (application as NeroApp).notices.stop()
         super.onStop()
     }
@@ -164,7 +181,7 @@ class PlaybackActivity : Activity() {
                 setColorFilter(Color.WHITE)
                 setBackgroundColor(Color.TRANSPARENT)
                 contentDescription = host.ui("返回")
-                setOnClickListener { host.finish() }
+                setOnClickListener { leavePlayer() }
             }
             controls.addView(pipButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END))
             val bar = LinearLayout(host).apply {
@@ -245,8 +262,7 @@ class PlaybackActivity : Activity() {
             if (small) controls.visibility = View.GONE else showControls()
         }
         fun bind() {
-            val id = playback.key ?: return
-            val item = client.state.value.playableMedia(id.account, id.chat, id.message) ?: return finish()
+            val item = playback.item ?: return finish()
             video = item.kind == MediaKind.VIDEO
             pipButton.visibility = if (video && supportsPip) View.VISIBLE else View.GONE
             status.text = if (video) "" else item.name.ifBlank { host.ui("音频") }
@@ -258,6 +274,7 @@ class PlaybackActivity : Activity() {
             surface.player = engine
             engine?.addListener(this)
             updateButton()
+            updatePip()
             mode(isInPictureInPictureMode)
             controls.removeCallbacks(tick)
             controls.post(tick)
@@ -270,6 +287,8 @@ class PlaybackActivity : Activity() {
         }
         override fun onEvents(player: Player, events: Player.Events) {
             updateButton()
+            if (events.contains(Player.EVENT_VIDEO_SIZE_CHANGED) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) updatePip()
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) || player.playbackState == Player.STATE_ENDED) showControls()
         }
         fun detach() {

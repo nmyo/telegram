@@ -1,5 +1,7 @@
 package org.nerogram.client
 
+import kotlinx.coroutines.async
+
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -17,6 +19,47 @@ class SessionTest {
         "id" to id, "title" to "chat$id", "positions" to JSONArray().put(position(order)))))
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
+
+    @Test fun onlyViewedMessagesAdvanceReadState() {
+        auth("Ready"); chat(1, "5")
+        client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to 3))
+        client.open(client.screen.chats.first())
+        reply(wire.last(), td("messages", "messages" to JSONArray(listOf(msg(2), msg(1)))))
+        client.receive(td("updateNewMessage", "message" to msg(3)))
+        val page = client.screen.conversationId
+        assertFalse(wire.any { it.type == "viewMessages" })
+        client.viewed(1, page, 1, listOf(1L, 2L))
+        val view = wire.last()
+        assertEquals("viewMessages", view.type)
+        assertEquals("[1,2]", view.getJSONArray("message_ids").toString())
+        assertEquals("messageSourceChatHistory", view.getJSONObject("source").type)
+        assertFalse(view.getBoolean("force_read"))
+        client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to 1))
+        assertEquals(1, client.screen.chats.first().unread)
+        client.viewed(1, page, 1, listOf(3L))
+        client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to 0))
+        client.back()
+        assertEquals(0, client.screen.chats.first().unread)
+    }
+
+    @Test fun staleViewsCannotClearManualUnread() {
+        auth("Ready"); chat(1, "5")
+        client.receive(td("updateChatIsMarkedAsUnread", "chat_id" to 1, "is_marked_as_unread" to true))
+        val chat = client.screen.chats.first()
+        client.open(chat)
+        val old = client.screen.conversationId
+        client.back(); client.open(chat)
+        val page = client.screen.conversationId
+        val count = wire.size
+        client.viewed(1, old, 1, listOf(2L))
+        client.viewed(2, page, 1, listOf(2L))
+        client.viewed(1, page, 2, listOf(2L))
+        client.viewed(1, page, 1, emptyList())
+        assertEquals(count, wire.size)
+        client.viewed(1, page, 1, listOf(2L))
+        assertEquals("toggleChatIsMarkedAsUnread", wire.last().type)
+        assertFalse(wire.last().getBoolean("is_marked_as_unread"))
+    }
 
     @Test fun photoBubblesKeepOnlyOriginalCaptionAndMention() {
         val caption = td("formattedText", "text" to "😀 @test_user mail@example.com")
@@ -169,6 +212,45 @@ class SessionTest {
         assertEquals(1300L, file.availableRange(1200, 100)?.end)
         local.put("is_downloading_completed", true)
         assertEquals(8192L, file.availableRange(0, 512)?.end)
+    }
+
+    @Test fun activePlaybackSurvivesLeavingChatButNotDeletion() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        val video = td("messageVideo", "video" to td("video", "video" to td("file", "id" to 10)))
+        client.receive(td("updateNewMessage", "message" to msg(3).put("content", video).put("can_be_saved", true)))
+        val key = PlaybackKey(1, 1, 3, 10)
+        assertTrue(key.valid(client.screen))
+        client.playback(key)
+        val pending = kotlinx.coroutines.CompletableDeferred<MediaRange?>()
+        client.mediaRange(key, 0, 65536, pending)
+        val query = wire.last()
+        client.back()
+        reply(query, td("file", "id" to 10, "size" to 65536, "local" to td("localFile", "path" to "/media", "is_downloading_completed" to true)))
+        assertEquals(MediaRange("/media", 65536, 65536), kotlinx.coroutines.runBlocking { pending.await() })
+        assertTrue(key.valid(client.screen))
+        client.receive(td("updateDeleteMessages", "chat_id" to 1L, "message_ids" to JSONArray().put(3)))
+        assertFalse(key.valid(client.screen))
+    }
+
+    @Test fun streamWaitsForReconnectAndStopsOnAccountSwitch() = kotlinx.coroutines.runBlocking {
+        val key = PlaybackKey(1, 1, 3, 10)
+        val state = kotlinx.coroutines.flow.MutableStateFlow(Screen(auth = Auth.READY, activePlayback = key, connection = Connection.WAITING))
+        val range = MediaRange("/media", 1024, 4096)
+        var attempts = 0
+        val read = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            readMediaRange(state, key) { if (++attempts == 1) null else range }
+        }
+        assertFalse(read.isCompleted)
+        state.value = state.value.copy(connection = Connection.READY)
+        assertEquals(range, kotlinx.coroutines.withTimeout(2000) { read.await() })
+        assertEquals(2, attempts)
+        state.value = state.value.copy(connection = Connection.CONNECTING)
+        val stopped = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            readMediaRange(state, key) { attempts++; null }
+        }
+        state.value = Screen(account = 2, auth = Auth.READY)
+        assertNull(kotlinx.coroutines.withTimeout(2000) { stopped.await() })
+        assertEquals(3, attempts)
     }
 
     @Test fun mediaSeekRequestsBoundedBytesAndRejectsStaleReplies() {
@@ -414,11 +496,48 @@ class SessionTest {
         }
     }
 
+    @Test fun albumsUseOneRequestAndKeepOrderAndCaption() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        val s = client.screen
+        val photo = OutgoingFile(MediaKind.PHOTO, "/photo")
+        val video = OutgoingFile(MediaKind.VIDEO, "/video")
+        val count = wire.size
+        client.sendFiles(s.account, s.conversationId, 1, List(11) { photo }, "")
+        client.sendFiles(s.account, s.conversationId, 1, listOf(photo, video.copy(kind = MediaKind.AUDIO)), "")
+        client.sendFiles(s.account, s.conversationId + 1, 1, listOf(photo, video), "")
+        assertEquals(count, wire.size)
+        client.sendFiles(s.account, s.conversationId, 1, listOf(photo, video), "hello")
+        assertEquals(count + 1, wire.size)
+        assertEquals("sendMessageAlbum", wire.last().type)
+        val items = wire.last().getJSONArray("input_message_contents")
+        assertEquals("inputMessagePhoto", items.getJSONObject(0).type)
+        assertEquals("hello", items.getJSONObject(0).getJSONObject("caption").getString("text"))
+        assertEquals("inputMessageVideo", items.getJSONObject(1).type)
+        assertFalse(items.getJSONObject(1).has("caption"))
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(1).put("media_album_id", "8"))
+            .put(msg(2).put("media_album_id", "8"))))
+        assertEquals(2, client.screen.messages.conversationRows().single().size)
+        assertFalse(client.screen.sending)
+    }
+
+    @Test fun albumGeometryFitsAndDoesNotOverlap() {
+        for (count in 2..10) for (width in listOf(60, 100, 180)) {
+            val files = List(count) { Attachment(it, MediaKind.PHOTO, "", width = width, height = 100) }
+            val tiles = albumTiles(files, 313, 2)
+            assertEquals(count, tiles.size)
+            assertEquals(313, tiles.maxOf { it.x + it.width })
+            tiles.forEachIndexed { i, a ->
+                assertTrue(a.width > 0 && a.height > 0 && a.x >= 0 && a.y >= 0)
+                for (b in tiles.take(i)) assertTrue(a.x >= b.x + b.width + 2 || a.y >= b.y + b.height + 2)
+            }
+        }
+    }
+
     @Test fun mediaUsesNestedInputsAndPreservesTextDraft() {
         auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
         for ((kind, key) in listOf(MediaKind.PHOTO to "photo", MediaKind.VIDEO to "video",
             MediaKind.AUDIO to "audio", MediaKind.DOCUMENT to "document", MediaKind.VOICE to "voice_note")) {
-            client.sendFile(1, kind, "/example", 320, 240, 5)
+            client.sendFiles(client.screen.account, client.screen.conversationId, 1, listOf(OutgoingFile(kind, "/example", 320, 240, 5)), "")
             val body = wire.last().getJSONObject("input_message_content")
             assertEquals("inputFileLocal", body.getJSONObject(key).getJSONObject(key).type)
             reply(wire.last(), msg(2))
@@ -430,7 +549,7 @@ class SessionTest {
         assertEquals(0L, client.screen.sentCount)
         client.back()
         val count = wire.size
-        client.sendFile(1, MediaKind.PHOTO, "/example", 1, 1, 0)
+        client.sendFiles(client.screen.account, client.screen.conversationId, 1, listOf(OutgoingFile(MediaKind.PHOTO, "/example")), "")
         assertEquals(count, wire.size)
     }
 
@@ -811,6 +930,89 @@ class SessionTest {
         assertEquals(24, picturePriority(2048))
         client.receive(td("updateChatPhoto", "chat_id" to 1))
         assertNull(client.screen.chats.single().avatar)
+    }
+
+    @Test fun unreadCountsKeepThreeDigitsAndCompactLargeValues() {
+        assertEquals("", unreadLabel(0))
+        assertEquals("8", unreadLabel(8))
+        assertEquals("101", unreadLabel(101))
+        assertEquals("999", unreadLabel(999))
+        assertEquals("1K", unreadLabel(1000))
+        assertEquals("1.2K", unreadLabel(1299))
+        assertEquals("12K", unreadLabel(12345))
+        assertEquals("1.5M", unreadLabel(1500000))
+        assertEquals("2.1B", unreadLabel(Int.MAX_VALUE))
+    }
+
+    @Test fun unreadBadgeTracksManualMarkAndMuteOverrides() {
+        auth("Ready")
+        chat(1, "100")
+        fun current() = client.screen.chats.single()
+        fun muted() = current().isMuted(client.screen.mutedScopes)
+        client.receive(td("updateChatIsMarkedAsUnread", "chat_id" to 1, "is_marked_as_unread" to true))
+        assertTrue(current().markedUnread)
+        assertFalse(muted())
+        client.receive(td("updateScopeNotificationSettings", "scope" to td("notificationSettingsScopePrivateChats"),
+            "notification_settings" to td("scopeNotificationSettings", "mute_for" to 60)))
+        assertTrue(muted())
+        client.receive(td("updateChatNotificationSettings", "chat_id" to 1,
+            "notification_settings" to td("chatNotificationSettings", "mute_for" to 0)))
+        assertFalse(muted())
+        client.receive(td("updateChatNotificationSettings", "chat_id" to 1,
+            "notification_settings" to td("chatNotificationSettings", "use_default_mute_for" to true)))
+        assertTrue(muted())
+        client.receive(td("updateChatIsMarkedAsUnread", "chat_id" to 1, "is_marked_as_unread" to false))
+        assertFalse(current().markedUnread)
+    }
+
+    @Test fun socks5CanBeTestedBeforeLoginWithoutChangingTheRoute() {
+        auth("WaitPhoneNumber")
+        val proxy = socks5(" 10.0.2.2 ", "10808", "", "")!!
+        var result = ""
+        client.proxy(1, td("pingProxy", "proxy" to proxy)) { result = it.type }
+        val ping = wire.single()
+        assertEquals("pingProxy", ping.type)
+        assertEquals("10.0.2.2", ping.getJSONObject("proxy").getString("server"))
+        assertEquals("proxyTypeSocks5", proxy.getJSONObject("type").type)
+        assertEquals(10808, proxy.getInt("port"))
+        reply(ping, td("seconds", "seconds" to 0.12))
+        assertEquals("seconds", result)
+        assertFalse(client.screen.busy)
+        assertNull(socks5("", "10808", "", ""))
+        assertNull(socks5("https://example.org", "443", "", ""))
+        assertNull(socks5("example.org", "65536", "", ""))
+        assertNull(socks5("example.org", "0", "", ""))
+    }
+
+    @Test fun editingAnActiveProxyWithSwitchOffRequiresExplicitDisable() {
+        auth("WaitPhoneNumber")
+        val proxy = socks5("localhost", "10808", "", "")!!
+        var result = ""
+        client.proxy(1, proxySave(7, proxy, false)) { result = it.type }
+        val edit = wire.single()
+        assertEquals("editProxy", edit.type)
+        assertEquals(7, edit.getInt("proxy_id"))
+        reply(edit, td("addedProxy", "is_enabled" to true))
+        assertEquals("disableProxy", wire.last().type)
+        assertEquals("", result)
+        reply(wire.last(), td("ok"))
+        assertEquals("ok", result)
+        client.proxy(1, proxySave(0, proxy, true)) { result = it.type }
+        assertEquals("addProxy", wire.last().type)
+        assertTrue(wire.last().getBoolean("enable"))
+        reply(wire.last(), td("error"))
+        assertEquals("error", result)
+    }
+
+    @Test fun proxyOperationsStayWithinAccountAndIgnoreStaleReplies() {
+        auth("WaitPhoneNumber")
+        client.proxy(2, td("getProxies")) { fail() }
+        client.proxy(1, td("logOut")) { fail() }
+        assertTrue(wire.isEmpty())
+        client.proxy(1, td("getProxies")) { fail() }
+        val load = wire.single()
+        auth("Ready")
+        reply(load, td("addedProxies"))
     }
 
     @Test fun remotePreferencesRequireCurrentAccountAndSettingsPage() {

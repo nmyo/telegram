@@ -53,6 +53,20 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun inSettings() = screen.auth == Auth.READY && screen.panel == Panel.SETTINGS && screen.selected == null
 
+    fun proxy(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
+        if (screen.account != account || loggingOut || nextAccount != null ||
+            !(inSettings() || screen.auth == Auth.PHONE || screen.auth.canEditPhone) ||
+            query.type !in setOf("getProxies", "pingProxy", "addProxy", "editProxy", "disableProxy")) return
+        val page = generation
+        request(query) { result ->
+            if (page != generation) return@request
+            // TDLib retains the active flag when editing the currently enabled proxy.
+            if (result.type == "addedProxy" && !query.optBoolean("enable") && result.optBoolean("is_enabled")) {
+                request(td("disableProxy")) { if (page == generation) done(it) }
+            } else done(result)
+        }
+    }
+
     fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
         if (!inSettings() || screen.account != account || query.type !in setOf(
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
@@ -215,6 +229,18 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 event.optJSONObject("user")?.takeIf { it.optLong("id") == ownId }?.let { user ->
                     remember(user)
                     screen.profile?.let { screen = screen.copy(profile = it.copy(avatar = user.optJSONObject("profile_photo").portrait())) }
+                }
+            }
+            screen.activePlayback?.let { playing ->
+                if (event.optLong("chat_id") == playing.chat) {
+                    val revoked = when (event.type) {
+                        "updateDeleteMessages" -> !event.optBoolean("from_cache") && playing.message in event.ids("message_ids")
+                        "updateMessageContent" -> event.optLong("message_id") == playing.message &&
+                            event.optJSONObject("new_content")?.attachment()?.fileId != playing.fileId
+                        "updateChatHasProtectedContent" -> event.optBoolean("has_protected_content")
+                        else -> false
+                    }
+                    if (revoked) playback(null)
                 }
             }
             screen = store.update(screen, event, deferChats)
@@ -597,6 +623,15 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         return (0 until values.length()).map { values.getLong(it) }
     }
 
+    fun viewed(account: Int, conversationId: Long, chatId: Long, ids: List<Long>) {
+        val chat = screen.selected ?: return
+        if (screen.auth != Auth.READY || screen.account != account || screen.conversationId != conversationId ||
+            chat.id != chatId || ids.isEmpty()) return
+        write(td("viewMessages", "chat_id" to chatId, "message_ids" to JSONArray(ids),
+            "source" to td("messageSourceChatHistory"), "force_read" to false))
+        if (chat.markedUnread) write(td("toggleChatIsMarkedAsUnread", "chat_id" to chatId, "is_marked_as_unread" to false))
+    }
+
     fun loadOlder() {
         val chat = screen.selected ?: return
         if (screen.loadingHistory || !screen.hasOlder) return
@@ -715,8 +750,15 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         sendContent(chat.id, textContent(text), true)
     }
 
-    fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int) {
-        if (kind != MediaKind.STICKER) sendContent(chatId, kind.content(path, width, height, duration))
+    fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String) {
+        if (account != screen.account || conversation != screen.conversationId || files.size !in 1..10) return
+        val kind = files.first().kind
+        if (kind == MediaKind.STICKER || kind == MediaKind.VOICE && files.size > 1) return
+        if (!files.all { it.kind == kind } && !files.all { it.kind == MediaKind.PHOTO || it.kind == MediaKind.VIDEO }) return
+        val contents = files.map { it.kind.content(it.path, it.width, it.height, it.duration) }
+        if (caption.isNotBlank()) contents.first().put("caption", td("formattedText", "text" to caption, "entities" to JSONArray()))
+        if (contents.size == 1) sendContent(chatId, contents.single())
+        else sendRequest(chatId, td("sendMessageAlbum", "chat_id" to chatId, "input_message_contents" to JSONArray(contents)), false)
     }
 
     fun loadStickers() {
@@ -773,15 +815,24 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    // Pin only a playable message from the open chat, never arbitrary file IDs.
+    fun playback(key: PlaybackKey?) {
+        screen = screen.copy(activePlayback = key?.takeIf {
+            screen.playableMedia(it.account, it.chat, it.message)?.fileId == it.fileId
+        })
+    }
+
     fun mediaRange(key: PlaybackKey, offset: Long, limit: Int, result: kotlinx.coroutines.CompletableDeferred<MediaRange?>) {
         if (!result.isActive || !key.valid(screen) || offset < 0 || limit !in 1..MAX_RANGE) {
             result.complete(null)
             return
         }
         val page = generation
+        val pinned = screen.activePlayback == key
         request(td("downloadFile", "file_id" to key.fileId, "priority" to 32, "offset" to offset,
             "limit" to limit, "synchronous" to true)) { response ->
-            result.complete(if (page == generation && key.valid(screen) && response.optInt("id") == key.fileId)
+            val current = if (pinned) screen.activePlayback == key else page == generation && key.valid(screen)
+            result.complete(if (current && response.optInt("id") == key.fileId)
                 response.availableRange(offset, limit) else null)
         }
     }
@@ -797,7 +848,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    private fun sendContent(chatId: Long, content: JSONObject, clearText: Boolean = false) {
+    private fun sendContent(chatId: Long, content: JSONObject, clearText: Boolean = false) =
+        sendRequest(chatId, td("sendMessage", "chat_id" to chatId, "input_message_content" to content), clearText)
+
+    private fun sendRequest(chatId: Long, query: JSONObject, clearText: Boolean) {
         if (screen.selected?.id != chatId || screen.sending) return
         val chat = screen.selected ?: return
         if (chat.kind == ChatKind.SECRET && (chat.secretState != SecretState.READY || !clearText)) {
@@ -806,10 +860,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
         val page = generation
         screen = screen.copy(sending = true, error = null)
-        request(td("sendMessage", "chat_id" to chatId, "input_message_content" to content)) { result ->
+        request(query) { result ->
             if (page != generation) return@request
             screen = screen.copy(sending = false, error = result.errorMessage())
-            if (result.type == "message") {
+            if (result.type == "messages") {
+                val sent = result.optJSONArray("messages") ?: return@request
+                for (i in 0 until sent.length()) sent.optJSONObject(i)?.let { screen = store.upsert(screen, it) }
+            } else if (result.type == "message") {
                 screen = store.upsert(screen, result).copy(sentCount = screen.sentCount + if (clearText) 1 else 0)
             }
         }

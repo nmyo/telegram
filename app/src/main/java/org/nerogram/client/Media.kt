@@ -4,6 +4,7 @@ import org.json.JSONObject
 import java.io.File
 
 enum class MediaKind { PHOTO, VIDEO, AUDIO, VOICE, DOCUMENT, STICKER }
+data class OutgoingFile(val kind: MediaKind, val path: String, val width: Int = 0, val height: Int = 0, val duration: Int = 0)
 data class Portrait(val small: Int, val big: Int)
 internal fun JSONObject?.portrait(): Portrait? {
     val small = this?.optJSONObject("small")?.optInt("id") ?: 0
@@ -39,12 +40,13 @@ internal fun JSONObject.attachment(): Attachment? {
         else -> return null
     }
     val media = optJSONObject(key) ?: return null
+    val dimensions = if (kind == MediaKind.PHOTO) {
+        val sizes = media.optJSONArray("sizes") ?: return null
+        (0 until sizes.length()).mapNotNull { sizes.optJSONObject(it) }
+            .maxByOrNull { it.optLong("width") * it.optLong("height") } ?: return null
+    } else media
     val file = when (kind) {
-        MediaKind.PHOTO -> {
-            val sizes = media.optJSONArray("sizes") ?: return null
-            (0 until sizes.length()).mapNotNull { sizes.optJSONObject(it) }
-                .maxByOrNull { it.optLong("width") * it.optLong("height") }?.optJSONObject("photo")
-        }
+        MediaKind.PHOTO -> dimensions.optJSONObject("photo")
         MediaKind.VIDEO -> media.optJSONObject(if (key == "animation") "animation" else "video")
         MediaKind.VOICE -> media.optJSONObject("voice")
         else -> media.optJSONObject(key)
@@ -65,7 +67,7 @@ internal fun JSONObject.attachment(): Attachment? {
     val name = if (actual == MediaKind.AUDIO) media.audioLabel() else media.optString("file_name", media.optString("emoji"))
     return Attachment(id, actual, name, bytes = maxOf(file.optLong("size"), file.optLong("expected_size")),
         previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration"),
-        width = media.optInt("width"), height = media.optInt("height"), roundVideo = key == "video_note").updated(file)
+        width = dimensions.optInt("width"), height = dimensions.optInt("height"), roundVideo = key == "video_note").updated(file)
 }
 
 internal fun Attachment.videoSize(shortSide: Int, tablet: Boolean): Pair<Int, Int> {

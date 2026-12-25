@@ -23,6 +23,9 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         private set
     var key: PlaybackKey? = null
         private set
+    var item: Attachment? = null
+        private set
+    val active get() = engine?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playerError == null && !failed } == true
     private var task: Job? = null
     var closed: (() -> Unit)? = null
     var failed = false
@@ -37,7 +40,6 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             engine = ExoPlayer.Builder(app, renderers).build().apply {
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
-                setWakeMode(C.WAKE_MODE_LOCAL)
                 setHandleAudioBecomingNoisy(true)
                 addListener(this@MediaPlayback)
             }
@@ -55,6 +57,8 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         }
         val player = engine ?: return
         task?.cancel()
+        this.item = item
+        client.playback(id)
         key = id
         failed = false
         player.stop()
@@ -64,7 +68,11 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         task = CoroutineScope(dispatcher).launch {
             val owner = coroutineContext.job
             launch(start = CoroutineStart.UNDISPATCHED) {
-                client.state.first { !id.valid(it) }
+                var pinned = false
+                client.state.first {
+                    if (it.activePlayback == id) pinned = true
+                    if (pinned) it.activePlayback != id else !id.valid(it)
+                }
                 if (isActive && key == id) close()
             }
             try {
@@ -72,6 +80,7 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
                     try { MediaProvider.localFile(app, item.path, id.account) } catch (_: java.io.IOException) { null }
                 }
                 if (!id.valid(client.state.value)) return@launch close()
+                player.setWakeMode(if (local == null) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
                 val factory = if (local != null) FileDataSource.Factory() else DataSource.Factory {
                     MediaStream(app, client, id, owner)
                 }
@@ -87,7 +96,7 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         if (player !== engine) return
         val ended = player.playbackState == Player.STATE_ENDED
-        val active = player.playWhenReady && !ended && player.playerError == null && !failed
+        val active = this.active
         app.transfers.playback(active)
         val state = when {
             ended -> PlaybackState.STATE_STOPPED
@@ -101,6 +110,8 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
     }
 
     fun close() {
+        client.playback(null)
+        item = null
         key = null
         task?.cancel()
         task = null

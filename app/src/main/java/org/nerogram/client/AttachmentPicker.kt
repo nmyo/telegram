@@ -18,11 +18,15 @@ internal object AttachmentPicker {
     const val LIMIT_MIB = 100
     data class Prepared(val path: String, val width: Int = 0, val height: Int = 0, val duration: Int = 0)
 
-    fun intent(kind: MediaKind) = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+    fun intent(kind: MediaKind, multiple: Boolean = false) = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        if (multiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         addCategory(Intent.CATEGORY_OPENABLE)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         type = when (kind) {
-            MediaKind.PHOTO -> "image/*"
+            MediaKind.PHOTO -> if (multiple) {
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                "*/*"
+            } else "image/*"
             MediaKind.VIDEO -> "video/*"
             MediaKind.AUDIO -> "audio/*"
             MediaKind.VOICE -> {

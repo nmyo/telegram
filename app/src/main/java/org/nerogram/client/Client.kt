@@ -18,14 +18,30 @@ enum class SecretState { PENDING, READY, CLOSED }
 data class Chat(val id: Long, val title: String, val preview: String, val unread: Int, val order: Long,
     val kind: ChatKind = ChatKind.PRIVATE, val pinned: Boolean = false, val supergroup: Boolean = false,
     val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null,
-    val peerId: Long = 0)
+    val peerId: Long = 0, val markedUnread: Boolean = false, val muteOverride: Boolean? = null)
+
+internal fun unreadLabel(count: Int): String {
+    if (count <= 0) return ""
+    if (count < 1000) return count.toString()
+    val unit = when {
+        count >= 1_000_000_000 -> 1_000_000_000
+        count >= 1_000_000 -> 1_000_000
+        else -> 1000
+    }
+    val suffix = when (unit) { 1000 -> "K"; 1_000_000 -> "M"; else -> "B" }
+    val whole = count / unit
+    val tenth = count % unit / (unit / 10)
+    return if (whole < 10 && tenth > 0) "$whole.$tenth$suffix" else "$whole$suffix"
+}
+
+internal fun Chat.isMuted(defaults: Set<ChatKind>) = muteOverride ?: (kind in defaults)
 data class BotCommand(val text: String, val description: String)
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
     val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
-    outgoing == other.outgoing && attachment != null && other.attachment != null
+    outgoing == other.outgoing
 data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false, val userId: Long = 0)
 // TDLib delivers an album as individual messages, including across history pages.
 internal fun List<Message>.conversationRows(): List<List<Message>> {
@@ -79,6 +95,7 @@ enum class Connection(val title: String?) {
 }
 
 data class Screen(
+    val activePlayback: PlaybackKey? = null,
     val connection: Connection = Connection.CONNECTING,
     val folders: List<ChatFolder> = emptyList(),
     val folder: Int = 0,
@@ -99,6 +116,7 @@ data class Screen(
     val busy: Boolean = false,
     val error: String? = null,
     val chats: List<Chat> = emptyList(),
+    val mutedScopes: Set<ChatKind> = emptySet(),
     val selected: Chat? = null,
     val conversationId: Long = 0,
     val botCommands: List<BotCommand> = emptyList(),
@@ -124,14 +142,16 @@ interface Client {
     fun loadChats()
     fun selectFolder(id: Int)
     fun open(chat: Chat)
+    fun viewed(account: Int, conversationId: Long, chatId: Long, ids: List<Long>)
     fun openMention(chatId: Long, link: MessageLink)
     fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String)
     fun back()
     fun loadOlder()
     fun send(text: String)
-    fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int)
+    fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String)
     fun loadStickers()
     fun sendSticker(chatId: Long, sticker: FavoriteSticker)
+    fun playback(key: PlaybackKey?)
     suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange?
     suspend fun resolve(account: Int, fileId: Int, priority: Int): String?
     fun download(fileId: Int)
@@ -150,6 +170,7 @@ interface Client {
     fun edit(chatId: Long, messageId: Long, text: String)
     fun delete(chatId: Long, messageId: Long)
     fun switchAccount(account: Int)
+    fun proxy(account: Int, query: org.json.JSONObject, done: (org.json.JSONObject) -> Unit)
     fun setting(account: Int, query: org.json.JSONObject, done: (org.json.JSONObject) -> Unit)
     fun devices()
     fun terminate(device: Device)

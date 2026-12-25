@@ -81,6 +81,9 @@ internal class Timeline {
 
     private val secrets = mutableMapOf<Int, SecretState>()
 
+    private fun JSONObject.muteOverride(): Boolean? = optJSONObject("notification_settings")
+        ?.takeUnless { it.optBoolean("use_default_mute_for") }?.let { it.optInt("mute_for") > 0 }
+
     fun readChat(c: JSONObject): Chat {
         val key = c.getLong("id")
         val type = c.optJSONObject("type")
@@ -100,7 +103,7 @@ internal class Timeline {
                 "chatTypeBasicGroup" -> type.optLong("basic_group_id")
                 "chatTypeSupergroup" -> type.optLong("supergroup_id")
                 else -> 0L
-            })
+            }, c.optBoolean("is_marked_as_unread"), c.muteOverride())
     }
 
     private fun JSONObject.mainPosition(): JSONObject? {
@@ -190,6 +193,16 @@ internal class Timeline {
     fun update(screen: Screen, event: JSONObject, deferChats: Boolean = false): Screen {
         val id = event.optLong("chat_id")
         val changed = when (event.type) {
+            "updateScopeNotificationSettings" -> {
+                val kinds = when (event.optJSONObject("scope")?.type) {
+                    "notificationSettingsScopePrivateChats" -> setOf(ChatKind.PRIVATE, ChatKind.SECRET)
+                    "notificationSettingsScopeGroupChats" -> setOf(ChatKind.GROUP)
+                    "notificationSettingsScopeChannelChats" -> setOf(ChatKind.CHANNEL)
+                    else -> return screen
+                }
+                val muted = event.getJSONObject("notification_settings").optInt("mute_for") > 0
+                return screen.copy(mutedScopes = if (muted) screen.mutedScopes + kinds else screen.mutedScopes - kinds)
+            }
             "updateSecretChat" -> {
                 val secret = event.getJSONObject("secret_chat")
                 val key = secret.getInt("id")
@@ -238,6 +251,8 @@ internal class Timeline {
             else -> {
                 val chat = chats[id] ?: return screen
                 when (event.type) {
+                    "updateChatNotificationSettings" -> chat.copy(muteOverride = event.muteOverride())
+                    "updateChatIsMarkedAsUnread" -> chat.copy(markedUnread = event.optBoolean("is_marked_as_unread"))
                     "updateChatPhoto" -> chat.copy(avatar = event.optJSONObject("photo").portrait())
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"))

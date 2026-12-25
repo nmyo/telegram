@@ -50,7 +50,7 @@ class MainActivity : Activity() {
     }
 
     private val dark by lazy { resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES }
-    private val sky by lazy { if (dark) 0xff101923.toInt() else 0xffeff3f8.toInt() }
+    private val sky by lazy { if (dark) 0xff101923.toInt() else 0xfff2f9ff.toInt() }
     private val white by lazy { if (dark) 0xff192531.toInt() else 0xffffffff.toInt() }
     private val ink by lazy { if (dark) 0xffedf3fa.toInt() else 0xff17283a.toInt() }
     private val muted by lazy { if (dark) 0xffbdcddd.toInt() else 0xff475f75.toInt() }
@@ -62,9 +62,11 @@ class MainActivity : Activity() {
             else -> NeroStyle.outgoing(sky)
         }
     }
-    private val toolbarColor get() = if (dark) 0xff20364a.toInt() else 0xff30678f.toInt()
-    private val chrome get() = if (dark) 0xff1d2c3b.toInt() else 0xfff6f9fc.toInt()
-    private val subtle get() = if (dark) 0xff9fb4c8.toInt() else 0xff5b7084.toInt()
+    private val toolbarColor get() = if (dark) 0xff20364a.toInt() else 0xffe3f3ff.toInt()
+    private val headerInk get() = if (dark) Color.WHITE else ink
+    private val headerHint get() = if (dark) 0xffd5e6f5.toInt() else muted
+    private val chrome get() = if (dark) 0xff1d2c3b.toInt() else Color.WHITE
+    private val subtle get() = if (dark) 0xff9fb4c8.toInt() else 0xff536e84.toInt()
     private val compact by lazy { appearance.getInt("density", 0) == 1 }
     private val bubbleRadius by lazy { listOf(17, 6, 24).getOrElse(appearance.getInt("radius", 0)) { 17 } }
     private val fill = ViewGroup.LayoutParams.MATCH_PARENT
@@ -110,7 +112,7 @@ class MainActivity : Activity() {
         root = column().apply { setBackgroundColor(sky) }
         pages = FrameLayout(this).apply { addView(root, fill, fill); setBackgroundColor(sky) }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        window.statusBarColor = sky
+        window.statusBarColor = if (dark) sky else toolbarColor
         window.navigationBarColor = chrome
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
@@ -361,7 +363,15 @@ class MainActivity : Activity() {
             Auth.CLOSED -> "连接已关闭" to "请等待重新登录，若未恢复请重启应用。"
             Auth.READY -> return
         }
-        if (auth.canEditPhone || returnAccount() != null) bar().addView(action(if (auth.canEditPhone) ui("‹ 修改号码") else ui("‹ 返回")) { goBack() })
+        val back = auth.canEditPhone || returnAccount() != null
+        val proxy = auth == Auth.PHONE || auth.canEditPhone
+        if (back || proxy) bar().apply {
+            if (back) addView(action(if (auth.canEditPhone) ui("‹ 修改号码") else ui("‹ 返回")) { goBack() })
+            if (proxy) {
+                addView(Space(this@MainActivity), flex())
+                addView(action("代理设置") { dialog = proxySettings(client, account) })
+            }
+        }
         val frame = FrameLayout(this)
         root.addView(frame, weight())
         val body = column().apply {
@@ -652,14 +662,14 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         contentDescription = description
         setImageResource(icon)
-        setColorFilter(Color.WHITE)
-        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff), null, round(Color.WHITE, 24))
+        setColorFilter(if (dark) Color.WHITE else blue)
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(if (dark) 0x44ffffff else 0x24096db0), null, round(Color.WHITE, 24))
         setOnClickListener { click() }
     }
 
     private fun panelBar(title: String) {
         val header = toolbar()
-        header.addView(label(title, 20, Color.WHITE, true).apply { pad(12, 0) }, flex())
+        header.addView(label(title, 20, headerInk, true).apply { pad(12, 0) }, flex())
     }
 
     private fun Person.handle() = if (username.isBlank()) "" else "@" + username.removePrefix("@")
@@ -725,7 +735,7 @@ class MainActivity : Activity() {
     }
 
     private fun settings(account: Int) {
-        val heading = label(ui("设置"), 20, Color.WHITE, true).line().apply { pad(20, 0) }
+        val heading = label(ui("设置"), 20, headerInk, true).line().apply { pad(20, 0) }
         val actionBar = toolbar().apply { addView(heading, flex()) }
         val english = ui("设置") == "Settings"
         fun showTitle(title: String?) {
@@ -737,15 +747,27 @@ class MainActivity : Activity() {
         val headerColor = toolbarColor
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
         val body = column()
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(sky)
-            addView(body, fill, wrap)
+        val stack = FrameLayout(this).apply { setBackgroundColor(sky) }
+        root.addView(stack, weight())
+        fun viewport(content: View) = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            addView(content, fill, wrap)
         }
-        root.addView(scroll, weight())
+        val home = viewport(body)
+        stack.addView(home, fill, fill)
+        fun reveal(view: View, direction: Int) {
+            view.animate().cancel()
+            view.visibility = View.VISIBLE
+            view.translationX = 0f
+            if (!stack.isLaidOut || !motionEnabled()) return
+            view.translationX = direction * dp(18).toFloat()
+            view.animate().translationX(0f).setInterpolator(easing).setDuration(170L).start()
+        }
 
         val avatar = Avatar(28)
-        val name = label("", 20, Color.WHITE, true).line()
-        val identity = label("", 14, 0xffe1f2ff.toInt()).line().apply { setPadding(0, dp(4), 0, 0) }
+        val name = label("", 20, headerInk, true).line()
+        val identity = label("", 14, headerHint).line().apply { setPadding(0, dp(4), 0, 0) }
         body.addView(LinearLayout(this).apply {
             setBackgroundColor(headerColor)
             gravity = Gravity.CENTER_VERTICAL
@@ -759,39 +781,59 @@ class MainActivity : Activity() {
         }, fill, wrap)
 
         var container = body
+        var detailPage: LinearLayout? = null
+        fun card() {
+            val page = detailPage ?: return
+            container = column().apply {
+                background = round(white, 14)
+                clipToOutline = true
+            }
+            page.addView(container, LinearLayout.LayoutParams(fill, wrap).apply {
+                if (page.childCount > 0) topMargin = dp(12)
+            })
+        }
         fun section(title: String, translation: String = ui(title)) {
+            card()
             val gap = if (container.childCount == 0) 0 else dp(12)
             container.addView(label(if (english) translation else title, 15, blue, true).apply {
-                setBackgroundColor(white)
-                setPadding(dp(21), dp(15), dp(21), dp(5))
+                if (container === body) setBackgroundColor(white)
+                val start = dp(if (container === body) 21 else 18)
+                setPadding(start, dp(15), start, dp(5))
             }, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = gap })
         }
         fun divider() {
-            val strip = FrameLayout(this).apply { setBackgroundColor(white) }
-            strip.addView(View(this).apply { setBackgroundColor(if (dark) 0x12ffffff else 0x0a000000) },
-                FrameLayout.LayoutParams(fill, 1).apply { marginStart = dp(71) })
-            container.addView(strip, fill, wrap)
+            val inset = if (container === body) 71 else 18
+            container.addView(View(this).apply {
+                setBackgroundColor(if (dark) 0x18ffffff else 0x10000000)
+            }, LinearLayout.LayoutParams(fill, 1).apply { marginStart = dp(inset) })
+        }
+        val ripple = android.util.TypedValue().let {
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true)
+            it.resourceId
         }
         fun row(icon: Int, title: String, end: View? = null, destructive: Boolean = false,
                 click: () -> Unit): LinearLayout {
+            val primary = container === body
+            if (detailPage === container) card()
             val item = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(50)
-                setBackgroundColor(white)
-                pad(21, 5)
-                val attr = android.util.TypedValue()
-                if (this@MainActivity.theme.resolveAttribute(android.R.attr.selectableItemBackground, attr, true) && attr.resourceId != 0) {
-                    foreground = this@MainActivity.getDrawable(attr.resourceId)
-                }
-                addView(ImageView(this@MainActivity).apply {
+                minimumHeight = dp(if (primary) 50 else 52)
+                if (primary) setBackgroundColor(white)
+                pad(if (primary) 21 else 18, 4)
+                if (ripple != 0) foreground = this@MainActivity.getDrawable(ripple)
+                if (primary) addView(ImageView(this@MainActivity).apply {
                     setImageResource(icon)
                     setColorFilter(if (destructive) danger else muted)
                     alpha = if (destructive) 1f else 0.78f
                 }, dp(24), dp(24))
                 addView(label(ui(title), 16, if (destructive) danger else ink).apply {
-                    setPadding(dp(26), 0, dp(8), 0)
+                    setPadding(if (primary) dp(26) else 0, 0, dp(8), 0)
                 }, flex())
                 if (end != null) addView(end, wrap, wrap)
+                else if (!primary && !destructive) addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_settings_next)
+                    setColorFilter(muted)
+                }, dp(18), dp(18))
                 setOnClickListener { click() }
             }
             container.addView(item, fill, wrap)
@@ -862,37 +904,37 @@ class MainActivity : Activity() {
         var renderPage = noUpdate
         fun category(icon: Int, title: String, onOpen: () -> Unit = {}, build: () -> (Screen) -> Unit) {
             val page by lazy(LazyThreadSafetyMode.NONE) {
-                val group = column()
+                val group = column().apply { pad(12, 12) }
+                detailPage = group
                 container = group
                 val bind = build()
+                detailPage = null
                 container = body
-                group to bind
+                viewport(group) to bind
             }
             sections[title] = {
                 val (group, bind) = page
-                val previous = scroll.getChildAt(0)
-                val previousPath = memory.settingsTitle.takeUnless { previous === body }
+                val previous = stack.getChildAt(stack.childCount - 1)
+                val previousPath = memory.settingsTitle.takeUnless { previous === home }
                 val previousClose = closeSettings
                 val previousRender = renderPage
-                val position = scroll.scrollY
                 renderPage = bind
                 bind(client.state.value)
                 memory.settingsTitle = if (previousPath == null) title else "$previousPath/$title"
                 showTitle(title)
-                scroll.removeAllViews()
-                scroll.addView(group, fill, wrap)
-                scroll.scrollTo(0, 0)
-                group.enter(x = 24)
+                previous.visibility = View.INVISIBLE
+                stack.addView(group, fill, fill)
+                group.scrollTo(0, 0)
+                reveal(group, 1)
                 closeSettings = {
                     closeSettings = previousClose
                     memory.settingsTitle = previousPath
                     showTitle(previousPath?.substringAfterLast('/'))
                     renderPage = previousRender
                     renderPage(client.state.value)
-                    scroll.removeAllViews()
-                    scroll.addView(previous, fill, wrap)
-                    previous.enter(x = -24)
-                    scroll.post { if (previous.parent === scroll) scroll.scrollTo(0, position) }
+                    group.animate().cancel()
+                    stack.removeView(group)
+                    reveal(previous, -1)
                 }
                 onOpen()
             }
@@ -988,6 +1030,7 @@ class MainActivity : Activity() {
             noUpdate
         }
         category(R.drawable.ic_menu_save, "数据与存储", onOpen = { client.storage(false) }) {
+            row(R.drawable.ic_menu_manage, "代理设置") { dialog = proxySettings(client, account) }
             section("存储用量", "Storage usage")
             val limits = CACHE_LIMITS
             val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }.toTypedArray()
@@ -1063,7 +1106,7 @@ class MainActivity : Activity() {
                     row(R.drawable.ic_menu_agenda, "", move) {
                         if (folder.id == 0) moveFolder(folder) else accountSettings.folder(folder)
                     }.apply {
-                        (getChildAt(1) as TextView).text = if (folder.id == 0) ui("全部") else folder.title
+                        (getChildAt(0) as TextView).text = if (folder.id == 0) ui("全部") else folder.title
                         setOnLongClickListener { moveFolder(folder); true }
                     }
                 }
@@ -1157,7 +1200,7 @@ class MainActivity : Activity() {
                         appearance.edit().putInt("language", index).apply()
                         recreate()
                     }
-                }.apply { (getChildAt(1) as TextView).text = language }
+                }.apply { (getChildAt(0) as TextView).text = language }
             }
             noUpdate
         }
@@ -1204,7 +1247,7 @@ class MainActivity : Activity() {
         val path = memory.settingsTitle?.split('/')
         memory.settingsTitle = null
         path?.forEach { sections[it]?.invoke() }
-        if (path != null) scroll.post { if (scroll.parent === root) showTitle(memory.settingsTitle?.substringAfterLast('/')) }
+        if (path != null) stack.post { if (stack.parent === root) showTitle(memory.settingsTitle?.substringAfterLast('/')) }
     }
 
 
@@ -1235,8 +1278,8 @@ class MainActivity : Activity() {
         val header = toolbar()
         val field = input("搜索本地和公开聊天").apply {
             background = null
-            setTextColor(Color.WHITE)
-            setHintTextColor(0xffd5e6f5.toInt())
+            setTextColor(headerInk)
+            setHintTextColor(headerHint)
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setText(query)
@@ -1293,7 +1336,7 @@ class MainActivity : Activity() {
         if (query != null) searchBar(query) else {
             val header = toolbar(false)
             heading = TextSwitcher(this).apply {
-                setFactory { label("", 20, Color.WHITE, true).line().apply { pad(16, 0) } }
+                setFactory { label("", 20, headerInk, true).line().apply { pad(16, 0) } }
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                 fun roll(from: Float, to: Float, entering: Boolean) = android.view.animation.AnimationSet(true).apply {
                     addAnimation(android.view.animation.TranslateAnimation(0f, 0f, from, to))
@@ -1307,16 +1350,24 @@ class MainActivity : Activity() {
             header.addView(heading, flex())
             header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
         }
+        var mutedScopes = emptySet<ChatKind>()
         var previews = false
         val rows = Rows<Chat>({ it.id }) { chat, recycled ->
             val row = recycled as? ChatRow ?: ChatRow()
             val detail = if (previews) chat.preview.ifBlank { ui("暂无消息") } else ""
-            row.bind(chat.id, chat.title.ifBlank { ui("未命名会话") }, detail, chat.unread, chat)
+            row.bind(chat.id, chat.title.ifBlank { ui("未命名会话") }, detail, chat.unread, chat, muted = chat.isMuted(mutedScopes))
             row
         }
         val list = listView()
-        val slideDuration = 270L
-        val slideCurve = easing
+        val slideDuration = 190L
+        val slideCurve = android.view.animation.DecelerateInterpolator()
+        var outgoing: ListView? = null
+        fun clearOutgoing() {
+            val old = outgoing ?: return
+            outgoing = null
+            old.animate().cancel()
+            (old.parent as? ViewGroup)?.removeView(old)
+        }
         val tabs = object : LinearLayout(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = blue }
             private val line = android.graphics.RectF()
@@ -1353,6 +1404,7 @@ class MainActivity : Activity() {
             }
         }
         val strip = HorizontalScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
             setBackgroundColor(chrome)
             elevation = 0f
             isHorizontalScrollBarEnabled = false
@@ -1487,8 +1539,10 @@ class MainActivity : Activity() {
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
-        root.addView(empty, fill, wrap)
-        if (search) root.addView(list, weight()) else {
+        if (search) {
+            root.addView(empty, fill, wrap)
+            root.addView(list, weight())
+        } else {
             val layer = object : FrameLayout(this) {
                 private var x0 = 0f
                 private var y0 = 0f
@@ -1511,6 +1565,8 @@ class MainActivity : Activity() {
                             if (dy > slop && dy >= dx) tracking = false
                             if (dx > slop * 1.5f && dx > dy * 1.6f) {
                                 dragging = true
+                                clearOutgoing()
+                                empty.animate().cancel()
                                 list.animate().cancel()
                                 return true
                             }
@@ -1525,9 +1581,8 @@ class MainActivity : Activity() {
                     val next = folders.getOrNull(index + if (dx < 0) 1 else -1)
                     when (e.actionMasked) {
                         android.view.MotionEvent.ACTION_MOVE -> if (motion) {
-                            val fraction = kotlin.math.abs(dx) / width.coerceAtLeast(1)
-                            list.translationX = dx / (1f + fraction * 2f) * if (next == null) 0.12f else 0.65f
-                            list.alpha = 1f - (fraction * 0.36f).coerceAtMost(0.16f)
+                            list.translationX = if (index < 0 || next == null) 0f else dx
+                            empty.translationX = list.translationX
                         }
                         android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL,
                         android.view.MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1535,14 +1590,17 @@ class MainActivity : Activity() {
                             if (e.actionMasked == android.view.MotionEvent.ACTION_UP && index >= 0 && next != null &&
                                 kotlin.math.abs(dx) >= minOf(dp(72).toFloat(), width * 0.17f)) {
                                 client.selectFolder(next.id)
-                            } else list.animate().translationX(0f).alpha(1f).setInterpolator(slideCurve)
-                                .setDuration(if (motion) 220L else 0L).start()
+                            } else {
+                                for (view in listOf(list, empty)) view.animate().translationX(0f)
+                                    .setInterpolator(slideCurve).setDuration(if (motion) 120L else 0L).start()
+                            }
                         }
                     }
                     return true
                 }
             }
             layer.addView(list, fill, fill)
+            layer.addView(empty, fill, wrap)
             list.setPadding(0, 0, 0, dp(76))
             val compose = tool(R.drawable.ic_menu_edit, ui("发起聊天")) { client.showPanel(Panel.CONTACTS) }
             composeButton = compose
@@ -1582,11 +1640,36 @@ class MainActivity : Activity() {
                     memory.listAnchor = null
                     val forward = folders.indexOfFirst { it.id == s.folder } > folders.indexOfFirst { it.id == folder }
                     list.animate().cancel()
-                    val distance = minOf(dp(42).toFloat(), list.width * 0.11f)
-                    list.translationX = if (!animateSwitch) 0f else if (forward) distance else -distance
-                    list.alpha = if (animateSwitch) 0.86f else 1f
-                    if (animateSwitch) list.animate().translationX(0f).alpha(1f)
-                        .setInterpolator(slideCurve).setDuration(slideDuration).start()
+                    empty.animate().cancel()
+                    clearOutgoing()
+                    if (animateSwitch && list.width > 0) {
+                        // Keep both pages one viewport apart, continuing from the finger position.
+                        val width = list.width.toFloat()
+                        val direction = if (forward) 1f else -1f
+                        val offset = (list.translationX * direction).coerceIn(-width, 0f) * direction
+                        val duration = (slideDuration * (1f - kotlin.math.abs(offset) / width)).toLong()
+                        if (list.childCount > 0 && duration > 0) {
+                            val old = listView().apply {
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                isVerticalScrollBarEnabled = false
+                                setPadding(0, 0, 0, list.paddingBottom)
+                                adapter = Rows(rows.id, rows.bind).apply { replace(rows.items) }
+                                setSelectionFromTop(list.firstVisiblePosition, list.getChildAt(0).top)
+                                translationX = offset
+                            }
+                            outgoing = old
+                            (list.parent as ViewGroup).addView(old, 0, FrameLayout.LayoutParams(fill, fill))
+                            old.animate().translationX(-direction * width).setInterpolator(slideCurve)
+                                .setDuration(duration).withEndAction { if (outgoing === old) clearOutgoing() }.start()
+                        }
+                        for (view in listOf(list, empty)) {
+                            view.translationX = direction * width + offset
+                            view.animate().translationX(0f).setInterpolator(slideCurve).setDuration(duration).start()
+                        }
+                    } else {
+                        list.translationX = 0f
+                        empty.translationX = 0f
+                    }
                     list.setSelection(0)
                 }
                 val ordered = s.orderedFolders()
@@ -1623,7 +1706,8 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            if (rows.items != data || previews != s.previews) {
+            if (rows.items != data || previews != s.previews || mutedScopes != s.mutedScopes) {
+                mutedScopes = s.mutedScopes
                 previews = s.previews
                 rows.replace(data)
                 if (!search && data.isNotEmpty()) memory.listAnchor?.let { (id, top) ->
@@ -1664,7 +1748,7 @@ class MainActivity : Activity() {
         hideKeyboard()
         closeImage = ::close
         layer.setOnClickListener { close() }
-        layer.addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() },
+        layer.addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() }.apply { setColorFilter(Color.WHITE) },
             FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.TOP))
         root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         pages.addView(layer, fill, fill)
@@ -1717,7 +1801,16 @@ class MainActivity : Activity() {
         private val title = label("", 17, ink, true).line()
         private val preview = label("", 15, subtle).line()
         private val date = label("", 12, subtle).line()
-        private val badge = label("", 12, white, true).apply { background = round(blue, 16); pad(8, 4) }
+        private val badge = label("", 13, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setSingleLine()
+        }
+        private val pin = ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_chat_pin)
+            setColorFilter(subtle)
+            contentDescription = ui("已置顶")
+        }
         init {
             gravity = Gravity.CENTER_VERTICAL
             pad(12, if (compact) 6 else 9)
@@ -1732,10 +1825,11 @@ class MainActivity : Activity() {
             addView(column().apply {
                 gravity = Gravity.END
                 addView(date)
-                addView(badge, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(4) })
+                addView(badge, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(5) })
+                addView(pin, LinearLayout.LayoutParams(dp(19), dp(19)).apply { topMargin = dp(5) })
             })
         }
-        fun bind(id: Long, titleText: String, detail: String, unread: Int, chat: Chat? = null, portrait: Portrait? = chat?.avatar) {
+        fun bind(id: Long, titleText: String, detail: String, unread: Int, chat: Chat? = null, portrait: Portrait? = chat?.avatar, muted: Boolean = false) {
             avatar.bind(id, titleText, portrait)
             title.text = if (chat?.kind == ChatKind.SECRET) "🔒 $titleText" else titleText
             val kind = when (chat?.kind) { ChatKind.GROUP -> "群组"; ChatKind.CHANNEL -> "频道"; else -> "" }
@@ -1744,8 +1838,23 @@ class MainActivity : Activity() {
             val time = (chat?.lastDate ?: 0) * 1000L
             date.text = if (time == 0L) "" else DateFormat.format(if (android.text.format.DateUtils.isToday(time)) "HH:mm" else "MM/dd", time)
             date.visibility = if (time == 0L) View.GONE else View.VISIBLE
-            badge.visibility = if (unread > 0 || chat?.pinned == true) View.VISIBLE else View.GONE
-            badge.text = when { unread > 99 -> "99+"; unread > 0 -> unread.toString(); else -> ui("置顶") }
+            val showCount = unread > 0
+            val showBadge = showCount || chat?.markedUnread == true
+            pin.visibility = if (!showBadge && chat?.pinned == true) View.VISIBLE else View.GONE
+            badge.visibility = if (showBadge) View.VISIBLE else View.GONE
+            if (showBadge) {
+                badge.text = unreadLabel(unread)
+                badge.contentDescription = if (showCount) ui("%d 条未读消息").format(unread) else ui("标记为未读")
+                val size = if (showCount) maxOf(dp(22), badge.lineHeight + dp(4)) else dp(10)
+                badge.minWidth = size
+                badge.height = size
+                badge.pad(if (unread >= 10) 6 else 0, 0)
+                val color = if (muted) {
+                    if (dark) 0xff526579.toInt() else 0xff627888.toInt()
+                } else blue
+                badge.setTextColor(if (dark && !muted) white else Color.WHITE)
+                badge.background = round(color, 32)
+            }
         }
     }
 
@@ -1783,15 +1892,78 @@ class MainActivity : Activity() {
         sheet.show()
     }
 
+    private fun composerSheet(build: LinearLayout.(android.app.Dialog) -> Unit) {
+        hideKeyboard()
+        val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(this)
+        val panel = column().apply {
+            setBackgroundColor(chrome)
+            pad(8, 10)
+            addView(View(this@MainActivity).apply { background = round(muted, 2) },
+                LinearLayout.LayoutParams(dp(34), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) })
+            build(sheet)
+        }
+        sheet.setContentView(ScrollView(this).apply { addView(panel, fill, wrap) })
+        dialog = sheet
+        sheet.show()
+        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+    }
+
+    private fun emojis(id: Long, field: EditText) {
+        if (!field.isEnabled) return
+        composerSheet { sheet ->
+            val columns = (resources.configuration.screenWidthDp / 46).coerceIn(5, 10)
+            val symbols = "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😜 🤪 🤗 🤔 🤫 🤭 😎 🥳 😏 😒 😔 🥺 😢 😭 😤 😡 🤯 😱 😴 🤤 😷 🤝 👍 👎 👏 🙌 👋 💪 🙏 🤞 👌 ✌️ ❤️ 🧡 💛 💚 💙 💜 💔 💕 🔥 🎉 🎁 🌹 ✨ ⭐ 🌙 ☀️ 😺 🐶 🐼 🍀 ☕ 🍰 🚀 ✅ 💯"
+            symbols.split(' ').chunked(columns).forEach { row ->
+                val strip = LinearLayout(this@MainActivity).apply { weightSum = columns.toFloat() }
+                row.forEach { symbol ->
+                    strip.addView(label(symbol, 25, ink).apply {
+                        gravity = Gravity.CENTER
+                        setOnClickListener {
+                            if (page?.chat != id || !field.isEnabled) return@setOnClickListener
+                            val a = field.selectionStart.coerceAtLeast(0)
+                            val b = field.selectionEnd.coerceAtLeast(0)
+                            field.text.replace(minOf(a, b), maxOf(a, b), symbol)
+                            field.setSelection(minOf(a, b) + symbol.length)
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(46), 1f))
+                }
+                addView(strip, fill, wrap)
+            }
+            val bar = LinearLayout(this@MainActivity)
+            if (client.state.value.selected?.kind != ChatKind.SECRET) bar.addView(action("收藏贴纸") {
+                sheet.dismiss(); if (canSend(id)) stickers(id)
+            }, flex())
+            bar.addView(action("完成", true) { sheet.dismiss() }, flex())
+            addView(bar, fill, wrap)
+        }
+    }
+
     private fun attachments(id: Long) {
         if (!canSend(id) || pick != null) return
-        hideKeyboard()
-        val kinds = listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE, MediaKind.DOCUMENT, MediaKind.STICKER)
-        actionSheet("发送附件（最多 ${AttachmentPicker.LIMIT_MIB} MiB）",
-            listOf(ui("图片"), ui("视频"), ui("音频"), ui("语音（OGG Opus）"), ui("文档"), ui("收藏贴纸"))) { index ->
-            if (!canSend(id) || pick != null) return@actionSheet
-            val kind = kinds[index]
-            if (kind == MediaKind.STICKER) stickers(id) else chooseFile(id, kind)
+        composerSheet { sheet ->
+            addView(label(ui("发送附件（最多 %d MiB）").format(AttachmentPicker.LIMIT_MIB), 15, ink, true).apply { pad(10, 8) })
+            val strip = LinearLayout(this@MainActivity)
+            fun option(title: String, icon: String, color: Int, kind: MediaKind) {
+                val item = column().apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    pad(0, 8)
+                    addView(label(icon, 25, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER; background = round(color, 26)
+                    }, dp(52), dp(52))
+                    addView(label(ui(title), 13, ink).apply { pad(0, 6) })
+                    setOnClickListener {
+                        sheet.dismiss()
+                        if (canSend(id) && pick == null) chooseFile(id, kind)
+                    }
+                }
+                strip.addView(item, flex())
+            }
+            option("相册", "▧", 0xff438fea.toInt(), MediaKind.PHOTO)
+            option("文档", "▤", 0xff7467da.toInt(), MediaKind.DOCUMENT)
+            option("音频", "♫", 0xffee745e.toInt(), MediaKind.AUDIO)
+            option("语音", "≋", 0xff27ae84.toInt(), MediaKind.VOICE)
+            addView(strip, fill, wrap)
+            addView(label(ui("相册可混选图片和视频，最多 10 项"), 13, muted).apply { pad(10, 6) })
         }
     }
 
@@ -1799,7 +1971,7 @@ class MainActivity : Activity() {
         requestCode = (requestCode + 1) % 65535
         pick = Pick(id, kind, requestCode)
         try {
-            startActivityForResult(AttachmentPicker.intent(kind), requestCode)
+            startActivityForResult(AttachmentPicker.intent(kind, id != 0L && kind != MediaKind.VOICE), requestCode)
         } catch (_: Exception) {
             cancelPick()
             Toast.makeText(this, ui("无法打开系统文件选择器"), Toast.LENGTH_SHORT).show()
@@ -1836,39 +2008,85 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val target = pick ?: return
         if (target.request != requestCode || copying != null) return
-        val uri = data?.data
-        fun valid() = if (target.chat != 0L) canSend(target.chat) else client.state.value.let {
+        val clip = data?.clipData
+        val limit = if (target.chat == 0L || target.kind == MediaKind.VOICE) 1 else 10
+        val uris = if (clip == null) listOfNotNull(data?.data) else
+            (0 until minOf(clip.itemCount, limit + 1)).mapNotNull { clip.getItemAt(it).uri }.distinct()
+        fun valid() = pick === target && if (target.chat != 0L) canSend(target.chat) else client.state.value.let {
             it.account == memory.account && it.panel == Panel.SETTINGS && it.profile != null && it.selected == null
         }
-        if (resultCode != RESULT_OK || uri == null || !valid()) {
+        if (resultCode != RESULT_OK || uris.isEmpty() || !valid() || uris.size > limit || uris.any { it.scheme != "content" }) {
+            if (uris.size > limit) Toast.makeText(this, ui("选择数量超过限制"), Toast.LENGTH_SHORT).show()
             cancelPick()
             return
         }
-        copying = CoroutineScope(Dispatchers.IO).launch {
-            val file = try {
-                AttachmentPicker.prepare(applicationContext, uri, target.kind)
-            } catch (_: Exception) {
-                ensureActive()
-                null
-            }
-            runOnUiThread {
-                if (pick !== target) return@runOnUiThread
-                copying = null
-                pick = null
-                if (!valid() || collection == null) {
-                    if (collection != null) render(client.state.value)
-                    return@runOnUiThread
+        val state = client.state.value
+        fun submit(caption: String) {
+            if (!valid() || copying != null) return
+            copying = CoroutineScope(Dispatchers.IO).launch {
+                val files = try {
+                    uris.map { uri ->
+                        ensureActive()
+                        val kind = if (target.chat != 0L && target.kind == MediaKind.PHOTO &&
+                            contentResolver.getType(uri)?.startsWith("video/") == true) MediaKind.VIDEO else target.kind
+                        val file = AttachmentPicker.prepare(applicationContext, uri, kind)
+                        OutgoingFile(kind, file.path, file.width, file.height, file.duration)
+                    }
+                } catch (_: Exception) {
+                    ensureActive()
+                    null
                 }
-                if (file == null) {
-                    Toast.makeText(this@MainActivity, "无法读取附件，请检查格式和大小", Toast.LENGTH_LONG).show()
-                } else {
-                    if (target.chat == 0L) client.changeAvatar(file.path)
-                    else client.sendFile(target.chat, target.kind, file.path, file.width, file.height, file.duration)
+                runOnUiThread {
+                    if (pick !== target) return@runOnUiThread
+                    val ready = valid() && collection != null
+                    copying = null
+                    pick = null
+                    if (!ready) return@runOnUiThread
+                    if (files == null) Toast.makeText(this@MainActivity, ui("无法读取附件，请检查格式和大小"), Toast.LENGTH_LONG).show()
+                    else if (target.chat == 0L) client.changeAvatar(files.single().path)
+                    else client.sendFiles(state.account, state.conversationId, target.chat, files, caption)
+                    update(client.state.value)
                 }
-                update(client.state.value)
             }
+            update(client.state.value)
         }
-        update(client.state.value)
+        if (target.chat == 0L) return submit("")
+        composerSheet { sheet ->
+            val previews = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            sheet.setOnDismissListener {
+                previews.cancel()
+                if (pick === target && copying == null) cancelPick()
+            }
+            val strip = LinearLayout(this@MainActivity)
+            uris.forEachIndexed { i, uri ->
+                val frame = FrameLayout(this@MainActivity).apply { background = round(sky, 12); clipToOutline = true }
+                val image = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                frame.addView(image, fill, fill)
+                val name = label("${i + 1}", 13, Color.WHITE).line().apply { pad(6, 3); background = round(0x88000000.toInt(), 8) }
+                frame.addView(name, FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.START))
+                strip.addView(frame, LinearLayout.LayoutParams(dp(134), dp(134)).apply { marginEnd = dp(4) })
+                previews.launch {
+                    val title = withContext(Dispatchers.IO) {
+                        runCatching {
+                            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                        }.getOrNull()
+                    }
+                    name.text = "${i + 1}  " + (title ?: ui("附件"))
+                    if (Build.VERSION.SDK_INT >= 29 && target.kind == MediaKind.PHOTO) {
+                        image.setImageBitmap(withContext(Dispatchers.IO) {
+                            runCatching { contentResolver.loadThumbnail(uri, android.util.Size(320, 320), null) }.getOrNull()
+                        })
+                    }
+                }
+            }
+            addView(HorizontalScrollView(this@MainActivity).apply { addView(strip) }, fill, wrap)
+            val caption = input("添加说明…").apply { maxLines = 4; filters = arrayOf(android.text.InputFilter.LengthFilter(1024)) }
+            addView(caption, fill, wrap)
+            addView(action("发送", true) {
+                submit(caption.text.toString()); sheet.dismiss()
+            }.apply { text = ui("发送") + "  (${uris.size})" }, fill, wrap)
+        }
     }
 
     private fun groupProfile(chat: Chat, jump: (Long) -> Unit, tag: String? = null) {
@@ -1893,7 +2111,7 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
             addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
-            addView(label(chat.title.ifBlank { ui("未命名会话") }, 18, Color.WHITE, true).line(), flex())
+            addView(label(chat.title.ifBlank { ui("未命名会话") }, 18, headerInk, true).line(), flex())
         }
         sheet.addView(header, fill, dp(56))
         sheet.addView(query, fill, wrap)
@@ -1940,9 +2158,9 @@ class MainActivity : Activity() {
             val identity = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(toolbarColor); pad(18, 14) }
             identity.addView(Avatar(28, allowPreview = true).apply { bind(chat.id, chat.title, chat.avatar) }, dp(74), dp(74))
             val kind = ui(if (chat.kind == ChatKind.CHANNEL) "频道" else "群组")
-            val countLabel = label(kind, 14, Color.WHITE)
+            val countLabel = label(kind, 14, headerHint)
             identity.addView(column().apply {
-                pad(16, 0); addView(label(chat.title, 20, Color.WHITE, true)); addView(countLabel)
+                pad(16, 0); addView(label(chat.title, 20, headerInk, true)); addView(countLabel)
             }, flex())
             summary.addView(identity, fill, wrap)
             val actions = LinearLayout(this).apply { pad(8, 6); setBackgroundColor(chrome) }
@@ -2090,8 +2308,8 @@ class MainActivity : Activity() {
         val header = toolbar()
         val icon = Avatar(17, allowPreview = true)
         header.addView(icon, dp(40), dp(40))
-        val title = label("", 17, Color.WHITE, true).line()
-        val subtitle = label("", 13, 0xffd5e6f5.toInt()).line()
+        val title = label("", 17, headerInk, true).line()
+        val subtitle = label("", 13, headerHint).line()
         var jumpToMessage: (Long) -> Unit = {}
         fun details() {
             client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage) }
@@ -2123,8 +2341,8 @@ class MainActivity : Activity() {
             }
             row
         }
-        val day = label("", 13, Color.WHITE, true).apply {
-            background = round(0x99000000.toInt(), 16)
+        val day = label("", 13, if (dark) Color.WHITE else blue, true).apply {
+            background = round(if (dark) 0x99000000.toInt() else Color.WHITE, 16)
             pad(12, 5)
             visibility = View.GONE
         }
@@ -2138,7 +2356,7 @@ class MainActivity : Activity() {
         }
         var prior = -1
         val list = listView().apply {
-            setBackgroundColor(if (dark) 0xff111d29.toInt() else 0xffe6eff7.toInt())
+            setBackgroundColor(if (dark) 0xff111d29.toInt() else 0xffebf6ff.toInt())
             divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             dividerHeight = 0
             pad(8, 6)
@@ -2166,6 +2384,33 @@ class MainActivity : Activity() {
                 if (state.selected?.id == id && state.hasOlder && !state.loadingHistory && state.error == null) client.loadOlder()
             }
         }
+        // Sample after ListView has laid out the current adapter, not when history arrives.
+        var shownPage = -1L
+        var shownFirst = -1
+        var shownLast = -1
+        var shownRows: List<List<Message>>? = null
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            val state = rendered
+            val first = list.firstVisiblePosition
+            val last = list.lastVisiblePosition
+            if (state != null && state.selected?.id == id && list.isShown && list.hasWindowFocus() &&
+                collection != null && closeImage == null && first >= 0 && last in first until rows.count &&
+                (shownRows !== rows.items || shownPage != state.conversationId || shownFirst != first || shownLast != last)) {
+                shownPage = state.conversationId
+                shownFirst = first
+                shownLast = last
+                shownRows = rows.items
+                val ids = rows.items.subList(first, last + 1).flatMap { group ->
+                    group.mapNotNull { msg -> msg.id.takeIf { it > 0 && msg.status.isEmpty() } }
+                }
+                if (ids.isNotEmpty()) client.viewed(state.account, shownPage, id, ids)
+            }
+            true
+        }
+        list.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnPreDrawListener(observer) }
+            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnPreDrawListener(observer) }
+        })
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
         val layer = FrameLayout(this)
         layer.addView(empty, fill, fill)
@@ -2191,10 +2436,11 @@ class MainActivity : Activity() {
             setText(memory.drafts[id].orEmpty())
             setSelection(length())
         }
-        val attach = tool(R.drawable.ic_menu_add, ui("发送附件或收藏贴纸")) { attachments(id) }.apply {
+        val emoji = tool(R.drawable.ic_chat_smile, ui("表情")) { emojis(id, field) }.apply { setColorFilter(subtle) }
+        val attach = tool(R.drawable.ic_chat_clip, ui("附件")) { attachments(id) }.apply {
             setColorFilter(subtle)
         }
-        composer.addView(attach)
+        composer.addView(emoji)
         val commands = action("命令") {
             val state = client.state.value
             val items = state.botCommands
@@ -2210,6 +2456,7 @@ class MainActivity : Activity() {
         }
         composer.addView(commands)
         composer.addView(field, flex())
+        composer.addView(attach)
         val send = tool(R.drawable.ic_menu_send, ui("发送")) {
             val s = client.state.value
             val text = field.text.toString()
@@ -2257,8 +2504,9 @@ class MainActivity : Activity() {
             if (id !in memory.drafts && field.length() > 0) field.text.clear()
             commands.visibility = if (s.botCommands.isEmpty()) View.GONE else View.VISIBLE
             commands.available(!s.sending && copying == null)
+            emoji.available(ready)
             attach.available(!s.sending && copying == null)
-            attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("发送附件或收藏贴纸")
+            attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("附件")
             send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
             send.contentDescription = if (s.sending) ui("发送中") else ui("发送")
             if (messages != s.messages || timestamps != s.timestamps) {
@@ -2294,6 +2542,120 @@ class MainActivity : Activity() {
         }
     }
 
+    private inner class AlbumView : LinearLayout(this@MainActivity) {
+        private val sender = label("", 13, blue, true).apply { pad(8, 3) }
+        private val reply = label("", 13, muted).line().apply { pad(8, 3) }
+        private val above = column()
+        private val below = column()
+        private val grid = FrameLayout(context).apply {
+            background = round(subtle, (bubbleRadius - 3).coerceAtLeast(3))
+            clipToOutline = true
+        }
+        private val stamp = label("", 11, muted).line().apply { pad(6, 2) }
+        private val layer = FrameLayout(context).apply { addView(grid, fill, wrap) }
+        init {
+            orientation = VERTICAL
+            pad(3, 3)
+            addView(sender)
+            addView(reply)
+            addView(above, fill, wrap)
+            addView(layer, fill, wrap)
+            addView(below, fill, wrap)
+        }
+        fun bind(chatId: Long, group: List<Message>, timestamps: Boolean, width: Int,
+                 search: (String) -> Unit, mention: (Message) -> Unit) {
+            val first = group.first()
+            val state = client.state.value
+            sender.text = first.sender
+            sender.visibility = if (!first.outgoing && first.sender.isNotBlank()) VISIBLE else GONE
+            sender.setOnClickListener(if (first.senderUsername.isNotBlank() && state.selected?.kind == ChatKind.GROUP)
+                OnClickListener { mention(first) } else null)
+            reply.visibility = if (first.replyId != 0L) VISIBLE else GONE
+            reply.text = "回复消息 #${first.replyId}"
+            val tiles = albumTiles(group.map { it.attachment!! }, width - paddingLeft - paddingRight, dp(2))
+            grid.layoutParams.height = tiles.maxOf { it.y + it.height }
+            while (grid.childCount > group.size) grid.removeViewAt(grid.childCount - 1)
+            above.removeAllViews()
+            below.removeAllViews()
+            group.forEachIndexed { i, message ->
+                val tile = tiles[i]
+                val cell = grid.getChildAt(i) as? AlbumCell ?: AlbumCell().also { grid.addView(it) }
+                cell.layoutParams = FrameLayout.LayoutParams(tile.width, tile.height, Gravity.TOP or Gravity.LEFT).apply {
+                    leftMargin = tile.x; topMargin = tile.y
+                }
+                cell.bind(chatId, message)
+                val content = message.bubbleContent()
+                if (content.text.isNotBlank()) {
+                    val caption = label("", sizes[fontIndex], ink).apply {
+                        pad(8, 4)
+                        setTextIsSelectable(true)
+                        setLinkTextColor(blue)
+                        setOnLongClickListener { messageMenu(chatId, message); true }
+                        bindLinks(content) {
+                            when {
+                                it.isCommand -> sendCommand(chatId, state.account, state.conversationId, it.url)
+                                it.isTag -> search(it.url)
+                                else -> client.openMention(chatId, it)
+                            }
+                        }
+                    }
+                    (if (message.captionAbove) above else below).addView(caption, fill, wrap)
+                }
+            }
+            val overlay = below.childCount == 0
+            (stamp.parent as? ViewGroup)?.removeView(stamp)
+            val status = group.map { it.status }.filter { it.isNotBlank() }.distinct().joinToString(" ")
+            val time = if (timestamps) DateFormat.format("HH:mm", Date(group.last().date * 1000L)) else ""
+            stamp.text = "$time  $status".trim()
+            stamp.visibility = if (stamp.text.isEmpty()) GONE else VISIBLE
+            stamp.setTextColor(if (overlay) Color.WHITE else muted)
+            stamp.background = if (overlay) round(0x77000000, 10) else null
+            if (overlay) layer.addView(stamp, FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.BOTTOM).apply {
+                marginEnd = dp(5); bottomMargin = dp(4)
+            }) else below.addView(stamp, LinearLayout.LayoutParams(wrap, wrap).apply { gravity = Gravity.END })
+        }
+    }
+
+    private inner class AlbumCell : FrameLayout(this@MainActivity) {
+        private val picture = pictures.Picture(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        private val play = label("▶", 17, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = round(0x77000000, 20)
+        }
+        private val badge = label("", 12, Color.WHITE).line().apply {
+            pad(5, 1); background = round(0x77000000, 10)
+        }
+        init {
+            setBackgroundColor(0xff29323b.toInt())
+            addView(picture, fill, fill)
+            addView(play, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+            addView(badge, FrameLayout.LayoutParams(wrap, wrap, Gravity.START or Gravity.TOP).apply {
+                marginStart = dp(4); topMargin = dp(4)
+            })
+        }
+        fun bind(chatId: Long, message: Message) {
+            val a = message.attachment!!
+            val video = a.kind == MediaKind.VIDEO
+            val thumb = if (a.spoiler || appearance.getBoolean("power", false) ||
+                !appearance.getBoolean("thumbnails", true)) 0 else a.previewId
+            picture.bind(thumb, 640) { if (!video) picture.setImageResource(R.drawable.ic_menu_gallery) }
+            if (thumb == 0) picture.setImageDrawable(if (video) null else getDrawable(R.drawable.ic_menu_gallery))
+            play.visibility = if (video) VISIBLE else GONE
+            badge.text = when {
+                a.downloading && a.bytes > 0 -> "${(100.0 * a.downloaded / a.bytes).toInt().coerceIn(0, 100)}%"
+                video && a.duration > 0 -> "%d:%02d".format(a.duration / 60, a.duration % 60)
+                else -> ""
+            }
+            badge.visibility = if (badge.text.isEmpty()) GONE else VISIBLE
+            contentDescription = if (video) ui("播放") else ui("图片")
+            setOnLongClickListener { messageMenu(chatId, message); true }
+            setOnClickListener {
+                if (video) playMedia(this@MainActivity, client, chatId, message)
+                else viewImage(a.fileId, ui("图片"), picture)
+            }
+        }
+    }
+
     private inner class MessageRow : LinearLayout(this@MainActivity) {
         private val card = column()
         init { addView(card, wrap, wrap) }
@@ -2307,6 +2669,13 @@ class MainActivity : Activity() {
             setPaddingRelative(if (first.outgoing) dp(42) else 0, dp(4), if (first.outgoing) 0 else dp(42), 0)
             card.background = if (clear) null else round(if (first.outgoing) ice else white, bubbleRadius)
             card.layoutParams.width = if (multi) dp(minOf(320, (resources.configuration.screenWidthDp - 60).coerceAtLeast(120))) else wrap
+            val visualAlbum = group.isVisualAlbum()
+            if (visualAlbum != (card.getChildAt(0) is AlbumView)) card.removeAllViews()
+            if (visualAlbum) {
+                val album = card.getChildAt(0) as? AlbumView ?: AlbumView().also { card.addView(it, fill, wrap) }
+                album.bind(chatId, group, timestamps, card.layoutParams.width, search, mention)
+                return
+            }
             while (card.childCount > group.size) card.removeViewAt(card.childCount - 1)
             group.forEachIndexed { index, message ->
                 val part = card.getChildAt(index) as? Bubble ?: Bubble().also { card.addView(it, wrap, wrap) }
@@ -2431,7 +2800,7 @@ class MainActivity : Activity() {
             badge.visibility = View.GONE
             audioPlay.setOnClickListener { media.performClick() }
             info.visibility = if (a == null || photo != null || video) View.GONE else View.VISIBLE
-            info.layoutParams = LinearLayout.LayoutParams(if (audio || document) dp(minOf(262, side - 80)) else wrap,
+            info.layoutParams = LinearLayout.LayoutParams(if (joinedTop || joinedBottom) fill else if (audio || document) dp(minOf(262, side - 80)) else wrap,
                 if (audio) dp(if (a.kind == MediaKind.VOICE) 56 else 68) else wrap)
             info.minimumHeight = if (document) dp(54) else 0
             media.maxLines = if (audio) 2 else 1
@@ -2503,7 +2872,7 @@ class MainActivity : Activity() {
             stamp.setTextColor(if (overlay) Color.WHITE else muted)
             stamp.text = if (timestamps && !joinedBottom) {
                 (DateFormat.format("HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
-            } else m.status
+            } else if (joinedBottom) "" else m.status
             stamp.visibility = if (stamp.text.isBlank() || (joinedBottom && m.status.isBlank())) View.GONE else View.VISIBLE
             val textEnd = !above && body.visibility == View.VISIBLE
             val reserve = if (stamp.visibility == View.VISIBLE) {

@@ -2,6 +2,21 @@ apply plugin: 'com.android.application'
 
 def apiId = providers.environmentVariable('TELEGRAM_API_ID').getOrElse('0')
 def apiHash = providers.environmentVariable('TELEGRAM_API_HASH').getOrElse('')
+// Optional per-user Windows DPAPI store. Explicit environment values always win.
+if (apiId == '0' && !apiHash && System.getProperty('os.name').startsWith('Windows') &&
+        !System.getenv('CI') && new File(System.getenv('LOCALAPPDATA') ?: '', 'NeroGram/build.xml').isFile()) {
+    def local = providers.exec {
+        commandLine 'powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '''
+            $ErrorActionPreference = 'Stop'
+            $secret = Import-Clixml (Join-Path $env:LOCALAPPDATA 'NeroGram/build.xml')
+            if ($secret -isnot [Security.SecureString]) { exit 1 }
+            [Console]::Write([Net.NetworkCredential]::new('', $secret).Password)
+        '''
+    }.standardOutput.asText.get().trim().split(':', 2)
+    if (local.length != 2) throw new GradleException('Invalid local Telegram credentials')
+    apiId = local[0]
+    apiHash = local[1]
+}
 if (!(apiId ==~ /[0-9]{1,10}/) || apiId.toLong() > Integer.MAX_VALUE ||
         (apiId == '0' ? apiHash != '' : !(apiId ==~ /[1-9][0-9]*/ && apiHash ==~ /[0-9a-fA-F]{32}/))) {
     throw new GradleException('Invalid Telegram application credentials')
@@ -20,8 +35,8 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        versionCode 200017
-        versionName '2.0.17'
+        versionCode 200023
+        versionName '2.0.23'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'

@@ -1,8 +1,8 @@
 <resources>
     <style name="Theme.Nerogram" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#17679F</item>
-        <item name="colorSecondaryContainer">#D4EBFF</item>
+        <item name="colorPrimary">#096DB0</item>
+        <item name="colorSecondaryContainer">#D5EDFF</item>
         <item name="colorSurface">#FFFFFF</item>
-        <item name="android:windowBackground">#EFF3F8</item>
+        <item name="android:windowBackground">#F2F9FF</item>
     </style>
 </resources>

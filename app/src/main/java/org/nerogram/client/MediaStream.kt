@@ -6,12 +6,15 @@ import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import java.io.IOException
 import java.io.RandomAccessFile
 
 data class PlaybackKey(val account: Int, val chat: Long, val message: Long, val fileId: Int) {
-    internal fun valid(screen: Screen) = screen.playableMedia(account, chat, message)?.fileId == fileId
+    internal fun valid(screen: Screen) = screen.auth == Auth.READY && screen.account == account &&
+        (screen.activePlayback == this || screen.playableMedia(account, chat, message)?.fileId == fileId)
 }
 data class MediaRange(val path: String, val end: Long, val total: Long)
 internal const val MAX_RANGE = 1024 * 1024
@@ -26,6 +29,18 @@ internal fun JSONObject.availableRange(offset: Long, limit: Int): MediaRange? {
     val end = start + local.optLong("downloaded_prefix_size")
     if (offset < start || end <= offset) return null
     return MediaRange(path, minOf(end, offset + limit), total)
+}
+
+// Keep the same byte offset while TDLib reconnects. Cancellation of the player or
+// a seek cancels both the network wait and the outstanding download.
+internal suspend fun readMediaRange(state: StateFlow<Screen>, key: PlaybackKey,
+                                    read: suspend () -> MediaRange?): MediaRange? {
+    while (key.valid(state.value)) {
+        read()?.let { return it }
+        if (state.value.connection == Connection.READY) return null
+        state.first { !key.valid(it) || it.connection == Connection.READY }
+    }
+    return null
 }
 
 internal class MediaStream(private val context: Context, private val client: Client,
@@ -44,7 +59,7 @@ internal class MediaStream(private val context: Context, private val client: Cli
         lastScreen = screen
     }
     private fun request(start: Long, size: Int) = CoroutineScope(playback + Dispatchers.IO).async {
-        client.mediaRange(key, start, size)
+        readMediaRange(client.state, key) { client.mediaRange(key, start, size) }
     }
     private fun refill() {
         checkAccess()

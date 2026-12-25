@@ -148,15 +148,21 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun openMention(chatId: Long, link: MessageLink) { actions.add { openMention(chatId, link) } }
     override fun open(chat: Chat) { actions.add { open(chat) } }
     override fun resendCode() { actions.add { resendCode() } }
+    override fun viewed(account: Int, conversationId: Long, chatId: Long, ids: List<Long>) {
+        actions.add { viewed(account, conversationId, chatId, ids) }
+    }
     override fun back() { actions.add { back() } }
     override fun loadOlder() { actions.add { loadOlder() } }
     override fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
         actions.add { sendCommand(account, conversationId, chatId, command) }
     }
     override fun send(text: String) { actions.add { send(text) } }
-    override fun sendFile(chatId: Long, kind: MediaKind, path: String, width: Int, height: Int, duration: Int) { actions.add { sendFile(chatId, kind, path, width, height, duration) } }
+    override fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String) {
+        actions.add { sendFiles(account, conversation, chatId, files, caption) }
+    }
     override fun loadStickers() { actions.add { loadStickers() } }
     override fun sendSticker(chatId: Long, sticker: FavoriteSticker) { actions.add { sendSticker(chatId, sticker) } }
+    override fun playback(key: PlaybackKey?) { actions.add { playback(key) } }
     override suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange? {
         val pending = kotlinx.coroutines.CompletableDeferred<MediaRange?>()
         actions.add { mediaRange(key, offset, limit, pending) }
@@ -186,6 +192,9 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun edit(chatId: Long, messageId: Long, text: String) { actions.add { edit(chatId, messageId, text) } }
     override fun delete(chatId: Long, messageId: Long) { actions.add { delete(chatId, messageId) } }
     override fun switchAccount(account: Int) { actions.add { switchAccount(account) } }
+    override fun proxy(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
+        actions.add { proxy(account, query, done) }
+    }
     override fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
         actions.add { setting(account, query, done) }
     }
