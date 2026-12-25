@@ -1659,7 +1659,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private inner class Avatar(size: Int) : FrameLayout(this@MainActivity) {
+    private inner class Avatar(size: Int, private val allowPreview: Boolean = false) : FrameLayout(this@MainActivity) {
         private val initial = label("", size, Color.WHITE, true).apply { gravity = Gravity.CENTER }
         private val photo = pictures.Picture(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         init {
@@ -1676,9 +1676,12 @@ class MainActivity : Activity() {
             initial.text = value.substring(0, value.offsetByCodePoints(0, 1))
             photo.bind(portrait?.small ?: 0, 256)
             contentDescription = "$value 的头像"
-            setOnClickListener(null)
-            isClickable = portrait != null
-            if (portrait != null) setOnClickListener { viewImage(portrait.big, value, photo, avatar = true) }
+            // List avatars leave all taps and long presses to the parent row.
+            if (!allowPreview) return
+            if (portrait == null) {
+                setOnClickListener(null)
+                isClickable = false
+            } else setOnClickListener { viewImage(portrait.big, value, photo, avatar = true) }
         }
     }
     private inner class ChatRow : LinearLayout(this@MainActivity) {
@@ -1907,7 +1910,7 @@ class MainActivity : Activity() {
         }
         if (tag == null) {
             val identity = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(toolbarColor); pad(18, 14) }
-            identity.addView(Avatar(28).apply { bind(chat.id, chat.title, chat.avatar) }, dp(74), dp(74))
+            identity.addView(Avatar(28, allowPreview = true).apply { bind(chat.id, chat.title, chat.avatar) }, dp(74), dp(74))
             val kind = ui(if (chat.kind == ChatKind.CHANNEL) "频道" else "群组")
             val countLabel = label(kind, 14, Color.WHITE)
             identity.addView(column().apply {
@@ -2057,7 +2060,7 @@ class MainActivity : Activity() {
 
     private fun conversation(id: Long) {
         val header = toolbar()
-        val icon = Avatar(17)
+        val icon = Avatar(17, allowPreview = true)
         header.addView(icon, dp(40), dp(40))
         val title = label("", 17, Color.WHITE, true).line()
         val subtitle = label("", 13, 0xffd5e6f5.toInt()).line()
