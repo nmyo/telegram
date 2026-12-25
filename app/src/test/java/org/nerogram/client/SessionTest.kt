@@ -758,6 +758,8 @@ class SessionTest {
         val avatar = td("chatPhotoInfo", "small" to td("file", "id" to 11), "big" to td("file", "id" to 12))
         client.receive(td("updateChatPhoto", "chat_id" to 1, "photo" to avatar))
         assertEquals(Portrait(11, 12), client.screen.chats.single().avatar)
+        val activity = mutableListOf<Boolean>()
+        client.downloadActivity = { activity.add(it) }
         val a = kotlinx.coroutines.CompletableDeferred<String?>()
         val b = kotlinx.coroutines.CompletableDeferred<String?>()
         client.resolve(1, 11, 6, a); client.resolve(1, 11, 6, b)
@@ -766,6 +768,13 @@ class SessionTest {
         assertTrue(a.isCompleted && b.isCompleted)
         client.resolve(2, 11, 6, kotlinx.coroutines.CompletableDeferred())
         assertEquals(1, wire.count { it.type == "downloadFile" })
+        val full = kotlinx.coroutines.CompletableDeferred<String?>()
+        client.resolve(1, 12, picturePriority(AVATAR_EDGE), full)
+        assertEquals(12, wire.last().getInt("file_id"))
+        reply(wire.last(), td("error", "code" to 404))
+        assertTrue(full.isCompleted)
+        assertTrue(activity.isEmpty())
+        assertEquals(24, picturePriority(2048))
         client.receive(td("updateChatPhoto", "chat_id" to 1))
         assertNull(client.screen.chats.single().avatar)
     }

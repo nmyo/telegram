@@ -10,6 +10,10 @@ import kotlinx.coroutines.*
 internal fun Context.motionEnabled() = android.animation.ValueAnimator.areAnimatorsEnabled() &&
     !getSharedPreferences("appearance", Context.MODE_PRIVATE).getBoolean("power", false)
 
+// Avatar previews are interactive reads, not background file transfers.
+internal const val AVATAR_EDGE = 1024
+internal fun picturePriority(edge: Int) = if (edge <= AVATAR_EDGE) 6 else 24
+
 internal class Pictures(private val client: Client) {
     private val images = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
@@ -50,8 +54,13 @@ internal class Pictures(private val client: Client) {
                     if (placeholder != null) setImageBitmap(placeholder)
                     job = scope.launch {
                         if (edge <= 640) delay(75)
-                        val path = client.resolve(account, file, if (edge > 640) 24 else 6)
-                        val bitmap = path?.let { decodeSample(it, edge) }
+                        val bitmap = try {
+                            client.resolve(account, file, picturePriority(edge))?.let { decodeSample(it, edge) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            null
+                        }
                         ensureActive()
                         post {
                             if (token == key && isAttachedToWindow && client.state.value.account == account) {
@@ -61,7 +70,7 @@ internal class Pictures(private val client: Client) {
                                     setImageBitmap(bitmap)
                                     if (placeholder == null && context.motionEnabled()) {
                                         alpha = 0f
-                                        animate().alpha(1f).setDuration(140).start()
+                                        animate().alpha(1f).setDuration(185).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                                     }
                                 }
                             }

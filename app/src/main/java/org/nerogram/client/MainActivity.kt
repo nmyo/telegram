@@ -50,21 +50,21 @@ class MainActivity : Activity() {
     }
 
     private val dark by lazy { resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES }
-    private val sky by lazy { if (dark) 0xff141e28.toInt() else 0xffebf1f6.toInt() }
-    private val white by lazy { if (dark) 0xff1b2733.toInt() else 0xfffcfdff.toInt() }
-    private val ink by lazy { if (dark) 0xffe6edf4.toInt() else 0xff1c2b39.toInt() }
-    private val muted by lazy { if (dark) 0xffbfcedb.toInt() else 0xff455e73.toInt() }
+    private val sky by lazy { if (dark) 0xff101923.toInt() else 0xffeff3f8.toInt() }
+    private val white by lazy { if (dark) 0xff192531.toInt() else 0xffffffff.toInt() }
+    private val ink by lazy { if (dark) 0xffedf3fa.toInt() else 0xff17283a.toInt() }
+    private val muted by lazy { if (dark) 0xffbdcddd.toInt() else 0xff475f75.toInt() }
     private val blue by lazy { NeroStyle.accent(sky) }
     private val ice by lazy {
         when (appearance.getInt("palette", 0)) {
-            1 -> if (dark) 0xff174e45.toInt() else 0xffc1efdf.toInt()
-            2 -> if (dark) 0xff493766.toInt() else 0xffe9dcff.toInt()
+            1 -> if (dark) 0xff20483f.toInt() else 0xffd2f3e6.toInt()
+            2 -> if (dark) 0xff41365d.toInt() else 0xffebe3fc.toInt()
             else -> NeroStyle.outgoing(sky)
         }
     }
-    private val toolbarColor get() = if (dark) 0xff293e51.toInt() else 0xff476d8c.toInt()
-    private val chrome get() = if (dark) 0xff213141.toInt() else 0xffeff5fa.toInt()
-    private val subtle get() = if (dark) 0xffa2b5c6.toInt() else 0xff586e80.toInt()
+    private val toolbarColor get() = if (dark) 0xff20364a.toInt() else 0xff30678f.toInt()
+    private val chrome get() = if (dark) 0xff1d2c3b.toInt() else 0xfff6f9fc.toInt()
+    private val subtle get() = if (dark) 0xff9fb4c8.toInt() else 0xff5b7084.toInt()
     private val compact by lazy { appearance.getInt("density", 0) == 1 }
     private val bubbleRadius by lazy { listOf(17, 6, 24).getOrElse(appearance.getInt("radius", 0)) { 17 } }
     private val fill = ViewGroup.LayoutParams.MATCH_PARENT
@@ -157,6 +157,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        closeImage?.invoke()
         cancelPick()
         pictures.clear()
         unregisterBack?.invoke()
@@ -167,6 +168,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
+        closeImage?.let { it(); return }
         if (page?.canGoBack == true || returnAccount() != null) goBack() else super.onBackPressed()
     }
 
@@ -187,15 +189,15 @@ class MainActivity : Activity() {
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(root.windowToken, 0)
     }
 
-    private val easing = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+    private val easing = android.view.animation.PathInterpolator(0.22f, 0.08f, 0.18f, 1f)
     private fun View.enter(x: Int = 0, y: Int = 0) {
         animate().cancel()
         val motion = motionEnabled()
         translationX = if (motion) dp(x).toFloat() else 0f
         translationY = if (motion) dp(y).toFloat() else 0f
-        alpha = if (motion) 0.55f else 1f
+        alpha = if (!motion) 1f else if (x == 0) 0.45f else 0.8f
         if (motion) animate().alpha(1f).translationX(0f).translationY(0f)
-            .setInterpolator(easing).setDuration(195).start()
+            .setInterpolator(easing).setDuration(if (x == 0) 210L else 270L).start()
     }
 
     private fun View.floatVisible(show: Boolean) {
@@ -230,6 +232,7 @@ class MainActivity : Activity() {
             memory = Memory(s.account)
         }
         if (page != key) {
+            closeImage?.invoke()
             closeProfile?.invoke()
             searchJob?.cancel()
             cancelPick()
@@ -277,7 +280,9 @@ class MainActivity : Activity() {
                 }
                 for (i in 1 until root.childCount) {
                     val child = root.getChildAt(i)
-                    if (child !is BottomNavigationView) child.enter(x = direction * 22)
+                    // Keep the app bars stable while content moves underneath.
+                    if (i > 1 && child !is BottomNavigationView && child.visibility == View.VISIBLE)
+                        child.enter(x = direction * if (id == null && from.chat == null) 12 else 28)
                 }
             }
         }
@@ -1265,11 +1270,11 @@ class MainActivity : Activity() {
                 fun roll(from: Float, to: Float, entering: Boolean) = android.view.animation.AnimationSet(true).apply {
                     addAnimation(android.view.animation.TranslateAnimation(0f, 0f, from, to))
                     addAnimation(android.view.animation.AlphaAnimation(if (entering) 0f else 1f, if (entering) 1f else 0f))
-                    duration = 320L
-                    interpolator = android.view.animation.PathInterpolator(0.28f, 0.05f, 0.22f, 1f)
+                    duration = 245L
+                    interpolator = easing
                 }
-                inAnimation = roll(dp(22).toFloat(), 0f, true)
-                outAnimation = roll(0f, -dp(22).toFloat(), false)
+                inAnimation = roll(dp(12).toFloat(), 0f, true)
+                outAnimation = roll(0f, -dp(12).toFloat(), false)
             }
             header.addView(heading, flex())
             header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
@@ -1282,8 +1287,8 @@ class MainActivity : Activity() {
             row
         }
         val list = listView()
-        val slideDuration = 350L
-        val slideCurve = android.view.animation.PathInterpolator(0.32f, 0.08f, 0.22f, 1f)
+        val slideDuration = 270L
+        val slideCurve = easing
         val tabs = object : LinearLayout(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = blue }
             private val line = android.graphics.RectF()
@@ -1361,7 +1366,7 @@ class MainActivity : Activity() {
                                 else -> 0
                             }.toFloat()
                             val other = tabs.getChildAt(i)
-                            if (motionEnabled()) other.animate().translationX(offset).setDuration(150).start()
+                            if (motionEnabled()) other.animate().translationX(offset).setInterpolator(easing).setDuration(195).start()
                             else other.translationX = offset
                         }
                     }
@@ -1461,12 +1466,14 @@ class MainActivity : Activity() {
                 private var y0 = 0f
                 private var dragging = false
                 private var tracking = false
+                private var motion = false
                 private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
                 override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
                     when (e.actionMasked) {
                         android.view.MotionEvent.ACTION_DOWN -> {
                             x0 = e.x; y0 = e.y
                             tracking = folders.size > 1
+                            motion = motionEnabled()
                             dragging = false
                         }
                         android.view.MotionEvent.ACTION_POINTER_DOWN -> tracking = false
@@ -1489,17 +1496,19 @@ class MainActivity : Activity() {
                     val index = folders.indexOfFirst { it.id == folder }
                     val next = folders.getOrNull(index + if (dx < 0) 1 else -1)
                     when (e.actionMasked) {
-                        android.view.MotionEvent.ACTION_MOVE -> if (motionEnabled()) {
-                            list.translationX = dx * if (next == null) 0.09f else 0.32f
-                            list.alpha = 1f - (kotlin.math.abs(dx) / width.coerceAtLeast(1)).coerceAtMost(0.28f)
+                        android.view.MotionEvent.ACTION_MOVE -> if (motion) {
+                            val fraction = kotlin.math.abs(dx) / width.coerceAtLeast(1)
+                            list.translationX = dx / (1f + fraction * 2f) * if (next == null) 0.12f else 0.65f
+                            list.alpha = 1f - (fraction * 0.36f).coerceAtMost(0.16f)
                         }
                         android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL,
                         android.view.MotionEvent.ACTION_POINTER_DOWN -> {
                             dragging = false
-                            list.animate().translationX(0f).alpha(1f).setInterpolator(slideCurve)
-                                .setDuration(if (motionEnabled()) 260L else 0L).start()
                             if (e.actionMasked == android.view.MotionEvent.ACTION_UP && index >= 0 && next != null &&
-                                kotlin.math.abs(dx) >= minOf(dp(72).toFloat(), width * 0.17f)) client.selectFolder(next.id)
+                                kotlin.math.abs(dx) >= minOf(dp(72).toFloat(), width * 0.17f)) {
+                                client.selectFolder(next.id)
+                            } else list.animate().translationX(0f).alpha(1f).setInterpolator(slideCurve)
+                                .setDuration(if (motion) 220L else 0L).start()
                         }
                     }
                     return true
@@ -1509,7 +1518,8 @@ class MainActivity : Activity() {
             list.setPadding(0, 0, 0, dp(76))
             val compose = tool(R.drawable.ic_menu_edit, ui("发起聊天")) { client.showPanel(Panel.CONTACTS) }
             composeButton = compose
-            compose.background = round(toolbarColor, 28)
+            compose.background = round(blue, 28)
+            compose.setColorFilter(white)
             compose.elevation = dp(4).toFloat()
             layer.addView(compose, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END or Gravity.BOTTOM).apply {
                 marginEnd = dp(16); bottomMargin = dp(16)
@@ -1544,9 +1554,9 @@ class MainActivity : Activity() {
                     memory.listAnchor = null
                     val forward = folders.indexOfFirst { it.id == s.folder } > folders.indexOfFirst { it.id == folder }
                     list.animate().cancel()
-                    val distance = minOf(dp(76).toFloat(), list.width * 0.18f)
+                    val distance = minOf(dp(42).toFloat(), list.width * 0.11f)
                     list.translationX = if (!animateSwitch) 0f else if (forward) distance else -distance
-                    list.alpha = if (animateSwitch) 0.72f else 1f
+                    list.alpha = if (animateSwitch) 0.86f else 1f
                     if (animateSwitch) list.animate().translationX(0f).alpha(1f)
                         .setInterpolator(slideCurve).setDuration(slideDuration).start()
                     list.setSelection(0)
@@ -1600,27 +1610,52 @@ class MainActivity : Activity() {
     private val avatarColors = intArrayOf(0xffc65754.toInt(), 0xffbf762f.toInt(), 0xff8768ca.toInt(),
         0xff43966d.toInt(), 0xff31939e.toInt(), 0xff4789c4.toInt(), 0xffc35589.toInt())
     private val pictures by lazy { Pictures(client) }
-    private fun viewImage(file: Int, title: String, preview: ImageView? = null) {
-        val viewer = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    private var closeImage: (() -> Unit)? = null
+    private fun viewImage(file: Int, title: String, preview: ImageView, avatar: Boolean = false) {
+        if (file <= 0 || isFinishing || isDestroyed || !preview.isAttachedToWindow || closeImage != null) return
+        val thumb = (preview.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
         val image = pictures.Picture(this).apply {
-            setBackgroundColor(Color.BLACK)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = title
-            setOnClickListener { viewer.dismiss() }
         }
-        if (client.state.value.selected?.kind == ChatKind.SECRET) viewer.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        viewer.setContentView(image, ViewGroup.LayoutParams(fill, fill))
-        if (!motionEnabled()) viewer.window?.setWindowAnimations(0)
-        viewer.setOnDismissListener { if (dialog === viewer) dialog = null }
-        dialog = viewer
-        viewer.show()
-        if (Build.VERSION.SDK_INT >= 30) viewer.window?.insetsController?.apply {
-            systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsets.Type.systemBars())
+        val layer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(image, fill, fill)
+            isFocusableInTouchMode = true
         }
-        image.bind(file, 2048, (preview?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap) {
-            viewer.dismiss()
-            Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
+        val oldAccess = root.importantForAccessibility
+        var unregister: (() -> Unit)? = null
+        fun close() {
+            if (layer.parent !== pages) return
+            unregister?.invoke()
+            layer.animate().cancel()
+            pages.removeView(layer)
+            root.importantForAccessibility = oldAccess
+            closeImage = null
+        }
+        hideKeyboard()
+        closeImage = ::close
+        layer.setOnClickListener { close() }
+        layer.addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() },
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.TOP))
+        root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        pages.addView(layer, fill, fill)
+        layer.requestFocus()
+        if (Build.VERSION.SDK_INT >= 33) {
+            val back = OnBackInvokedCallback { close() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, back)
+            unregister = { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
+        }
+        if (motionEnabled()) {
+            layer.alpha = 0f
+            layer.scaleX = 0.96f; layer.scaleY = 0.96f
+            layer.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(easing).start()
+        }
+        image.bind(file, if (avatar) AVATAR_EDGE else 2048, thumb) {
+            if (layer.parent === pages) {
+                if (thumb == null) close()
+                Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1633,14 +1668,17 @@ class MainActivity : Activity() {
             addView(photo, fill, fill)
         }
         fun bind(id: Long, name: String, portrait: Portrait?) {
-            background = round(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()], 40)
+            if (tag != id) {
+                tag = id
+                background = round(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()], 40)
+            }
             val value = name.ifBlank { "?" }
             initial.text = value.substring(0, value.offsetByCodePoints(0, 1))
             photo.bind(portrait?.small ?: 0, 256)
             contentDescription = "$value 的头像"
             setOnClickListener(null)
             isClickable = portrait != null
-            if (portrait != null) setOnClickListener { viewImage(portrait.big, value) }
+            if (portrait != null) setOnClickListener { viewImage(portrait.big, value, photo, avatar = true) }
         }
     }
     private inner class ChatRow : LinearLayout(this@MainActivity) {
@@ -2069,7 +2107,7 @@ class MainActivity : Activity() {
         }
         var prior = -1
         val list = listView().apply {
-            setBackgroundColor(if (dark) 0xff121d28.toInt() else 0xffdfeaf3.toInt())
+            setBackgroundColor(if (dark) 0xff111d29.toInt() else 0xffe6eff7.toInt())
             divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             dividerHeight = 0
             pad(8, 6)
@@ -2278,7 +2316,7 @@ class MainActivity : Activity() {
             addView(play, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
             addView(badge, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.START).apply { topMargin = dp(6); marginStart = dp(6) })
         }
-        private val audioPlay = label("▶", 17, Color.WHITE).apply {
+        private val audioPlay = label("▶", 17, white).apply {
             gravity = Gravity.CENTER
             background = round(blue, 22)
         }

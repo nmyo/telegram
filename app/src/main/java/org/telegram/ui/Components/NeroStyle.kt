@@ -10,11 +10,11 @@ object NeroStyle {
     }
 
     @JvmStatic fun accent(surface: Int): Int =
-        if (dark(surface)) 0xFF96CAF0.toInt() else 0xFF27658F.toInt()
+        if (dark(surface)) 0xFF83C9FF.toInt() else 0xFF17679F.toInt()
 
     @JvmStatic fun tint(surface: Int): Int =
-        if (dark(surface)) 0xFF263D51.toInt() else 0xFFE4EFF8.toInt()
+        if (dark(surface)) 0xFF243D53.toInt() else 0xFFE6F1FA.toInt()
 
     @JvmStatic fun outgoing(surface: Int): Int =
-        if (dark(surface)) 0xFF284962.toInt() else 0xFFCDE5F7.toInt()
+        if (dark(surface)) 0xFF244762.toInt() else 0xFFD4EBFF.toInt()
 }
