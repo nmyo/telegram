@@ -287,7 +287,7 @@ class MainActivity : Activity() {
             }
         }
         error.visibility = if (s.error.isNullOrBlank()) View.GONE else View.VISIBLE
-        error.text = s.error.orEmpty() + ui("　·　点此关闭")
+        error.text = (if (s.auth == Auth.READY) s.error.orEmpty() else ui(s.error.orEmpty())) + ui("　·　点此关闭")
         memory.pending?.let { p ->
             if (s.sentCount > p.count) {
                 if (memory.drafts[p.id] == p.text) memory.drafts.remove(p.id)
@@ -366,17 +366,27 @@ class MainActivity : Activity() {
         root.addView(frame, weight())
         val body = column().apply {
             gravity = Gravity.CENTER
-            val side = dp(if (auth == Auth.PHONE) 16 else 28)
+            val side = dp(24)
             setPadding(side, dp(32), side, dp(96))
         }
-        val scroll = ScrollView(this).apply { isFillViewport = auth == Auth.PHONE; addView(body, fill, wrap) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(body, fill, wrap) }
         frame.addView(scroll, FrameLayout.LayoutParams(minOf(dp(460), resources.displayMetrics.widthPixels), fill, Gravity.CENTER_HORIZONTAL))
-        body.addView(label(title, if (auth == Auth.PHONE) 18 else 20, ink, true).apply { gravity = Gravity.CENTER })
-        body.addView(label(prompt, if (auth == Auth.PHONE) 14 else 15, muted).apply {
+        if (auth == Auth.PHONE) {
+            body.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_login_plane)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(76), dp(76)).apply { bottomMargin = dp(20) })
+        }
+        body.addView(label(ui(title), 22, ink, true).apply { gravity = Gravity.CENTER })
+        body.addView(label(ui(prompt), 15, subtle).apply {
             gravity = Gravity.CENTER
-            if (auth == Auth.PHONE) setPadding(dp(16), dp(8), dp(16), 0) else pad(0, 12)
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(dp(12), dp(9), dp(12), dp(12))
         })
-        val hint = label("", 14, blue).apply { pad(0, 6); gravity = Gravity.CENTER }
+        val hint = label("", 14, blue).apply {
+            pad(0, 6); gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         body.addView(hint)
         val type = when (auth) {
             Auth.PHONE -> InputType.TYPE_CLASS_PHONE
@@ -528,7 +538,7 @@ class MainActivity : Activity() {
             val state = client.state.value
             if (!state.busy && state.account == account && state.loginPage == auth) client.authenticate(value)
         }
-        val next = action("→", true) {
+        val next = action("", true) {
             val raw = field.text.toString()
             val value = if (auth == Auth.PASSWORD) raw else raw.trim()
             if (value.isEmpty()) field.error = ui("请先填写此项")
@@ -540,14 +550,26 @@ class MainActivity : Activity() {
                     .setPositiveButton(ui("确认")) { _, _ -> submit(number) }.show()
             } else submit(value)
         }.apply {
-            contentDescription = ui("下一步"); textSize = 26f; pad(0, 0)
+            contentDescription = ui("下一步"); pad(0, 0)
+            icon = getDrawable(R.drawable.ic_login_next)
+            iconSize = dp(26); iconPadding = 0; iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            iconTint = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0xff3390ec.toInt())
             insetTop = 0; insetBottom = 0; cornerRadius = dp(28)
         }
-        frame.addView(next, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+        val progress = ProgressBar(this).apply {
+            visibility = View.GONE
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        }
+        val submitBox = FrameLayout(this).apply {
+            addView(next, fill, fill)
+            addView(progress, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        }
+        frame.addView(submitBox, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
             marginEnd = dp(20); bottomMargin = dp(20)
         })
         field.setOnEditorActionListener { _, code, _ ->
-            if (code == EditorInfo.IME_ACTION_DONE) { next.performClick(); true } else false
+            if (code == EditorInfo.IME_ACTION_DONE) { if (next.isEnabled) next.performClick(); true } else false
         }
         val resend = if (auth == Auth.CODE || auth == Auth.EMAIL_CODE) {
             action(ui("重新获取验证码")) { client.resendCode() }.also { body.addView(it, fill, wrap) }
@@ -569,7 +591,11 @@ class MainActivity : Activity() {
             }
         }
         update = {
-            hint.text = if (it.editingPhone) ui("确认原号码可继续验证，也可修改号码。") else it.hint
+            hint.text = when {
+                it.busy -> ui(it.connection.title ?: if (auth == Auth.PHONE) "正在请求验证码…" else "正在验证…")
+                it.editingPhone -> ui("确认原号码可继续验证，也可修改号码。")
+                else -> it.hint
+            }
             if (resend != null) {
                 val code = it.loginCode
                 if (code != null && code != lastCode) {
@@ -582,8 +608,10 @@ class MainActivity : Activity() {
                 tick.run()
             }
             hint.visibility = if (hint.text.isBlank()) View.GONE else View.VISIBLE
-            next.available(!it.busy)
-            next.text = if (it.busy) "…" else "→"
+            next.isEnabled = !it.busy
+            next.contentDescription = if (it.busy) hint.text else ui("下一步")
+            next.icon = if (it.busy) null else getDrawable(R.drawable.ic_login_next)
+            progress.visibility = if (it.busy) View.VISIBLE else View.GONE
         }
     }
 

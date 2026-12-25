@@ -46,6 +46,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         generation++
         clearDownloads()
         pending.clear()
+        loginRequest = null
         screen = Screen(account = screen.account)
         write(td("close"))
     }
@@ -283,6 +284,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         resolving.clear()
         clearDownloads()
         pending.clear()
+        loginRequest = null
         screen = Screen(auth = auth, connection = screen.connection, hint = hint, phone = phone, loginCode = code,
             editingPhone = keepEditing && auth.canEditPhone,
             previews = screen.previews, timestamps = screen.timestamps,
@@ -296,14 +298,31 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    private var loginRequest: Long? = null
+    private var loginDeadline = 0L
+
+    fun checkLoginTimeout(now: Long = monotonicMs()) {
+        val request = loginRequest ?: return
+        if (now < loginDeadline) return
+        // Ignore late replies, but still accept authoritative TDLib state transitions.
+        loginRequest = null
+        pending.remove(request)
+        screen = screen.copy(busy = false, error = "等待 Telegram 响应超时，请检查网络后重试。")
+    }
+
     private fun authRequest(query: JSONObject) {
         screen = screen.copy(busy = true, error = null)
         request(query) {
+            loginRequest = null
             if (it.type == "error") submittedPhone = ""
             if (it.type == "error" && it.optString("message") in setOf("PHONE_CODE_EXPIRED", "EMAIL_CODE_EXPIRED")) {
                 screen = screen.copy(auth = Auth.PHONE, editingPhone = false, loginCode = null, hint = "")
             }
             screen = screen.copy(busy = false, error = it.errorMessage())
+        }
+        if (screen.auth == Auth.PHONE || screen.auth.canEditPhone) {
+            loginRequest = sequence
+            loginDeadline = monotonicMs() + 30_000L
         }
     }
 

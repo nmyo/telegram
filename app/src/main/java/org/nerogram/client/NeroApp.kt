@@ -83,7 +83,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     session.start()
                     while (session.screen.auth != Auth.CLOSED) {
                         while (session.nextAccount == null) (actions.poll() ?: break).invoke(session)
-                        if (session.nextAccount == null && !session.loggingOut && session.screen.auth == Auth.READY) {
+                        session.checkLoginTimeout()
+                        if (session.nextAccount == null && !session.loggingOut && session.screen.auth != Auth.STARTING) {
                             val link = network.route
                             if (link != lastLink) {
                                 JsonClient.send(id, link.query().toString())

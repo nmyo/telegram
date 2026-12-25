@@ -656,6 +656,40 @@ class SessionTest {
         assertEquals(Auth.EMAIL_CODE, client.screen.loginPage)
     }
 
+    @Test fun stalledLoginAllowsManualRetryAndIgnoresLateReply() {
+        auth("WaitPhoneNumber")
+        client.authenticate("+123456789")
+        val first = wire.single()
+        client.authenticate("+123456789")
+        assertTrue(client.screen.busy)
+        client.checkLoginTimeout(monotonicMs() + 60_000)
+        assertFalse(client.screen.busy)
+        assertNotNull(client.screen.error)
+        assertEquals(1, wire.size)
+        client.authenticate("+123456789")
+        assertEquals(2, wire.size)
+        reply(first, td("error", "code" to 400))
+        assertTrue(client.screen.busy)
+        assertNull(client.screen.error)
+        auth("WaitCode")
+        client.checkLoginTimeout(monotonicMs() + 120_000)
+        assertEquals(Auth.CODE, client.screen.auth)
+        assertNull(client.screen.error)
+    }
+
+    @Test fun loginTimeoutDoesNotAffectOtherRequests() {
+        auth("WaitPhoneNumber")
+        client.authenticate("+123456789")
+        client.checkLoginTimeout(monotonicMs() + 1_000)
+        assertTrue(client.screen.busy)
+        reply(wire.last(), td("error", "message" to "PHONE_NUMBER_INVALID"))
+        client.checkLoginTimeout(monotonicMs() + 60_000)
+        assertEquals("请检查手机号和国家区号", client.screen.error)
+        auth("Ready")
+        client.checkLoginTimeout(monotonicMs() + 60_000)
+        assertTrue(client.screen.busy)
+    }
+
     @Test fun authTracksUpdatesNotLateReplies() {
         auth("WaitTdlibParameters")
         assertEquals("setTdlibParameters", wire.last().type)
