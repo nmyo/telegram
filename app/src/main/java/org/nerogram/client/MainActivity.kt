@@ -7,7 +7,9 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.textview.MaterialTextView
 import org.telegram.ui.Components.NeroStyle
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -48,8 +50,14 @@ import org.nerogram.client.ui.settings.NeroDataStorageRepository
 import org.nerogram.client.ui.theme.NeroTheme
 import kotlinx.coroutines.*
 import java.util.Date
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        // Match Telegram's denser default proportions across both legacy Views and Compose.
+        const val UI_SCALE = 0.9f
+    }
+
     private val client by lazy { (application as NeroApp).client }
     private val repository by lazy { NeroRepository(client) }
     private val contactsViewModel by lazy {
@@ -98,16 +106,20 @@ class MainActivity : ComponentActivity() {
     private val sizes = intArrayOf(14, 16, 18, 20, 22)
     private val fontIndex by lazy { appearance.getInt("size", 1).coerceIn(sizes.indices) }
 
-    override fun attachBaseContext(base: android.content.Context) {
+    override fun attachBaseContext(base: Context) {
         val mode = when (base.getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0)) {
-            1 -> android.content.res.Configuration.UI_MODE_NIGHT_NO
-            2 -> android.content.res.Configuration.UI_MODE_NIGHT_YES
+            1 -> Configuration.UI_MODE_NIGHT_NO
+            2 -> Configuration.UI_MODE_NIGHT_YES
             else -> 0
         }
-        if (mode == 0) super.attachBaseContext(base) else {
-            val config = android.content.res.Configuration().apply { uiMode = mode }
-            super.attachBaseContext(base.createConfigurationContext(config))
+        val baseConfig = base.resources.configuration
+        val config = Configuration(baseConfig).apply {
+            if (mode != 0) uiMode = mode
+            if (baseConfig.densityDpi > 0) {
+                densityDpi = (baseConfig.densityDpi * UI_SCALE).roundToInt()
+            }
         }
+        super.attachBaseContext(base.createConfigurationContext(config))
     }
 
     private val dark by lazy { resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES }
