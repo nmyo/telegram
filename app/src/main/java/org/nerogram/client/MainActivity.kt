@@ -41,7 +41,10 @@ import org.nerogram.client.ui.contacts.ContactsRoute
 import org.nerogram.client.ui.contacts.ContactsViewModel
 import org.nerogram.client.ui.settings.ChatSettingsRoute
 import org.nerogram.client.ui.settings.ChatSettingsViewModel
+import org.nerogram.client.ui.settings.DataStorageRoute
+import org.nerogram.client.ui.settings.DataStorageViewModel
 import org.nerogram.client.ui.settings.NeroChatSettingsRepository
+import org.nerogram.client.ui.settings.NeroDataStorageRepository
 import org.nerogram.client.ui.theme.NeroTheme
 import kotlinx.coroutines.*
 import java.util.Date
@@ -64,6 +67,16 @@ class MainActivity : ComponentActivity() {
                 return ChatSettingsViewModel(NeroChatSettingsRepository(applicationContext, client)) as T
             }
         })[ChatSettingsViewModel::class.java]
+    }
+    private val dataStorageViewModel by lazy {
+        ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return DataStorageViewModel(NeroDataStorageRepository(applicationContext, client) {
+                    repository.pictures.clear()
+                }) as T
+            }
+        })[DataStorageViewModel::class.java]
     }
     private val stateHolder by lazy { ViewModelProvider(this)[MainStateViewModel::class.java] }
     private var memory: MainMemory
@@ -977,7 +990,7 @@ class MainActivity : ComponentActivity() {
             val detail = if (title == "语言") value(if (english) "English" else "简体中文") else null
             row(icon, title, detail) { sections.getValue(title).invoke() }
         }
-        fun composeCategory(icon: Int, title: String, content: @Composable () -> Unit) {
+        fun composeCategory(icon: Int, title: String, onOpen: () -> Unit = {}, content: @Composable () -> Unit) {
             val page by lazy(LazyThreadSafetyMode.NONE) {
                 ComposeView(this@MainActivity).apply {
                     setContent {
@@ -1008,6 +1021,7 @@ class MainActivity : ComponentActivity() {
                     stack.removeView(page)
                     reveal(previous, -1)
                 }
+                onOpen()
             }
             if (sections.size > 1) divider()
             row(icon, title) { sections.getValue(title).invoke() }
@@ -1059,46 +1073,10 @@ class MainActivity : ComponentActivity() {
             localToggle(R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
             noUpdate
         }
-        category(R.drawable.ic_menu_save, "数据与存储", onOpen = { client.storage(false) }) {
-            row(R.drawable.ic_menu_manage, "代理设置") { dialog = proxySettings(client, account) }
-            section("存储用量", "Storage usage")
-            val limits = CACHE_LIMITS
-            val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }.toTypedArray()
-            val key = "appCacheLimitGiB"
-            var currentLimit = limits.indexOf(accountPrefs.getInt(key, 0)).let { if (it < 0) limits.lastIndex else it }
-            val limitValue = value(limitLabels[currentLimit])
-            row(R.drawable.ic_menu_save, "缓存上限", limitValue) {
-                dialog = MaterialAlertDialogBuilder(this).setTitle(ui("缓存上限"))
-                    .setSingleChoiceItems(limitLabels, currentLimit) { picker, index ->
-                        picker.dismiss()
-                        fun applyLimit() {
-                            currentLimit = index
-                            limitValue.text = limitLabels[index]
-                            accountPrefs.edit().putInt(key, limits[index]).apply()
-                            client.cacheLimit(limits[index])
-                        }
-                        if (limits[index] == 0) applyLimit()
-                        else if (index != currentLimit) confirm(ui("缓存上限"),
-                            ui("所有账号共用此上限。超出时清理当前账号较旧的下载缓存，其他账号切换后清理。不删除聊天记录。"), ui("确认")) { applyLimit() }
-                    }.setNegativeButton(ui("取消"), null).show()
+        composeCategory(R.drawable.ic_menu_save, "数据与存储", onOpen = { dataStorageViewModel.refreshCache() }) {
+            DataStorageRoute(dataStorageViewModel) {
+                dialog = proxySettings(client, account)
             }
-            divider()
-            val cache = value()
-            row(R.drawable.ic_popup_sync, "全部账号缓存", cache) { client.storage(false) }
-            divider()
-            row(R.drawable.ic_menu_delete, "清理媒体缓存", destructive = true) {
-                confirm(ui("清理当前账号的媒体缓存？"), ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"), ui("清理")) { pictures.clear(); client.storage(true) }
-            }
-            section("自动下载媒体", "Automatic media download")
-            localToggle(R.drawable.ic_menu_gallery, "自动加载图片和视频封面", "thumbnails")
-            var lastBytes: Long? = null
-            cache.text = ui("未知")
-            fun bind(s: Screen) {
-                if (lastBytes == s.cacheBytes) return
-                lastBytes = s.cacheBytes
-                cache.text = s.cacheBytes?.let { Formatter.formatFileSize(this, it) } ?: ui("未知")
-            }
-            ::bind
         }
         category(R.drawable.ic_lock_idle_low_battery, "省电") {
             val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")

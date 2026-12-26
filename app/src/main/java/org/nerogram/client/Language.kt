@@ -163,6 +163,8 @@ internal fun Context.ui(text: String): String {
         "通知" -> "Notifications"
         "前台新消息提醒" -> "In-app message alerts"
         "数据与存储" -> "Data and storage"
+        "存储用量" -> "Storage usage"
+        "自动下载媒体" -> "Automatic media download"
         "自动加载图片和视频封面" -> "Automatically load photos and video thumbnails"
         "刷新缓存用量" -> "Refresh cache size"
         "清理媒体缓存" -> "Clear media cache"
