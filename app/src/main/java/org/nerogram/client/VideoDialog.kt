@@ -33,7 +33,13 @@ class PlaybackActivity : Activity() {
     private val playback get() = (application as NeroApp).transfers.player
     private val client get() = (application as NeroApp).client
     private var content: Content? = null
-    private val closeView: () -> Unit = { content?.detach(); finish() }
+    private var stopped = false
+    private var leftPip = false
+    private val closeView: () -> Unit = {
+        playback.closed = null
+        content?.detach()
+        finish()
+    }
     private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     private fun params(): PictureInPictureParams {
         val size = playback.engine?.videoSize
@@ -54,9 +60,27 @@ class PlaybackActivity : Activity() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT < 31 && playback.active) pip()
     }
+    private fun closeFromPip() {
+        if (playback.closed === closeView) playback.close()
+        if (!isFinishing) finish()
+    }
     override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(active, config)
-        content?.mode(active)
+        if (active) {
+            leftPip = false
+            content?.mode(true)
+            return
+        }
+        if (isFinishing) return
+        // Closing the PiP window can leave the stopped activity alive in the task. Expanding
+        // PiP resumes the activity instead, so only bind the existing view in that case.
+        leftPip = true
+        content?.mode(false)
+        if (stopped) closeFromPip() else content?.bind()
+    }
+    override fun onResume() {
+        super.onResume()
+        leftPip = false
     }
     private fun leavePlayer() {
         if (playback.active && content?.video == true && supportsPip && !isInPictureInPictureMode &&
@@ -80,6 +104,7 @@ class PlaybackActivity : Activity() {
     }
     override fun onStart() {
         super.onStart()
+        stopped = false
         if (playback.key == null) return finish()
         (application as NeroApp).foreground()
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.apply {
@@ -89,7 +114,12 @@ class PlaybackActivity : Activity() {
         content?.bind()
     }
     override fun onStop() {
+        stopped = true
         content?.detach()
+        if (leftPip && !isFinishing && playback.closed === closeView) {
+            playback.close()
+            finish()
+        }
         (application as NeroApp).notices.stop()
         super.onStop()
     }
@@ -136,10 +166,9 @@ class PlaybackActivity : Activity() {
         var video = true
         private val hide = Runnable { if (video && !dragging && engine?.isPlaying == true) controls.visibility = View.GONE }
         private fun showControls() {
-            if (isInPictureInPictureMode) return
             controls.visibility = View.VISIBLE
             controls.removeCallbacks(hide)
-            controls.postDelayed(hide, 3000)
+            if (!isInPictureInPictureMode) controls.postDelayed(hide, 3000)
         }
         private fun clock(ms: Long): String {
             val s = ms.coerceAtLeast(0) / 1000
@@ -174,6 +203,8 @@ class PlaybackActivity : Activity() {
             contentDescription = "画中画"
             setOnClickListener { pip() }
         }
+        private var bound = false
+        val root: View
         init {
             host.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             val back = ImageButton(host).apply {
@@ -246,7 +277,7 @@ class PlaybackActivity : Activity() {
                 }
                 true
             }
-            setContentView(FrameLayout(host).apply {
+            root = FrameLayout(host).apply {
                 setBackgroundColor(Color.BLACK)
                 addView(surface, MATCH_PARENT, MATCH_PARENT)
                 addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
@@ -256,7 +287,8 @@ class PlaybackActivity : Activity() {
                     v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
                     insets
                 }
-            })
+            }
+            setContentView(root)
         }
         fun mode(small: Boolean) {
             if (small) controls.visibility = View.GONE else showControls()
@@ -271,8 +303,11 @@ class PlaybackActivity : Activity() {
             seek.visibility = View.VISIBLE
             seek.progress = 0
             seek.secondaryProgress = 0
-            surface.player = engine
-            engine?.addListener(this)
+            if (!bound) {
+                surface.player = engine
+                engine?.addListener(this)
+                bound = true
+            }
             updateButton()
             updatePip()
             mode(isInPictureInPictureMode)
@@ -294,7 +329,10 @@ class PlaybackActivity : Activity() {
         fun detach() {
             controls.removeCallbacks(tick)
             controls.removeCallbacks(hide)
-            engine?.removeListener(this)
+            if (bound) {
+                engine?.removeListener(this)
+                bound = false
+            }
             surface.player = null
         }
     }
