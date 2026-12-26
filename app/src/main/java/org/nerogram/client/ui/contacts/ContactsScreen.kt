@@ -127,6 +127,7 @@ internal fun ContactsScreen(
                         Icon(
                             painter = painterResource(R.drawable.ic_menu_revert),
                             contentDescription = ui("返回"),
+                            modifier = Modifier.size(20.dp),
                             tint = colors.primary
                         )
                     }
@@ -146,18 +147,20 @@ internal fun ContactsScreen(
                 windowInsets = WindowInsets(0, 0, 0, 0)
             ) {
                 val panels = listOf(
-                    Triple(Panel.CHATS, R.drawable.ic_chats, "消息"),
-                    Triple(Panel.CONTACTS, R.drawable.ic_people, "联系人"),
-                    Triple(Panel.SETTINGS, R.drawable.ic_settings, "设置")
+                    Triple(Panel.CHATS, R.drawable.ic_chats to R.drawable.ic_chats_filled, "消息"),
+                    Triple(Panel.CONTACTS, R.drawable.ic_people to R.drawable.ic_people_filled, "联系人"),
+                    Triple(Panel.SETTINGS, R.drawable.ic_settings to R.drawable.ic_settings_filled, "设置")
                 )
-                panels.forEach { (panel, icon, label) ->
+                panels.forEach { (panel, icons, label) ->
+                    val selected = state.panel == panel
                     NavigationBarItem(
-                        selected = state.panel == panel,
-                        onClick = { if (state.panel != panel) onPanel(panel) },
+                        selected = selected,
+                        onClick = { if (!selected) onPanel(panel) },
                         icon = {
                             Icon(
-                                painter = painterResource(icon),
-                                contentDescription = null
+                                painter = painterResource(if (selected) icons.second else icons.first),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
                             )
                         },
                         label = {

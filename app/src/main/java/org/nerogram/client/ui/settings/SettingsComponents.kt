@@ -58,7 +58,7 @@ internal fun SettingsSection(title: String? = null, content: @Composable () -> U
 @Composable
 internal fun SettingsDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 54.dp),
+        modifier = Modifier.padding(start = 52.dp),
         thickness = 1.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     )
@@ -89,7 +89,7 @@ internal fun SettingsRow(
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
             tint = if (destructive) colors.error else colors.onSurfaceVariant
         )
         Spacer(Modifier.width(16.dp))
@@ -125,7 +125,7 @@ internal fun ToggleRow(icon: Int, title: String, checked: Boolean, onCheckedChan
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.width(16.dp))

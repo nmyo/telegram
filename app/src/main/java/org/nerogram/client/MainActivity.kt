@@ -158,6 +158,9 @@ class MainActivity : ComponentActivity() {
     private var rendered: Screen? = null
     private var dialog: android.app.Dialog? = null
     private lateinit var pages: FrameLayout
+    private var navigationView: View? = null
+    private var bottomInset = 0
+    private var imeBottom = 0
     private var closeProfile: (() -> Unit)? = null
     private var refreshProfile: ((Screen) -> Unit)? = null
     private var closeSettings: (() -> Unit)? = null
@@ -179,12 +182,15 @@ class MainActivity : ComponentActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.statusBarColor = if (dark) sky else toolbarColor
         window.navigationBarColor = chrome
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             pages.setOnApplyWindowInsetsListener { v, insets ->
-                val i = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                v.setPadding(i.left, i.top, i.right, i.bottom)
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                bottomInset = safe.bottom
+                imeBottom = if (insets.isVisible(WindowInsets.Type.ime())) insets.getInsets(WindowInsets.Type.ime()).bottom else 0
+                v.setPadding(safe.left, safe.top, safe.right, imeBottom)
+                applyBottomInset()
                 insets
             }
         }
@@ -305,6 +311,7 @@ class MainActivity : ComponentActivity() {
             if (key.panel != Panel.SETTINGS) memory.settingsTitle = null
             val from = page
             page = key
+            navigationView = null
             root.removeAllViews()
             root.setBackgroundColor(white)
             if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -325,6 +332,7 @@ class MainActivity : ComponentActivity() {
                 Panel.SETTINGS -> settings(s.account)
             }
             if (s.auth == Auth.READY && id == null && s.panel != Panel.SEARCH) navigation(s.panel)
+            applyBottomInset()
             if (from?.auth == Auth.READY && s.auth == Auth.READY && from.account == s.account) {
                 val direction = when {
                     from.chat != null || from.panel == Panel.SEARCH && id == null -> -1
@@ -334,7 +342,7 @@ class MainActivity : ComponentActivity() {
                 for (i in 1 until root.childCount) {
                     val child = root.getChildAt(i)
                     // Keep the app bars stable while content moves underneath.
-                    if (i > 1 && child !is BottomNavigationView && child.visibility == View.VISIBLE)
+                    if (i > 1 && child !== navigationView && child.visibility == View.VISIBLE)
                         child.enter(x = direction * if (id == null && from.chat == null) 12 else 28)
                 }
             }
@@ -436,8 +444,9 @@ class MainActivity : ComponentActivity() {
         if (auth == Auth.PHONE) {
             body.addView(ImageView(this).apply {
                 setImageResource(R.drawable.ic_login_plane)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(76), dp(76)).apply { bottomMargin = dp(20) })
+            }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(20) })
         }
         body.addView(label(ui(title), 22, ink, true).apply { gravity = Gravity.CENTER })
         body.addView(label(ui(prompt), 15, subtle).apply {
@@ -614,7 +623,7 @@ class MainActivity : ComponentActivity() {
         }.apply {
             contentDescription = ui("下一步"); pad(0, 0)
             icon = getDrawable(R.drawable.ic_login_next)
-            iconSize = dp(26); iconPadding = 0; iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            iconSize = dp(20); iconPadding = 0; iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             iconTint = android.content.res.ColorStateList.valueOf(Color.WHITE)
             backgroundTintList = android.content.res.ColorStateList.valueOf(0xff3390ec.toInt())
             insetTop = 0; insetBottom = 0; cornerRadius = dp(28)
@@ -677,28 +686,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyBottomInset() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val nav = navigationView
+        val pad = if (imeBottom > 0 || nav != null) 0 else bottomInset
+        root.setPadding(0, 0, 0, pad)
+        if (nav != null) nav.setPadding(0, 0, 0, if (imeBottom > 0) 0 else bottomInset)
+    }
+
     private fun navigation(current: Panel) {
-        val nav = BottomNavigationView(this)
-        val panels = listOf(Panel.CHATS, Panel.CONTACTS, Panel.SETTINGS)
-        nav.menu.add(0, 1, 0, ui("消息")).setIcon(R.drawable.ic_chats)
-        nav.menu.add(0, 2, 1, ui("联系人")).setIcon(R.drawable.ic_people)
-        nav.menu.add(0, 3, 2, ui("设置")).setIcon(R.drawable.ic_settings)
-        nav.setBackgroundColor(chrome)
-        nav.elevation = 0f
-        nav.minimumHeight = dp(56)
-        nav.isItemActiveIndicatorEnabled = false
-        nav.itemIconSize = dp(24)
-        nav.itemPaddingTop = dp(6)
-        nav.itemPaddingBottom = dp(4)
-        val colors = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(blue, subtle))
-        nav.itemIconTintList = colors
-        nav.itemTextColor = colors
-        nav.selectedItemId = panels.indexOf(current) + 1
-        nav.setOnItemSelectedListener { item ->
-            val next = panels[item.itemId - 1]
-            if (next != current) client.showPanel(next)
-            true
+        val tabs = listOf(
+            Triple(Panel.CHATS, R.drawable.ic_chats, R.drawable.ic_chats_filled) to ui("消息"),
+            Triple(Panel.CONTACTS, R.drawable.ic_people, R.drawable.ic_people_filled) to ui("联系人"),
+            Triple(Panel.SETTINGS, R.drawable.ic_settings, R.drawable.ic_settings_filled) to ui("设置")
+        )
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(chrome)
+            elevation = 0f
         }
+        tabs.forEach { (spec, title) ->
+            val (panel, outline, filled) = spec
+            val selected = panel == current
+            val color = if (selected) blue else subtle
+            val icon = ImageView(this).apply {
+                setImageResource(if (selected) filled else outline)
+                setColorFilter(color)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }
+            val pill = FrameLayout(this).apply {
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(if (dark) 0x44ffffff else 0x1f096db0),
+                    if (selected) round(ice, 16) else null,
+                    round(Color.WHITE, 16)
+                )
+                addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            }
+            val caption = label(title, 12, color, selected).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, 0)
+                isSingleLine = true
+            }
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                contentDescription = title
+                setPadding(0, dp(6), 0, dp(6))
+                addView(pill, LinearLayout.LayoutParams(dp(56), dp(32)))
+                addView(caption, LinearLayout.LayoutParams(wrap, wrap))
+                setOnClickListener { if (panel != current) client.showPanel(panel) }
+            }
+            nav.addView(item, LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        navigationView = nav
         root.addView(nav, fill, wrap)
     }
 
@@ -714,6 +757,8 @@ class MainActivity : ComponentActivity() {
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         contentDescription = description
         setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(14), dp(14), dp(14), dp(14))
         setColorFilter(if (dark) Color.WHITE else blue)
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(if (dark) 0x44ffffff else 0x24096db0), null, round(Color.WHITE, 24))
         setOnClickListener { click() }
@@ -805,8 +850,9 @@ class MainActivity : ComponentActivity() {
         fun showTitle(title: String?) {
             heading.text = ui(title ?: "设置")
             actionBar.elevation = if (title == null) 0f else dp(2).toFloat()
-            val nav = root.getChildAt(root.childCount - 1)
-            if (nav is BottomNavigationView) nav.visibility = if (title == null) View.VISIBLE else View.GONE
+            val nav = navigationView
+            if (nav != null) nav.visibility = if (title == null) View.VISIBLE else View.GONE
+            applyBottomInset()
         }
         val headerColor = toolbarColor
         val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
@@ -886,6 +932,7 @@ class MainActivity : ComponentActivity() {
                 if (ripple != 0) foreground = this@MainActivity.getDrawable(ripple)
                 if (primary) addView(ImageView(this@MainActivity).apply {
                     setImageResource(icon)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
                     setColorFilter(if (destructive) danger else muted)
                     alpha = if (destructive) 1f else 0.78f
                 }, dp(24), dp(24))
@@ -895,8 +942,9 @@ class MainActivity : ComponentActivity() {
                 if (end != null) addView(end, wrap, wrap)
                 else if (!primary && !destructive) addView(ImageView(this@MainActivity).apply {
                     setImageResource(R.drawable.ic_settings_next)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
                     setColorFilter(muted)
-                }, dp(18), dp(18))
+                }, dp(16), dp(16))
                 setOnClickListener { click() }
             }
             container.addView(item, fill, wrap)
@@ -1847,6 +1895,7 @@ class MainActivity : ComponentActivity() {
         }
         private val pin = ImageView(this@MainActivity).apply {
             setImageResource(R.drawable.ic_chat_pin)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
             setColorFilter(subtle)
             contentDescription = ui("已置顶")
         }
@@ -1865,7 +1914,7 @@ class MainActivity : ComponentActivity() {
                 gravity = Gravity.END
                 addView(date)
                 addView(badge, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(5) })
-                addView(pin, LinearLayout.LayoutParams(dp(19), dp(19)).apply { topMargin = dp(5) })
+                addView(pin, LinearLayout.LayoutParams(dp(16), dp(16)).apply { topMargin = dp(5) })
             })
         }
         fun bind(id: Long, titleText: String, detail: String, unread: Int, chat: Chat? = null, portrait: Portrait? = chat?.avatar, muted: Boolean = false) {
@@ -2749,9 +2798,13 @@ class MainActivity : ComponentActivity() {
     private inner class AlbumCell : FrameLayout(this@MainActivity) {
         private val picture = pictures.Picture(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         private var placeholder = 0
-        private val play = label("▶", 17, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = round(0x77000000, 20)
+        private val play = ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_media_play)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = round(0x77000000, 15)
+            contentDescription = ui("播放")
         }
         private val badge = label("", 12, Color.WHITE).line().apply {
             pad(5, 1); background = round(0x77000000, 10)
@@ -2759,7 +2812,7 @@ class MainActivity : ComponentActivity() {
         init {
             setBackgroundColor(0xff29323b.toInt())
             addView(picture, fill, fill)
-            addView(play, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+            addView(play, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
             addView(badge, FrameLayout.LayoutParams(wrap, wrap, Gravity.START or Gravity.TOP).apply {
                 marginStart = dp(4); topMargin = dp(4)
             })

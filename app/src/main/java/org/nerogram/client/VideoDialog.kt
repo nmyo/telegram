@@ -1,16 +1,26 @@
 package org.nerogram.client
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.Rational
 import android.view.*
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.*
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
@@ -210,24 +220,67 @@ class PlaybackActivity : Activity() {
             useController = false
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             (videoSurfaceView as? android.view.SurfaceView)?.setSecure(true)
+            setBackgroundColor(Color.BLACK)
+        }
+        private val poster = ImageView(host).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
         }
         private val picture = photos().Picture(host).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
             visibility = View.GONE
             contentDescription = host.ui("图片")
-            setOnClickListener { leavePlayer() }
+            setOnClickListener { toggleControls() }
         }
         private val status = TextView(host).apply {
             text = host.ui("下载中…")
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
-        private val engine get() = playback.engine
         private fun dp(n: Int) = (n * host.resources.displayMetrics.density).toInt()
-        private val controls = FrameLayout(host)
-        private val toggle = ImageButton(host).apply {
-            setBackgroundColor(Color.TRANSPARENT)
+        private val engine get() = playback.engine
+        private val peek = photos().Picture(host).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        private val previewPlay = ImageView(host).apply {
+            setImageResource(R.drawable.ic_player_play)
             setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x73000000)
+            }
+            visibility = View.GONE
+        }
+        private val previewLayer = FrameLayout(host).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            addView(peek, MATCH_PARENT, MATCH_PARENT)
+            addView(previewPlay, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+        }
+        private fun iconButton(icon: Int, description: String) = ImageButton(host).apply {
+            setImageResource(icon)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            contentDescription = description
+            background = RippleDrawable(
+                ColorStateList.valueOf(0x33ffffff),
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0x73000000)
+                },
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+            )
+        }
+        private val controls = FrameLayout(host)
+        private val toggle = iconButton(R.drawable.ic_player_play, host.ui("播放")).apply {
             setOnClickListener {
                 engine?.let { player ->
                     if (player.playbackState == Player.STATE_ENDED) {
@@ -238,26 +291,141 @@ class PlaybackActivity : Activity() {
                 showControls()
             }
         }
-        private fun time() = TextView(host).apply { textSize = 13f; setTextColor(Color.WHITE) }
-        private val elapsed = time()
-        private val total = time()
-        private val seek = SeekBar(host).apply { max = 10000 }
+        private fun time() = TextView(host).apply {
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            fontFeatureSettings = "tnum"
+            minWidth = dp(38)
+        }
+        private val elapsed = time().apply { setPadding(0, 0, dp(4), 0) }
+        private val total = time().apply { setPadding(dp(4), 0, 0, 0) }
+        private val seek = SeekBar(host).apply {
+            max = 10000
+            progressTintList = ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = ColorStateList.valueOf(0x66ffffff)
+            secondaryProgressTintList = ColorStateList.valueOf(0x99ffffff.toInt())
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        }
         private val bar = LinearLayout(host).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0x73000000)
-            setPadding(0, 0, dp(12), 0)
-            addView(toggle, dp(48), dp(48))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00000000, 0xb3000000.toInt())
+            )
+            setPadding(dp(8), dp(4), dp(12), dp(4))
+            addView(toggle, dp(40), dp(40))
             addView(elapsed)
-            addView(seek, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(seek, LinearLayout.LayoutParams(0, dp(44), 1f))
             addView(total)
         }
         private var dragging = false
         var video = true
-        private val hide = Runnable { if (video && !dragging && engine?.isPlaying == true) controls.visibility = View.GONE }
+        private var swiping = false
+        private var gestureCancelled = false
+        private var swipeTarget: PlaybackKey? = null
+        private var swipeDirection = 0
+        private var swipeWidth = 1
+        private var downX = 0f
+        private var downY = 0f
+        private var lastOffset = 0f
+        private var swipeControlsShown = true
+        private var velocity: VelocityTracker? = null
+        private var swipeAnimator: ValueAnimator? = null
+        private var pendingPlaceholder: Bitmap? = null
+        private var posterFading = false
+        private val swipeSlop = ViewConfiguration.get(host).scaledTouchSlop
+        private val hide = Runnable {
+            if (swiping || swipeAnimator != null || dragging || controls.visibility != View.VISIBLE ||
+                isInPictureInPictureMode) return@Runnable
+            if (video) {
+                if (engine?.isPlaying == true) fadeControlsOut()
+            } else if (photoKey != null) {
+                fadeControlsOut()
+            }
+        }
         private fun showControls() {
+            if (isInPictureInPictureMode) {
+                controls.visibility = View.GONE
+                return
+            }
+            controls.animate().cancel()
+            controls.alpha = 1f
             controls.visibility = View.VISIBLE
             controls.removeCallbacks(hide)
-            if (!isInPictureInPictureMode) controls.postDelayed(hide, 3000)
+            controls.postDelayed(hide, 3000)
+        }
+        private fun fadeControlsOut() {
+            controls.removeCallbacks(hide)
+            controls.animate().cancel()
+            if (!host.motionEnabled()) {
+                controls.visibility = View.GONE
+                controls.alpha = 1f
+                return
+            }
+            controls.animate().alpha(0f).setDuration(150).setInterpolator(DecelerateInterpolator()).withEndAction {
+                if (!swiping && controls.visibility == View.VISIBLE && controls.alpha <= 0.05f) {
+                    controls.visibility = View.GONE
+                }
+                controls.alpha = 1f
+            }.start()
+        }
+        private fun toggleControls() {
+            if (controls.visibility == View.VISIBLE && controls.alpha > 0.5f) {
+                controls.removeCallbacks(hide)
+                fadeControlsOut()
+            } else {
+                showControls()
+            }
+        }
+        private fun preparePreview(attachment: Attachment) {
+            val thumb = attachment.previewId.takeIf { it > 0 }
+                ?: if (attachment.kind == MediaKind.PHOTO) attachment.fileId else 0
+            peek.bind(thumb, 640)
+            previewPlay.visibility = if (attachment.kind == MediaKind.VIDEO) View.VISIBLE else View.GONE
+        }
+        private fun clearSwipe() {
+            val animator = swipeAnimator
+            swipeAnimator = null
+            animator?.cancel()
+            velocity?.recycle()
+            velocity = null
+            swiping = false
+            gestureCancelled = false
+            swipeTarget = null
+            swipeDirection = 0
+            lastOffset = 0f
+            surface.translationX = 0f
+            picture.translationX = 0f
+            previewLayer.animate().cancel()
+            previewLayer.visibility = View.GONE
+            previewLayer.translationX = 0f
+            peek.bind(0, 640)
+        }
+        private fun dismissPosterImmediate() {
+            poster.animate().cancel()
+            posterFading = false
+            poster.visibility = View.GONE
+            poster.setImageDrawable(null)
+            poster.alpha = 1f
+        }
+        private fun dismissPoster() {
+            if (poster.visibility != View.VISIBLE || posterFading) return
+            posterFading = true
+            poster.animate().cancel()
+            if (!host.motionEnabled()) {
+                dismissPosterImmediate()
+                return
+            }
+            poster.animate().alpha(0f).setDuration(180).setInterpolator(DecelerateInterpolator()).withEndAction {
+                posterFading = false
+                if (poster.alpha <= 0.05f) {
+                    poster.visibility = View.GONE
+                    poster.setImageDrawable(null)
+                }
+                poster.alpha = 1f
+            }.start()
         }
         private fun clock(ms: Long): String {
             val s = ms.coerceAtLeast(0) / 1000
@@ -270,6 +438,7 @@ class PlaybackActivity : Activity() {
                     status.text = host.ui("播放失败，文件可能已损坏或不支持此格式")
                     toggle.visibility = View.GONE
                     seek.visibility = View.GONE
+                    dismissPosterImmediate()
                     return
                 }
                 val length = p.duration.coerceAtLeast(0)
@@ -285,25 +454,20 @@ class PlaybackActivity : Activity() {
                 controls.postDelayed(this, 400)
             }
         }
-        private val pipButton = ImageButton(host).apply {
-            setImageResource(R.drawable.ic_pip)
-            setColorFilter(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
-            contentDescription = "画中画"
+        private val pipButton = iconButton(R.drawable.ic_player_pip, host.ui("画中画")).apply {
             setOnClickListener { pip() }
         }
         private var bound = false
         val root: View
         init {
             host.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            val back = ImageButton(host).apply {
-                setImageResource(R.drawable.ic_menu_revert)
-                setColorFilter(Color.WHITE)
-                setBackgroundColor(Color.TRANSPARENT)
-                contentDescription = host.ui("返回")
+            val back = iconButton(R.drawable.ic_player_back, host.ui("返回")).apply {
                 setOnClickListener { leavePlayer() }
             }
-            controls.addView(pipButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END))
+            controls.addView(pipButton, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(12)
+                marginEnd = dp(12)
+            })
             seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(v: SeekBar) { dragging = true }
                 override fun onProgressChanged(v: SeekBar, progress: Int, user: Boolean) {
@@ -315,7 +479,10 @@ class PlaybackActivity : Activity() {
                     showControls()
                 }
             })
-            controls.addView(back, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START))
+            controls.addView(back, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(12)
+                marginStart = dp(12)
+            })
             controls.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
             // PlayerView fits the video inside its content frame. Follow the actual surface, not the window.
             fun alignBar() {
@@ -334,38 +501,220 @@ class PlaybackActivity : Activity() {
             val resize = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignBar() }
             surface.addOnLayoutChangeListener(resize)
             surface.videoSurfaceView?.addOnLayoutChangeListener(resize)
-            surface.setOnClickListener {
-                if (controls.visibility == View.VISIBLE && video) controls.visibility = View.GONE else showControls()
+
+            fun applyFrame(offset: Float, previewX: Float? = null) {
+                surface.translationX = offset
+                picture.translationX = offset
+                if (previewX != null) {
+                    previewLayer.visibility = View.VISIBLE
+                    previewLayer.translationX = previewX
+                }
             }
-            var x = 0f
-            var y = 0f
+
+            fun finishSettle(open: Boolean) {
+                if (open) {
+                    val target = swipeTarget
+                    val placeholder = (peek.drawable as? BitmapDrawable)?.bitmap
+                    pendingPlaceholder = placeholder
+                    val showChrome = swipeControlsShown
+                    swipeTarget = null
+                    surface.translationX = 0f
+                    picture.translationX = 0f
+                    previewLayer.animate().cancel()
+                    previewLayer.visibility = View.GONE
+                    previewLayer.translationX = 0f
+                    peek.bind(0, 640)
+                    controls.animate().cancel()
+                    controls.alpha = 1f
+                    if (target != null) {
+                        val attachment = client.state.value.viewableMedia(target.account, target.chat, target.message)
+                        if (attachment?.fileId == target.fileId) {
+                            if (attachment.kind == MediaKind.PHOTO) showPhoto(target) else showVideo(target)
+                        }
+                    }
+                    if (!showChrome) {
+                        controls.removeCallbacks(hide)
+                        controls.animate().cancel()
+                        controls.visibility = View.GONE
+                        controls.alpha = 1f
+                    }
+                } else {
+                    swipeTarget = null
+                    surface.translationX = 0f
+                    picture.translationX = 0f
+                    previewLayer.animate().cancel()
+                    previewLayer.visibility = View.GONE
+                    previewLayer.translationX = 0f
+                    peek.bind(0, 640)
+                    controls.animate().cancel()
+                    controls.alpha = 1f
+                    if (swipeControlsShown) showControls() else {
+                        controls.removeCallbacks(hide)
+                        controls.visibility = View.GONE
+                    }
+                }
+                swipeDirection = 0
+                lastOffset = 0f
+                swipeControlsShown = true
+            }
+
+            fun settleSwipe(open: Boolean, vx: Float) {
+                swiping = false
+                val width = swipeWidth.toFloat()
+                val start = lastOffset
+                val end = if (open) swipeDirection * width else 0f
+                val previewStart = previewLayer.translationX
+                val previewEnd = if (swipeDirection < 0) width else -width
+                val shouldOpen = open && swipeTarget != null && lastOffset * swipeDirection > 0f
+                controls.animate().cancel()
+                if (!host.motionEnabled()) {
+                    applyFrame(if (shouldOpen) end else 0f, if (shouldOpen) 0f else previewEnd)
+                    finishSettle(shouldOpen)
+                    return
+                }
+                val speed = abs(vx).coerceAtMost(dp(2400).toFloat())
+                val duration = (if (shouldOpen) 240L - (speed / dp(2400).toFloat() * 110L).toLong()
+                    else 220L - (speed / dp(2400).toFloat() * 70L).toLong()).coerceAtLeast(110L)
+                val finalOffset = if (shouldOpen) swipeDirection * width else 0f
+                val finalPreview = if (shouldOpen) 0f else previewEnd
+                val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                    this.duration = duration
+                    interpolator = if (shouldOpen) PathInterpolator(0.22f, 0f, 0f, 1f)
+                    else PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
+                    addUpdateListener { a ->
+                        val t = (a.animatedValue as Float).coerceIn(0f, 1f)
+                        applyFrame(start + (finalOffset - start) * t, previewStart + (finalPreview - previewStart) * t)
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (swipeAnimator !== animation) return
+                            swipeAnimator = null
+                            finishSettle(shouldOpen)
+                        }
+                        override fun onAnimationCancel(animation: Animator) {
+                            if (swipeAnimator === animation) swipeAnimator = null
+                        }
+                    })
+                }
+                swipeAnimator = anim
+                anim.start()
+            }
+
             fun gesture(v: View, e: MotionEvent): Boolean {
+                if (swipeAnimator?.isRunning == true) return true
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { x = e.x; y = e.y }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = e.x - x
-                        val dy = e.y - y
-                        if ((photoKey != null || video) && abs(dx) > dp(64) && abs(dx) > 1.5f * abs(dy)) {
-                            val id = photoKey ?: playback.key
-                            if (id != null) {
-                                val target = client.state.value.adjacentVisual(id, dx < 0)
+                    MotionEvent.ACTION_DOWN -> {
+                        gestureCancelled = false
+                        swiping = false
+                        swipeTarget = null
+                        swipeDirection = 0
+                        lastOffset = 0f
+                        downX = e.x
+                        downY = e.y
+                        swipeWidth = (root.width - root.paddingLeft - root.paddingRight).coerceAtLeast(1)
+                        swipeControlsShown = controls.visibility == View.VISIBLE && controls.alpha > 0.5f
+                        velocity?.recycle()
+                        velocity = VelocityTracker.obtain().also { it.addMovement(e) }
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        velocity?.recycle()
+                        velocity = null
+                        if (swiping) {
+                            gestureCancelled = true
+                            settleSwipe(false, 0f)
+                        }
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (gestureCancelled) return true
+                        velocity?.addMovement(e)
+                        val dx = e.x - downX
+                        val dy = e.y - downY
+                        if (!swiping) {
+                            val canSwipe = photoKey != null || video
+                            if (canSwipe && abs(dx) > swipeSlop && abs(dx) > abs(dy) * 1.25f) {
+                                swiping = true
+                                swipeDirection = if (dx < 0f) -1 else 1
+                                val id = photoKey ?: playback.key
+                                val target = if (id != null) client.state.value.adjacentVisual(id, swipeDirection < 0) else null
                                 val attachment = target?.attachment
-                                if (target != null && attachment != null) {
-                                    val next = id.copy(message = target.id, fileId = attachment.fileId)
-                                    if (attachment.kind == MediaKind.PHOTO) showPhoto(next) else showVideo(next)
-                                } else Toast.makeText(host,
-                                    host.ui(if (dx < 0) "没有下一个附件" else "没有上一个附件"), Toast.LENGTH_SHORT).show()
+                                if (id != null && target != null && attachment != null &&
+                                    (attachment.kind == MediaKind.PHOTO || attachment.kind == MediaKind.VIDEO)) {
+                                    swipeTarget = id.copy(message = target.id, fileId = attachment.fileId)
+                                    preparePreview(attachment)
+                                } else {
+                                    swipeTarget = null
+                                    previewLayer.visibility = View.GONE
+                                }
+                                controls.removeCallbacks(hide)
+                                if (swipeControlsShown && host.motionEnabled()) {
+                                    controls.animate().cancel()
+                                    controls.animate().alpha(0.12f).setDuration(120).start()
+                                }
                             }
-                        } else if (abs(dx) < dp(12) && abs(dy) < dp(12)) v.performClick()
+                        }
+                        if (swiping) {
+                            val raw = dx - swipeDirection * swipeSlop
+                            val width = swipeWidth.toFloat()
+                            val offset = if (swipeTarget != null) raw.coerceIn(-width, width) else raw * 0.22f
+                            lastOffset = offset
+                            val target = swipeTarget
+                            if (target != null) {
+                                val previewX = if (swipeDirection < 0) width + offset else -width + offset
+                                applyFrame(offset, previewX)
+                            } else {
+                                applyFrame(offset)
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (gestureCancelled) {
+                            gestureCancelled = false
+                            velocity?.recycle()
+                            velocity = null
+                            return true
+                        }
+                        velocity?.addMovement(e)
+                        if (swiping) {
+                            val tracker = velocity
+                            tracker?.computeCurrentVelocity(1000)
+                            val vx = tracker?.xVelocity ?: 0f
+                            velocity?.recycle()
+                            velocity = null
+                            val width = swipeWidth.toFloat()
+                            val farEnough = abs(lastOffset) > width * 0.28f || (abs(vx) > dp(520) &&
+                                vx * swipeDirection > 0f)
+                            settleSwipe(farEnough, vx)
+                        } else {
+                            val dx = e.x - downX
+                            val dy = e.y - downY
+                            if (abs(dx) < dp(10) && abs(dy) < dp(10)) v.performClick()
+                            velocity?.recycle()
+                            velocity = null
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        velocity?.recycle()
+                        velocity = null
+                        gestureCancelled = false
+                        if (swiping) settleSwipe(false, 0f)
                     }
                 }
                 return true
             }
-            surface.setOnTouchListener { v, e -> gesture(v, e) }
+
+            surface.setOnClickListener {
+                if (video && controls.visibility == View.VISIBLE && controls.alpha > 0.5f) toggleControls()
+                else showControls()
+            }
             picture.setOnTouchListener { v, e -> gesture(v, e) }
+            poster.setOnClickListener { toggleControls() }
+            poster.setOnTouchListener { v, e -> gesture(v, e) }
+            surface.setOnTouchListener { v, e -> gesture(v, e) }
             root = FrameLayout(host).apply {
                 setBackgroundColor(Color.BLACK)
+                addView(previewLayer, MATCH_PARENT, MATCH_PARENT)
                 addView(surface, MATCH_PARENT, MATCH_PARENT)
+                addView(poster, MATCH_PARENT, MATCH_PARENT)
                 addView(picture, MATCH_PARENT, MATCH_PARENT)
                 addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
                 addView(controls, MATCH_PARENT, MATCH_PARENT)
@@ -378,9 +727,23 @@ class PlaybackActivity : Activity() {
             setContentView(root)
         }
         fun mode(small: Boolean) {
-            if (small) controls.visibility = View.GONE else showControls()
+            if (small) {
+                controls.animate().cancel()
+                controls.visibility = View.GONE
+                controls.alpha = 1f
+            } else showControls()
         }
         fun bind() {
+            val placeholder = pendingPlaceholder
+            pendingPlaceholder = null
+            clearSwipe()
+            controls.animate().cancel()
+            controls.alpha = 1f
+            poster.animate().cancel()
+            posterFading = false
+            poster.visibility = View.GONE
+            poster.setImageDrawable(null)
+            poster.alpha = 1f
             val photo = photoKey
             if (photo != null) {
                 val attachment = client.state.value.viewableMedia(photo.account, photo.chat, photo.message)
@@ -389,16 +752,16 @@ class PlaybackActivity : Activity() {
                 detach()
                 surface.visibility = View.GONE
                 picture.visibility = View.VISIBLE
-                controls.visibility = View.VISIBLE
                 controls.removeCallbacks(tick)
                 controls.removeCallbacks(hide)
                 pipButton.visibility = View.GONE
                 bar.visibility = View.GONE
                 status.visibility = View.GONE
-                picture.bind(photo.fileId, 2048) {
+                picture.bind(photo.fileId, 2048, placeholder) {
                     Toast.makeText(host, host.ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
                 }
                 updatePip()
+                showControls()
                 return
             }
             val item = playback.item ?: return finish()
@@ -417,6 +780,10 @@ class PlaybackActivity : Activity() {
             seek.visibility = View.VISIBLE
             seek.progress = 0
             seek.secondaryProgress = 0
+            if (video && placeholder != null) {
+                poster.setImageBitmap(placeholder)
+                poster.visibility = View.VISIBLE
+            }
             if (!bound) {
                 surface.player = engine
                 engine?.addListener(this)
@@ -431,10 +798,12 @@ class PlaybackActivity : Activity() {
         private fun updateButton() {
             val p = engine ?: return
             val playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED
-            toggle.setImageResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+            toggle.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
             toggle.contentDescription = host.ui(if (playing) "暂停" else "播放")
+            if (video && poster.visibility == View.VISIBLE && p.playbackState == Player.STATE_READY) dismissPoster()
         }
         override fun onEvents(player: Player, events: Player.Events) {
+            if (playback.failed || player.playerError != null) dismissPosterImmediate()
             updateButton()
             if (events.contains(Player.EVENT_VIDEO_SIZE_CHANGED) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
                 events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) updatePip()
@@ -443,6 +812,10 @@ class PlaybackActivity : Activity() {
         fun detach() {
             controls.removeCallbacks(tick)
             controls.removeCallbacks(hide)
+            controls.animate().cancel()
+            clearSwipe()
+            poster.animate().cancel()
+            posterFading = false
             if (bound) {
                 engine?.removeListener(this)
                 bound = false
