@@ -29,6 +29,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -38,6 +39,9 @@ import org.nerogram.client.ui.NeroRepository
 import org.nerogram.client.ui.Pending
 import org.nerogram.client.ui.contacts.ContactsRoute
 import org.nerogram.client.ui.contacts.ContactsViewModel
+import org.nerogram.client.ui.settings.ChatSettingsRoute
+import org.nerogram.client.ui.settings.ChatSettingsViewModel
+import org.nerogram.client.ui.settings.NeroChatSettingsRepository
 import org.nerogram.client.ui.theme.NeroTheme
 import kotlinx.coroutines.*
 import java.util.Date
@@ -52,6 +56,14 @@ class MainActivity : ComponentActivity() {
                 return ContactsViewModel(repository) as T
             }
         })[ContactsViewModel::class.java]
+    }
+    private val chatSettingsViewModel by lazy {
+        ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return ChatSettingsViewModel(NeroChatSettingsRepository(applicationContext, client)) as T
+            }
+        })[ChatSettingsViewModel::class.java]
     }
     private val stateHolder by lazy { ViewModelProvider(this)[MainStateViewModel::class.java] }
     private var memory: MainMemory
@@ -965,19 +977,40 @@ class MainActivity : ComponentActivity() {
             val detail = if (title == "语言") value(if (english) "English" else "简体中文") else null
             row(icon, title, detail) { sections.getValue(title).invoke() }
         }
-        fun choice(icon: Int, key: String, title: String, items: Array<String>) {
-            val index = if (key == "size") fontIndex else appearance.getInt(key, 0).coerceIn(items.indices)
-            val labels = items.map { ui(it) }.toTypedArray()
-            row(icon, title, value(labels[index])) {
-                dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(ui(title))
-                    .setSingleChoiceItems(labels, index) { picker, selected ->
-                        picker.dismiss()
-                        if (selected != index) {
-                            appearance.edit().putInt(key, selected).apply()
-                            recreate()
+        fun composeCategory(icon: Int, title: String, content: @Composable () -> Unit) {
+            val page by lazy(LazyThreadSafetyMode.NONE) {
+                ComposeView(this@MainActivity).apply {
+                    setContent {
+                        NeroTheme(darkTheme = dark, palette = appearance.getInt("palette", 0)) {
+                            content()
                         }
-                    }.setNegativeButton(ui("取消"), null).show()
+                    }
+                }
             }
+            sections[title] = {
+                val previous = stack.getChildAt(stack.childCount - 1)
+                val previousPath = memory.settingsTitle.takeUnless { previous === home }
+                val previousClose = closeSettings
+                val previousRender = renderPage
+                renderPage = noUpdate
+                memory.settingsTitle = if (previousPath == null) title else "$previousPath/$title"
+                showTitle(title)
+                previous.visibility = View.INVISIBLE
+                stack.addView(page, fill, fill)
+                reveal(page, 1)
+                closeSettings = {
+                    closeSettings = previousClose
+                    memory.settingsTitle = previousPath
+                    showTitle(previousPath?.substringAfterLast('/'))
+                    renderPage = previousRender
+                    renderPage(client.state.value)
+                    page.animate().cancel()
+                    stack.removeView(page)
+                    reveal(previous, -1)
+                }
+            }
+            if (sections.size > 1) divider()
+            row(icon, title) { sections.getValue(title).invoke() }
         }
         fun toggle(icon: Int, title: String): MaterialSwitch {
             val control = MaterialSwitch(this).apply {
@@ -1002,44 +1035,8 @@ class MainActivity : ComponentActivity() {
                 setOnCheckedChangeListener { _, checked -> appearance.edit().putBoolean(key, checked).apply() }
             }
         }
-        category(R.drawable.ic_dialog_email, "聊天") {
-            section("外观", "Appearance")
-            choice(R.drawable.ic_menu_day, "theme", "主题", arrayOf("跟随系统", "浅色", "深色"))
-            divider()
-            choice(R.drawable.ic_menu_zoom, "size", "消息字号", sizes.map { "$it sp" }.toTypedArray())
-            divider()
-            choice(R.drawable.ic_menu_gallery, "palette", "发出消息配色", arrayOf("天蓝", "青绿", "紫罗兰"))
-            if (Build.VERSION.SDK_INT >= 31) {
-                divider()
-                toggle(R.drawable.ic_menu_gallery, "动态取色").apply {
-                    isChecked = appearance.getBoolean("dynamicColors", true)
-                    setOnCheckedChangeListener { _, checked ->
-                        appearance.edit().putBoolean("dynamicColors", checked).apply()
-                        recreate()
-                    }
-                }
-            }
-            divider()
-            choice(R.drawable.ic_menu_send, "radius", "气泡圆角", arrayOf("标准", "小圆角", "大圆角"))
-            section("聊天列表", "Chat list")
-            choice(R.drawable.ic_menu_sort_by_size, "density", "列表间距", arrayOf("舒适", "紧凑"))
-            divider()
-            val previews = toggle(R.drawable.ic_dialog_email, "聊天列表显示消息预览")
-            section("会话", "Conversations")
-            val timestamps = toggle(R.drawable.ic_menu_recent_history, "会话气泡显示时间")
-            var binding = false
-            val save = CompoundButton.OnCheckedChangeListener { _, _ ->
-                if (!binding) client.preferences(previews.isChecked, timestamps.isChecked)
-            }
-            previews.setOnCheckedChangeListener(save)
-            timestamps.setOnCheckedChangeListener(save)
-            fun bind(s: Screen) {
-                binding = true
-                previews.isChecked = s.previews
-                timestamps.isChecked = s.timestamps
-                binding = false
-            }
-            ::bind
+        composeCategory(R.drawable.ic_dialog_email, "聊天") {
+            ChatSettingsRoute(chatSettingsViewModel) { recreate() }
         }
         category(R.drawable.ic_lock_lock, "隐私与安全") {
             section("安全", "Security")
