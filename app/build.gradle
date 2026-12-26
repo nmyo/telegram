@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 def apiId = providers.environmentVariable('TELEGRAM_API_ID').getOrElse('0')
 def apiHash = providers.environmentVariable('TELEGRAM_API_HASH').getOrElse('')
@@ -35,13 +36,16 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        versionCode 200024
-        versionName '2.0.24'
+        versionCode 200025
+        versionName '2.0.25'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'
     }
-    buildFeatures { buildConfig true }
+    buildFeatures {
+        buildConfig true
+        compose true
+    }
     buildTypes {
         release {
             minifyEnabled true
@@ -67,11 +71,22 @@ tasks.configureEach { task ->
     }
 }
 dependencies {
-    implementation 'androidx.media3:media3-exoplayer:1.9.0'
-    implementation 'androidx.media3:media3-ui:1.9.0'
-    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1'
-    implementation 'com.google.android.material:material:1.12.0'
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0'
-    testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20250517'
+    implementation platform(libs.androidx.compose.bom)
+    implementation libs.androidx.compose.foundation
+    implementation libs.androidx.compose.material3
+    implementation libs.androidx.compose.ui
+    implementation libs.androidx.compose.ui.tooling.preview
+    implementation libs.androidx.activity.compose
+    implementation libs.androidx.lifecycle.runtime.compose
+    implementation libs.androidx.lifecycle.viewmodel
+    implementation libs.androidx.lifecycle.viewmodel.compose
+    implementation libs.androidx.media3.exoplayer
+    implementation libs.androidx.media3.ui
+    implementation libs.jellyfin.media3.ffmpeg
+    implementation libs.material
+    implementation libs.kotlinx.coroutines.core
+    debugImplementation libs.androidx.compose.ui.tooling
+    testImplementation libs.junit
+    testImplementation libs.json
+    testImplementation libs.kotlinx.coroutines.test
 }

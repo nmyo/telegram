@@ -8,6 +8,7 @@ import org.drinkless.tdlib.JsonClient
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class NeroApp : Application() {
@@ -54,6 +55,13 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     private val screens = MutableStateFlow(Screen())
     override val state = screens.asStateFlow()
     private val actions = ConcurrentLinkedQueue<Session.() -> Unit>()
+    private val chatsQueued = AtomicBoolean(false)
+    private val olderQueued = AtomicBoolean(false)
+    private fun clearActions() {
+        actions.clear()
+        chatsQueued.set(false)
+        olderQueued.set(false)
+    }
 
     init {
         thread(name = "nerogram-tdlib", isDaemon = true) {
@@ -117,7 +125,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     }
                     transfers.downloads(false)
                     MediaProvider.clear()
-                    actions.clear()
+                    clearActions()
                     val next = session.nextAccount ?: if (session.loggingOut) prefs.accounts().firstOrNull()?.slot else null
                     if (next != null) {
                         account = next
@@ -144,7 +152,13 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         }
     }
     override fun selectFolder(id: Int) { actions.add { selectFolder(id) } }
-    override fun loadChats() { actions.add { loadChats() } }
+    override fun loadChats() {
+        if (!chatsQueued.compareAndSet(false, true)) return
+        actions.add {
+            chatsQueued.set(false)
+            loadChats()
+        }
+    }
     override fun openMention(chatId: Long, link: MessageLink) { actions.add { openMention(chatId, link) } }
     override fun open(chat: Chat) { actions.add { open(chat) } }
     override fun resendCode() { actions.add { resendCode() } }
@@ -152,7 +166,13 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         actions.add { viewed(account, conversationId, chatId, ids) }
     }
     override fun back() { actions.add { back() } }
-    override fun loadOlder() { actions.add { loadOlder() } }
+    override fun loadOlder() {
+        if (!olderQueued.compareAndSet(false, true)) return
+        actions.add {
+            olderQueued.set(false)
+            loadOlder()
+        }
+    }
     override fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
         actions.add { sendCommand(account, conversationId, chatId, command) }
     }

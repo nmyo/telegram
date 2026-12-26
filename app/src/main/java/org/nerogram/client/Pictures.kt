@@ -15,11 +15,14 @@ internal const val AVATAR_EDGE = 1024
 internal fun picturePriority(edge: Int) = if (edge <= AVATAR_EDGE) 6 else 24
 
 internal class Pictures(private val client: Client) {
-    private val images = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private val images = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 8L).coerceIn(12L * 1024 * 1024, 32L * 1024 * 1024).toInt()
+    ) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private var lastFull: Pair<String, Bitmap>? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(3))
+    private val io = Dispatchers.IO.limitedParallelism(3)
+    private val scope = CoroutineScope(SupervisorJob() + io)
     fun clear() {
         scope.coroutineContext.cancelChildren()
         images.evictAll()
@@ -40,7 +43,7 @@ internal class Pictures(private val client: Client) {
         fun bind(file: Int, edge: Int, placeholder: Bitmap? = null, failed: (() -> Unit)? = null) {
             val account = client.state.value.account
             val token = "$account:$file:$edge"
-            if (key == token && (drawable != null || job?.isActive == true)) return
+            if (key == token && (file <= 0 || drawable != null || job?.isActive == true)) return
             key = token
             animate().cancel()
             alpha = 1f
@@ -68,7 +71,7 @@ internal class Pictures(private val client: Client) {
                                     if (edge <= 640) images.put(token, bitmap)
                                     else lastFull = token to bitmap
                                     setImageBitmap(bitmap)
-                                    if (placeholder == null && context.motionEnabled()) {
+                                    if (placeholder == null && edge > 640 && context.motionEnabled()) {
                                         alpha = 0f
                                         animate().alpha(1f).setDuration(185).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                                     }
@@ -81,6 +84,27 @@ internal class Pictures(private val client: Client) {
             if (isAttachedToWindow) load?.invoke()
         }
     }
+    suspend fun load(file: Int, edge: Int): Bitmap? {
+        if (file <= 0) return null
+        val account = client.state.value.account
+        val token = "$account:$file:$edge"
+        if (edge <= 640) images.get(token)?.let { return it }
+        else lastFull?.takeIf { it.first == token }?.second?.let { return it }
+        val bitmap = withContext(io) {
+            if (edge <= 640) delay(75)
+            try {
+                client.resolve(account, file, picturePriority(edge))?.let { decodeSample(it, edge) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return null
+        if (client.state.value.account != account) return null
+        if (edge <= 640) images.put(token, bitmap) else lastFull = token to bitmap
+        return bitmap
+    }
+
     private fun decodeSample(path: String, edge: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
         BitmapFactory.decodeFile(path, options)

@@ -176,11 +176,46 @@ internal class Timeline {
             raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"))
     }
 
+    private fun List<Message>.idIndex(id: Long): Int {
+        var low = 0
+        var high = size - 1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val midId = this[mid].id
+            when {
+                midId < id -> low = mid + 1
+                midId > id -> high = mid - 1
+                else -> return mid
+            }
+        }
+        return -(low + 1)
+    }
+
     fun upsert(screen: Screen, raw: JSONObject, oldId: Long = 0): Screen {
         if (screen.selected?.id != raw.getLong("chat_id")) return screen
         val msg = message(raw, screen.selected.kind == ChatKind.SECRET)
-        val rest = screen.messages.filterNot { it.id == msg.id || it.id == oldId }
-        return screen.copy(messages = (rest + msg).sortedBy { it.id })
+        val current = screen.messages
+        if (oldId == 0L) {
+            val found = current.idIndex(msg.id)
+            if (found >= 0) {
+                if (current[found] == msg) return screen
+                val updated = current.toMutableList()
+                updated[found] = msg
+                return screen.copy(messages = updated)
+            }
+            val insertAt = -found - 1
+            val updated = ArrayList<Message>(current.size + 1)
+            updated.addAll(current.subList(0, insertAt))
+            updated.add(msg)
+            updated.addAll(current.subList(insertAt, current.size))
+            return screen.copy(messages = updated)
+        }
+        val remaining = ArrayList<Message>(current.size)
+        for (item in current) if (item.id != msg.id && item.id != oldId) remaining.add(item)
+        val found = remaining.idIndex(msg.id)
+        remaining.add(-found - 1, msg)
+        if (remaining == current) return screen
+        return screen.copy(messages = remaining)
     }
 
     private var chatsChanged = false

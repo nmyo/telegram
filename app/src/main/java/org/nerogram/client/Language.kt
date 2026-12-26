@@ -45,6 +45,7 @@ internal fun Context.ui(text: String): String {
         "移动到位置" -> "Move to position"
         "全部账号缓存" -> "All accounts’ cache"
         "语言" -> "Language"
+        "动态取色" -> "Dynamic color"
         "简体中文" -> "Simplified Chinese"
         "账号" -> "Account"
         "聊天" -> "Chats"
