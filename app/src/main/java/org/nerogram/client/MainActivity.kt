@@ -2794,10 +2794,7 @@ class MainActivity : ComponentActivity() {
             val description = if (video) ui("播放") else ui("图片")
             if (contentDescription?.toString() != description) contentDescription = description
             setOnLongClickListener { messageMenu(chatId, message); true }
-            setOnClickListener {
-                if (video) playMedia(this@MainActivity, client, chatId, message)
-                else viewImage(a.fileId, ui("图片"), picture)
-            }
+            setOnClickListener { viewMedia(this@MainActivity, client, chatId, message) }
         }
     }
 
@@ -3074,7 +3071,7 @@ class MainActivity : ComponentActivity() {
             }
             preview.setOnLongClickListener(menu)
             preview.setOnClickListener {
-                if (photo != null) viewImage(photo.fileId, ui("图片"), preview) else media.performClick()
+                if (photo != null) viewPhoto(this@MainActivity, client, chatId, m) else media.performClick()
             }
             m.attachment?.takeUnless { it.kind == MediaKind.PHOTO }?.let { a ->
                 val file = a.kind == MediaKind.DOCUMENT || a.kind == MediaKind.STICKER

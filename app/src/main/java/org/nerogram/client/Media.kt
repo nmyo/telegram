@@ -85,6 +85,9 @@ private fun Attachment.updated(file: JSONObject): Attachment {
         downloaded = local.optLong("downloaded_size"), downloading = local.optBoolean("is_downloading_active"))
 }
 
+internal fun Attachment.visual(): Boolean =
+    (kind == MediaKind.PHOTO || kind == MediaKind.VIDEO) && fileId > 0
+
 internal fun Screen.playableMedia(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
     if (auth != Auth.READY || account != expectedAccount || selected?.id != chatId ||
         selected.kind == ChatKind.SECRET) return null
@@ -92,12 +95,19 @@ internal fun Screen.playableMedia(expectedAccount: Int, chatId: Long, messageId:
         ?.takeIf { it.kind in setOf(MediaKind.AUDIO, MediaKind.VOICE, MediaKind.VIDEO) && it.fileId > 0 }
 }
 
-internal fun Screen.adjacentVideo(key: PlaybackKey, next: Boolean): Message? {
-    if (!key.valid(this) || playableMedia(key.account, key.chat, key.message)?.kind != MediaKind.VIDEO) return null
+internal fun Screen.viewableMedia(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
+    if (auth != Auth.READY || account != expectedAccount || selected?.id != chatId ||
+        selected.kind == ChatKind.SECRET) return null
+    return messages.firstOrNull { it.id == messageId && it.shareable }?.attachment
+        ?.takeIf { it.visual() }
+}
+
+internal fun Screen.adjacentVisual(key: PlaybackKey, next: Boolean): Message? {
+    if (!key.validVisual(this)) return null
     val index = messages.indexOfFirst { it.id == key.message }
     val range = if (next) index + 1 until messages.size else index - 1 downTo 0
     return range.asSequence().map { messages[it] }.firstOrNull {
-        it.shareable && it.attachment?.kind == MediaKind.VIDEO && it.attachment.fileId > 0
+        it.shareable && it.attachment?.visual() == true
     }
 }
 

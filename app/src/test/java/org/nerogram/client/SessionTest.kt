@@ -333,18 +333,24 @@ class SessionTest {
         assertNull(screen.copy(messages = listOf(voice.copy(shareable = false))).playableMedia(1, 7, 3))
     }
 
-    @Test fun swipeVideos() {
-        fun clip(id: Long) = Message(id, "", false, 1, shareable = true, attachment = Attachment(id.toInt(), MediaKind.VIDEO, ""))
+    @Test fun swipeVisuals() {
+        fun clip(id: Long, kind: MediaKind = MediaKind.VIDEO) =
+            Message(id, "", false, 1, shareable = true, attachment = Attachment(id.toInt(), kind, ""))
         val screen = Screen(auth = Auth.READY, selected = Chat(7, "", "", 0, 0), messages = listOf(
-            clip(1), clip(2).copy(shareable = false), clip(3).copy(attachment = null), clip(4),
-            clip(5).copy(attachment = Attachment(5, MediaKind.AUDIO, "")), clip(6)))
+            clip(1, MediaKind.PHOTO), clip(2).copy(shareable = false), clip(3).copy(attachment = null),
+            clip(4), clip(5).copy(attachment = Attachment(5, MediaKind.AUDIO, "")), clip(6, MediaKind.PHOTO)))
         val key = PlaybackKey(1, 7, 4, 4)
-        assertEquals(clip(6), screen.adjacentVideo(key, true))
-        assertEquals(clip(1), screen.adjacentVideo(key, false))
-        assertNull(screen.adjacentVideo(key.copy(account = 2), false))
-        assertNull(screen.adjacentVideo(key.copy(fileId = 9), true))
-        assertNull(screen.adjacentVideo(PlaybackKey(1, 7, 6, 6), true))
-        assertNull(screen.adjacentVideo(PlaybackKey(1, 7, 1, 1), false))
+        assertEquals(clip(6, MediaKind.PHOTO), screen.adjacentVisual(key, true))
+        assertEquals(clip(1, MediaKind.PHOTO), screen.adjacentVisual(key, false))
+        assertNull(screen.adjacentVisual(key.copy(account = 2), false))
+        assertNull(screen.adjacentVisual(key.copy(fileId = 9), true))
+        assertNull(screen.adjacentVisual(PlaybackKey(1, 7, 6, 6), true))
+        assertNull(screen.adjacentVisual(PlaybackKey(1, 7, 1, 1), false))
+        assertEquals(4, screen.viewableMedia(1, 7, 4)?.fileId)
+        assertEquals(1, screen.viewableMedia(1, 7, 1)?.fileId)
+        assertNull(screen.viewableMedia(1, 7, 5))
+        assertFalse(PlaybackKey(1, 7, 1, 1).valid(screen))
+        assertTrue(PlaybackKey(1, 7, 4, 4).validVisual(screen))
     }
 
     @Test fun audioDocumentsAndMusicAreVisible() {

@@ -52,6 +52,7 @@ internal class Transfers(private val app: NeroApp) {
 class TransferService : Service() {
     private val work get() = (application as NeroApp).transfers
     private val channel = "active_transfers"
+    private var foregrounded = false
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         work.service = this
@@ -60,23 +61,34 @@ class TransferService : Service() {
     }
     override fun onTimeout(startId: Int, fgsType: Int) { work.timeout() }
     override fun onDestroy() {
+        foregrounded = false
         if (work.service === this) work.service = null
         super.onDestroy()
     }
     internal fun refresh() {
         val types = work.types
         if (types == 0) {
+            // startForegroundService() can race with the work finishing before onStartCommand().
+            // Fulfill the startForeground() contract once, then stop immediately.
+            if (!foregrounded) {
+                if (!start(0, DOWNLOAD)) return
+            }
             work.service = null
             stopForeground(STOP_FOREGROUND_REMOVE)
+            foregrounded = false
             stopSelf()
             return
         }
+        start(types, types)
+    }
+    private fun start(types: Int, serviceType: Int): Boolean {
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(channel, "Nerogram", NotificationManager.IMPORTANCE_LOW))
         val open = Intent(this, if (types and PLAY != 0) PlaybackActivity::class.java else MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val labels = buildList {
             if (types and PLAY != 0) add(ui("播放"))
             if (types and DOWNLOAD != 0) add(ui("下载中…"))
+            if (isEmpty()) add(ui("正在处理…"))
         }
         val note = Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_popup_sync)
             .setContentTitle("Nerogram").setContentText(labels.joinToString(" · "))
@@ -84,11 +96,14 @@ class TransferService : Service() {
             .setOnlyAlertOnce(true).setOngoing(true).apply {
                 if (types and PLAY != 0) work.player.session?.sessionToken?.let { setStyle(Notification.MediaStyle().setMediaSession(it)) }
             }.build()
-        try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, types) else startForeground(1, note)
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, serviceType) else startForeground(1, note)
+            foregrounded = true
+            true
         } catch (_: RuntimeException) {
             work.service = null
             stopSelf()
+            false
         }
     }
 }

@@ -15,6 +15,8 @@ import java.io.RandomAccessFile
 data class PlaybackKey(val account: Int, val chat: Long, val message: Long, val fileId: Int) {
     internal fun valid(screen: Screen) = screen.auth == Auth.READY && screen.account == account &&
         (screen.activePlayback == this || screen.playableMedia(account, chat, message)?.fileId == fileId)
+    internal fun validVisual(screen: Screen) = screen.auth == Auth.READY && screen.account == account &&
+        screen.viewableMedia(account, chat, message)?.fileId == fileId
 }
 data class MediaRange(val path: String, val end: Long, val total: Long)
 internal const val MAX_RANGE = 1024 * 1024
