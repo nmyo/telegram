@@ -36,9 +36,12 @@ internal fun unreadLabel(count: Int): String {
 
 internal fun Chat.isMuted(defaults: Set<ChatKind>) = muteOverride ?: (kind in defaults)
 data class BotCommand(val text: String, val description: String)
+enum class ButtonKind { CALLBACK, CALLBACK_PASSWORD, URL, WEB_APP, COPY, USER, UNSUPPORTED }
+data class MessageButton(val text: String, val kind: ButtonKind = ButtonKind.UNSUPPORTED, val value: String = "")
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
-    val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false)
+    val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false,
+    val buttons: List<List<MessageButton>> = emptyList())
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
@@ -145,6 +148,8 @@ interface Client {
     fun viewed(account: Int, conversationId: Long, chatId: Long, ids: List<Long>)
     fun openMention(chatId: Long, link: MessageLink)
     fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String)
+    fun callbackQuery(account: Int, conversationId: Long, chatId: Long, messageId: Long, data: String,
+        password: String? = null, answer: (String, Boolean, String?) -> Unit = { _, _, _ -> })
     fun back()
     fun loadOlder()
     fun send(text: String)

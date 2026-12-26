@@ -353,6 +353,14 @@ internal fun Context.ui(text: String): String {
         "恢复已有账号" -> "Restore existing account"
         "无法加载 ARM64 TDLib" -> "Couldn’t load TDLib for ARM64"
         "连接已停止，请重新启动应用" -> "Connection stopped. Please restart the app."
+        "输入密码" -> "Enter password"
+        "密码" -> "Password"
+        "确定" -> "OK"
+        "已复制" -> "Copied"
+        "复制失败" -> "Couldn’t copy"
+        "暂不支持此按钮" -> "This button isn’t supported yet"
+        "操作失败" -> "Action failed"
+        "无法打开链接" -> "Couldn’t open link"
         else -> text
     }
 }

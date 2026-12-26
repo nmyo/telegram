@@ -1201,4 +1201,60 @@ class SessionTest {
         auth("LoggingOut"); auth("Closed")
         assertTrue(client.screen.chats.isEmpty() && client.loggingOut)
     }
+
+    private fun inlineKeyboard() = td("replyMarkupInlineKeyboard", "rows" to JSONArray()
+        .put(JSONArray().put(td("inlineKeyboardButton", "text" to "打开", "type" to
+            td("inlineKeyboardButtonTypeCallback", "data" to "YWJj")))
+            .put(td("inlineKeyboardButton", "text" to "网页", "type" to
+                td("inlineKeyboardButtonTypeUrl", "url" to "https://example.org"))))
+        .put(JSONArray().put(td("inlineKeyboardButton", "text" to "复制", "type" to
+            td("inlineKeyboardButtonTypeCopyText", "text" to "copy-me")))))
+
+    private fun keyboardMessage(id: Long, chat: Long = 1, markup: JSONObject = inlineKeyboard()) =
+        td("message", "id" to id, "chat_id" to chat, "reply_markup" to markup,
+            "content" to td("messageText", "text" to td("formattedText", "text" to "choose")))
+
+    @Test fun inlineKeyboardsParseRenderAndUpdate() {
+        auth("Ready"); chat(1, "1"); client.open(client.screen.chats.first())
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(keyboardMessage(20))))
+        val message = client.screen.messages.single()
+        assertEquals(2, message.buttons.size)
+        assertEquals(MessageButton("打开", ButtonKind.CALLBACK, "YWJj"), message.buttons[0][0])
+        assertEquals(MessageButton("网页", ButtonKind.URL, "https://example.org"), message.buttons[0][1])
+        assertEquals(MessageButton("复制", ButtonKind.COPY, "copy-me"), message.buttons[1][0])
+        val edited = td("replyMarkupInlineKeyboard", "rows" to JSONArray().put(
+            JSONArray().put(td("inlineKeyboardButton", "text" to "新按钮", "type" to
+                td("inlineKeyboardButtonTypeCallback", "data" to "bmV3")))))
+        client.receive(td("updateMessageEdited", "chat_id" to 1, "message_id" to 20,
+            "edit_date" to 2, "reply_markup" to edited))
+        assertEquals(MessageButton("新按钮", ButtonKind.CALLBACK, "bmV3"),
+            client.screen.messages.single().buttons.single().single())
+        client.receive(td("updateMessageEdited", "chat_id" to 1, "message_id" to 20,
+            "edit_date" to 3, "reply_markup" to td("replyMarkupNone")))
+        assertTrue(client.screen.messages.single().buttons.isEmpty())
+    }
+
+    @Test fun callbackQueriesValidateSessionAndUsePasswordPayload() {
+        auth("Ready"); chat(1, "1"); client.open(client.screen.chats.first())
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(keyboardMessage(20))))
+        val page = client.screen.conversationId
+        val count = wire.size
+        client.callbackQuery(2, page, 1, 20, "YWJj", null) { _, _, _ -> fail("stale account") }
+        client.callbackQuery(1, page + 1, 1, 20, "YWJj", null) { _, _, _ -> fail("stale page") }
+        client.callbackQuery(1, page, 2, 20, "YWJj", null) { _, _, _ -> fail("wrong chat") }
+        assertEquals(count, wire.size)
+        client.callbackQuery(1, page, 1, 20, "YWJj", null) { text, alert, url ->
+            assertEquals("Done", text); assertTrue(alert); assertNull(url)
+        }
+        val query = wire.last()
+        assertEquals("getCallbackQueryAnswer", query.type)
+        assertEquals("callbackQueryPayloadData", query.getJSONObject("payload").type)
+        assertEquals("YWJj", query.getJSONObject("payload").getString("data"))
+        reply(query, td("callbackQueryAnswer", "text" to "Done", "show_alert" to true, "url" to ""))
+        client.callbackQuery(1, page, 1, 20, "YWJj", "secret") { _, _, _ -> }
+        val protectedQuery = wire.last()
+        assertEquals("callbackQueryPayloadDataWithPassword", protectedQuery.getJSONObject("payload").type)
+        assertEquals("secret", protectedQuery.getJSONObject("payload").getString("password"))
+        reply(protectedQuery, td("error", "code" to 400, "message" to "Wrong password"))
+    }
 }

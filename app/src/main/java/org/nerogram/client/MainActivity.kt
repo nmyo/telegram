@@ -7,12 +7,15 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.textview.MaterialTextView
 import org.telegram.ui.Components.NeroStyle
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -1918,6 +1921,62 @@ class MainActivity : ComponentActivity() {
             (s.selected.kind != ChatKind.SECRET || s.selected.secretState == SecretState.READY)
     }
 
+    private fun openUrl(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, ui("无法打开链接"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun pressButton(chatId: Long, message: Message, button: MessageButton) {
+        when (button.kind) {
+            ButtonKind.CALLBACK, ButtonKind.CALLBACK_PASSWORD -> {
+                val s = client.state.value
+                if (s.auth != Auth.READY || s.selected?.id != chatId) return
+                if (button.kind == ButtonKind.CALLBACK_PASSWORD) {
+                    val input = EditText(this).apply {
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        hint = ui("密码")
+                    }
+                    MaterialAlertDialogBuilder(this).setTitle(ui("输入密码")).setView(input)
+                        .setPositiveButton(ui("确定")) { _, _ ->
+                            sendCallback(chatId, message.id, button.value, input.text?.toString().orEmpty())
+                        }
+                        .setNegativeButton(ui("取消"), null).show()
+                } else {
+                    sendCallback(chatId, message.id, button.value, null)
+                }
+            }
+            ButtonKind.URL, ButtonKind.WEB_APP -> if (button.value.isNotBlank()) openUrl(button.value)
+            ButtonKind.COPY -> {
+                runCatching {
+                    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                        ClipData.newPlainText("text", button.value)
+                    )
+                    Toast.makeText(this, ui("已复制"), Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, ui("复制失败"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            else -> Toast.makeText(this, ui("暂不支持此按钮"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sendCallback(chatId: Long, messageId: Long, data: String, password: String?) {
+        val s = client.state.value
+        client.callbackQuery(s.account, s.conversationId, chatId, messageId, data, password) { text, alert, url ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!url.isNullOrBlank()) openUrl(url)
+                if (text.isNotBlank()) {
+                    if (alert) MaterialAlertDialogBuilder(this).setMessage(text)
+                        .setPositiveButton(ui("确定"), null).show()
+                    else Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun actionSheet(title: String, items: List<String>, destructive: Int = -1, choose: (Int) -> Unit) {
         val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(this)
         val content = column().apply {
@@ -2744,9 +2803,15 @@ class MainActivity : ComponentActivity() {
 
     private inner class MessageRow : LinearLayout(this@MainActivity) {
         private val card = column()
+        private val keyboard = column()
+        private var keyboardKey: Any? = null
         private val incomingBg = round(white, bubbleRadius)
         private val outgoingBg = round(ice, bubbleRadius)
-        init { addView(card, wrap, wrap) }
+        init {
+            orientation = VERTICAL
+            addView(card, wrap, wrap)
+            addView(keyboard, wrap, wrap)
+        }
         fun bind(chatId: Long, group: List<Message>, timestamps: Boolean, search: (String) -> Unit, mention: (Message) -> Unit) {
             if (alpha != 1f || translationY != 0f) {
                 animate().cancel(); translationY = 0f; alpha = 1f
@@ -2766,6 +2831,7 @@ class MainActivity : ComponentActivity() {
             if (visualAlbum) {
                 val album = card.getChildAt(0) as? AlbumView ?: AlbumView().also { card.addView(it, fill, wrap) }
                 album.bind(chatId, group, timestamps, card.layoutParams.width, search, mention)
+                bindKeyboard(chatId, group)
                 return
             }
             while (card.childCount > group.size) card.removeViewAt(card.childCount - 1)
@@ -2773,6 +2839,51 @@ class MainActivity : ComponentActivity() {
                 val part = card.getChildAt(index) as? Bubble ?: Bubble().also { card.addView(it, wrap, wrap) }
                 part.widthIfChanged(if (multi) fill else wrap)
                 part.bind(chatId, message, timestamps, index > 0, index < group.lastIndex, search) { mention(message) }
+            }
+            bindKeyboard(chatId, group)
+        }
+
+        private fun bindKeyboard(chatId: Long, group: List<Message>) {
+            val entries = group.filter { it.buttons.isNotEmpty() }
+            val key = Pair(chatId, entries.map { it.id to it.buttons })
+            if (keyboardKey == key) return
+            keyboardKey = key
+            keyboard.removeAllViews()
+            if (entries.isEmpty()) {
+                keyboard.visibility = GONE
+                return
+            }
+            keyboard.visibility = VISIBLE
+            val rowWidth = dp(minOf(300, (resources.configuration.screenWidthDp - 60).coerceAtLeast(140)))
+            entries.forEach { message ->
+                message.buttons.forEach { buttons ->
+                    if (buttons.isEmpty()) return@forEach
+                    val row = LinearLayout(this@MainActivity).apply { orientation = HORIZONTAL }
+                    keyboard.addView(row, LinearLayout.LayoutParams(rowWidth, wrap).apply { topMargin = dp(4) })
+                    buttons.forEach { button ->
+                        val view = MaterialButton(this@MainActivity).apply {
+                            text = button.text
+                            textSize = 14f
+                            isAllCaps = false
+                            minWidth = 0
+                            minimumWidth = 0
+                            minimumHeight = 0
+                            setSingleLine()
+                            ellipsize = TextUtils.TruncateAt.END
+                            cornerRadius = dp(9)
+                            backgroundTintList = android.content.res.ColorStateList.valueOf(NeroStyle.tint(sky))
+                            setTextColor(blue)
+                            insetTop = 0
+                            insetBottom = 0
+                            pad(4, 0)
+                            elevation = 0f
+                            setOnClickListener { pressButton(chatId, message, button) }
+                        }
+                        row.addView(view, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                            marginStart = dp(2); marginEnd = dp(2)
+                        })
+                    }
+                }
             }
         }
     }

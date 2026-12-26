@@ -173,7 +173,34 @@ internal class Timeline {
             raw.optJSONObject("reply_to")?.optLong("message_id") ?: 0,
             if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
             if (concealed) emptyList() else content.messageLinks(text),
-            raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"))
+            raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"),
+            if (concealed) emptyList() else raw.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty())
+    }
+
+    private fun JSONObject.inlineKeyboard(): List<List<MessageButton>> {
+        if (type != "replyMarkupInlineKeyboard") return emptyList()
+        val rows = optJSONArray("rows") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { r ->
+            val row = rows.optJSONArray(r) ?: return@mapNotNull null
+            val buttons = (0 until row.length()).mapNotNull { i ->
+                row.optJSONObject(i)?.let(::readButton)
+            }
+            buttons.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    private fun readButton(raw: JSONObject): MessageButton {
+        val type = raw.optJSONObject("type")
+        val (kind, value) = when (type?.type) {
+            "inlineKeyboardButtonTypeCallback" -> ButtonKind.CALLBACK to type.optString("data")
+            "inlineKeyboardButtonTypeCallbackWithPassword" -> ButtonKind.CALLBACK_PASSWORD to type.optString("data")
+            "inlineKeyboardButtonTypeUrl", "inlineKeyboardButtonTypeLoginUrl" -> ButtonKind.URL to type.optString("url")
+            "inlineKeyboardButtonTypeWebApp" -> ButtonKind.WEB_APP to type.optString("url")
+            "inlineKeyboardButtonTypeCopyText" -> ButtonKind.COPY to type.optString("text")
+            "inlineKeyboardButtonTypeUser" -> ButtonKind.USER to type.optLong("user_id").toString()
+            else -> ButtonKind.UNSUPPORTED to ""
+        }
+        return MessageButton(raw.optString("text"), kind, value)
     }
 
     private fun List<Message>.idIndex(id: Long): Int {
@@ -271,6 +298,14 @@ internal class Timeline {
                     if (it.id == event.getLong("message_id")) it.copy(text = text, links = content.messageLinks(text),
                         captionAbove = content.optBoolean("show_caption_above_media"),
                         attachment = if (it.shareable) content.attachment() else null) else it
+                })
+            } else return screen
+            "updateMessageEdited" -> if (screen.selected?.id == id) {
+                if (screen.selected.kind == ChatKind.SECRET) return screen
+                val messageId = event.getLong("message_id")
+                val buttons = event.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty()
+                return screen.copy(messages = screen.messages.map {
+                    if (it.id == messageId) it.copy(buttons = buttons) else it
                 })
             } else return screen
             "updateDeleteMessages" -> {

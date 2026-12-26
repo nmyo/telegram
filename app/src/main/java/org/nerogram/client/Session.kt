@@ -493,6 +493,29 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         sendContent(chatId, textContent(command))
     }
 
+    fun callbackQuery(account: Int, conversationId: Long, chatId: Long, messageId: Long, data: String,
+        password: String?, answer: (String, Boolean, String?) -> Unit) {
+        val chat = screen.selected ?: return
+        if (screen.auth != Auth.READY || screen.account != account || generation != conversationId ||
+            chat.id != chatId || messageId <= 0) return
+        val payload = if (password != null) {
+            td("callbackQueryPayloadDataWithPassword", "password" to password, "data" to data)
+        } else {
+            td("callbackQueryPayloadData", "data" to data)
+        }
+        val page = generation
+        request(td("getCallbackQueryAnswer", "chat_id" to chatId, "message_id" to messageId,
+            "payload" to payload)) { result ->
+            if (page != generation) return@request
+            if (result.type == "callbackQueryAnswer") {
+                answer(result.optString("text"), result.optBoolean("show_alert"),
+                    result.optString("url").takeIf { it.isNotBlank() })
+            } else {
+                answer(result.errorMessage() ?: "操作失败", false, null)
+            }
+        }
+    }
+
     fun back() {
         if (screen.auth.canEditPhone) {
             screen = screen.copy(editingPhone = true, error = null)

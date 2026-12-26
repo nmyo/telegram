@@ -176,6 +176,10 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
         actions.add { sendCommand(account, conversationId, chatId, command) }
     }
+    override fun callbackQuery(account: Int, conversationId: Long, chatId: Long, messageId: Long, data: String,
+        password: String?, answer: (String, Boolean, String?) -> Unit) {
+        actions.add { callbackQuery(account, conversationId, chatId, messageId, data, password, answer) }
+    }
     override fun send(text: String) { actions.add { send(text) } }
     override fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String) {
         actions.add { sendFiles(account, conversation, chatId, files, caption) }
