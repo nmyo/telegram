@@ -245,6 +245,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             }
             screen = store.update(screen, event, deferChats)
             val chat = screen.selected ?: return
+            if (event.type == "updateMessageIsPinned" && event.optLong("chat_id") == chat.id) loadPinned(chat)
             when (event.type) {
                 "updateUserFullInfo" -> if (chat.kind == ChatKind.PRIVATE && event.optLong("user_id") == chat.peerId)
                     event.optJSONObject("user_full_info")?.let { readCommands(chat, it) }
@@ -421,10 +422,23 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun open(chat: Chat) {
         if (screen.auth != Auth.READY) return
         closeConversation()
-        screen = screen.copy(selected = chat, searching = false, conversationId = generation)
+        screen = screen.copy(selected = chat, searching = false, conversationId = generation, jumpTarget = 0)
         write(td("openChat", "chat_id" to chat.id))
         loadCommands(chat)
+        loadPinned(chat)
         loadOlder()
+    }
+
+    private var pinnedRequest = 0L
+    private fun loadPinned(chat: Chat) {
+        val page = generation
+        val ticket = ++pinnedRequest
+        request(td("getChatPinnedMessage", "chat_id" to chat.id)) { result ->
+            if (page != generation || ticket != pinnedRequest || screen.selected?.id != chat.id) return@request
+            screen = screen.copy(pinnedMessage = if (result.type == "message") {
+                store.message(result, chat.kind == ChatKind.SECRET)
+            } else null)
+        }
     }
 
     private var commandRevision = 0L
@@ -527,8 +541,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun closeConversation() {
         generation++
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
-        screen = screen.copy(selected = null, botCommands = emptyList(), messages = emptyList(), loadingHistory = false,
-            hasOlder = true, sending = false, error = null)
+        pinnedRequest++
+        screen = screen.copy(selected = null, pinnedMessage = null, botCommands = emptyList(), messages = emptyList(),
+            loadingHistory = false, hasOlder = true, sending = false, error = null)
     }
 
     fun preferences(previews: Boolean, timestamps: Boolean) {
@@ -624,8 +639,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(), error = null)
         if (term.isEmpty()) return
         // TDLib supplies updateNewChat before referring to a previously unknown chat ID.
-        val requests = listOf(td("searchChats", "query" to term, "limit" to 50),
-            td("searchChatsOnServer", "query" to term, "limit" to 50), td("searchPublicChats", "query" to term))
+        val requests = listOf(td("searchChats", "query" to term, "type_filter" to JSONObject.NULL, "limit" to 50),
+            td("searchChatsOnServer", "query" to term, "type_filter" to JSONObject.NULL, "limit" to 50),
+            td("searchPublicChats", "query" to term, "type_filter" to JSONObject.NULL))
         val groups = List(requests.size) { mutableListOf<Chat>() }
         var remaining = requests.size
         var successes = 0
@@ -670,6 +686,33 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             screen = screen.copy(messages = (screen.messages + older).distinctBy { it.id }.sortedBy { it.id },
                 hasOlder = older.any { cursor == 0L || it.id < cursor })
         }
+    }
+
+    fun jumpToMessage(chatId: Long, messageId: Long) {
+        val chat = screen.selected ?: return
+        if (chat.id != chatId || messageId == 0L || screen.loadingHistory) return
+        if (screen.messages.any { it.id == messageId }) {
+            screen = screen.copy(jumpTarget = messageId)
+            return
+        }
+        val page = generation
+        request(td("getChatHistory", "chat_id" to chatId, "from_message_id" to messageId,
+            "offset" to -20, "limit" to 40, "only_local" to false)) { result ->
+            if (page != generation || screen.selected?.id != chatId) return@request
+            val batch = result.optJSONArray("messages")
+            if (batch == null) {
+                screen = screen.copy(error = result.errorMessage() ?: "无法读取该消息")
+                return@request
+            }
+            val around = (0 until batch.length()).map {
+                store.message(batch.getJSONObject(it), chat.kind == ChatKind.SECRET)
+            }
+            screen = screen.copy(messages = around.sortedBy { it.id }, hasOlder = true, jumpTarget = messageId)
+        }
+    }
+
+    fun clearJumpTarget() {
+        if (screen.jumpTarget != 0L) screen = screen.copy(jumpTarget = 0)
     }
 
     private fun action(query: JSONObject) {
@@ -724,6 +767,16 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         action(td("toggleChatIsPinned", "chat_id" to chatId, "chat_list" to chatList(), "is_pinned" to pinned))
     }
 
+    fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean) {
+        val chat = screen.selected ?: return
+        if (chat.id != chatId || chat.kind == ChatKind.SECRET) return
+        val query = if (pinned) {
+            td("pinChatMessage", "chat_id" to chatId, "message_id" to messageId,
+                "disable_notification" to false, "only_for_self" to false)
+        } else td("unpinChatMessage", "chat_id" to chatId, "message_id" to messageId)
+        permitted(chatId, messageId, "can_be_pinned", query)
+    }
+
     private fun permitted(chatId: Long, messageId: Long, permission: String, query: JSONObject) {
         if (screen.selected?.kind == ChatKind.SECRET || screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
         val page = generation
@@ -757,14 +810,17 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun delete(chatId: Long, messageId: Long) {
-        // TDLib forces revoke in supergroups and channels even when revoke=false.
         val chat = screen.selected ?: return
-        if (chat.supergroup || chat.kind == ChatKind.CHANNEL) {
-            screen = screen.copy(error = "该会话不支持仅为自己删除")
-            return
+        if (chat.id != chatId || screen.messages.none { it.id == messageId }) return
+        val private = chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET
+        val permission = if (private) "can_be_deleted_only_for_self" else "can_be_deleted_for_all_users"
+        val page = generation
+        request(td("getMessageProperties", "chat_id" to chatId, "message_id" to messageId)) { props ->
+            if (page != generation || screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return@request
+            if (props.optBoolean(permission)) action(td("deleteMessages", "chat_id" to chatId,
+                "message_ids" to JSONArray().put(messageId), "revoke" to !private))
+            else screen = screen.copy(error = props.errorMessage() ?: "此消息不支持该操作")
         }
-        permitted(chatId, messageId, "can_be_deleted_only_for_self", td("deleteMessages", "chat_id" to chatId,
-            "message_ids" to JSONArray().put(messageId), "revoke" to false))
     }
 
     fun send(text: String) {

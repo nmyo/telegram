@@ -137,6 +137,7 @@ internal class Timeline {
         } ?: "[联系人]"
         "messageVenue" -> optJSONObject("venue")?.let { "[地点] " + it.optString("title") + "\n" + it.optString("address") } ?: "[地点]"
         "messageLocation" -> optJSONObject("location")?.let { "[位置] " + it.optString("latitude") + ", " + it.optString("longitude") } ?: "[位置]"
+        "messagePinMessage" -> "[置顶消息]"
         "messagePoll" -> optJSONObject("poll")?.let { poll ->
             val options = poll.optJSONArray("options")
             buildString {
@@ -174,7 +175,22 @@ internal class Timeline {
             if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
             if (concealed) emptyList() else content.messageLinks(text),
             raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"),
-            if (concealed) emptyList() else raw.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty())
+            if (concealed) emptyList() else raw.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty(),
+            if (concealed) "" else forwardFrom(raw),
+            if (content.type == "messagePinMessage") content.optLong("message_id") else 0L)
+    }
+
+    private fun forwardFrom(raw: JSONObject): String {
+        val origin = raw.optJSONObject("forward_info")?.optJSONObject("origin") ?: return ""
+        val signature = origin.optString("author_signature").takeIf { it.isNotBlank() }
+        val name = when (origin.type) {
+            "messageOriginUser" -> users[origin.optLong("sender_user_id")]?.name?.takeIf { it.isNotBlank() } ?: "未知用户"
+            "messageOriginHiddenUser" -> origin.optString("sender_name").ifBlank { "未知用户" }
+            "messageOriginChat" -> chats[origin.optLong("chat_id")]?.title?.takeIf { it.isNotBlank() } ?: "群组"
+            "messageOriginChannel" -> chats[origin.optLong("chat_id")]?.title?.takeIf { it.isNotBlank() } ?: "频道"
+            else -> "未知来源"
+        }
+        return listOf(name, signature).filterNotNull().joinToString(" · ")
     }
 
     private fun JSONObject.inlineKeyboard(): List<List<MessageButton>> {
@@ -293,12 +309,14 @@ internal class Timeline {
             "updateMessageContent" -> if (screen.selected?.id == id) {
                 if (screen.selected.kind == ChatKind.SECRET) return screen
                 val content = event.getJSONObject("new_content")
-                val text = content.body()
-                return screen.copy(messages = screen.messages.map {
-                    if (it.id == event.getLong("message_id")) it.copy(text = text, links = content.messageLinks(text),
-                        captionAbove = content.optBoolean("show_caption_above_media"),
-                        attachment = if (it.shareable) content.attachment() else null) else it
-                })
+                val bodyText = content.body()
+                val messageId = event.getLong("message_id")
+                fun Message.updated() = if (this.id == messageId) copy(text = bodyText, links = content.messageLinks(bodyText),
+                    captionAbove = content.optBoolean("show_caption_above_media"),
+                    attachment = if (shareable) content.attachment() else null,
+                    pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
+                return screen.copy(messages = screen.messages.map { it.updated() },
+                    pinnedMessage = screen.pinnedMessage?.updated())
             } else return screen
             "updateMessageEdited" -> if (screen.selected?.id == id) {
                 if (screen.selected.kind == ChatKind.SECRET) return screen
@@ -312,7 +330,8 @@ internal class Timeline {
                 if (screen.selected?.id != id || event.optBoolean("from_cache")) return screen
                 val ids = event.getJSONArray("message_ids")
                 val deleted = (0 until ids.length()).mapTo(hashSetOf()) { ids.getLong(it) }
-                return screen.copy(messages = screen.messages.filterNot { it.id in deleted })
+                return screen.copy(messages = screen.messages.filterNot { it.id in deleted },
+                    pinnedMessage = screen.pinnedMessage?.takeIf { it.id !in deleted })
             }
             "updateNewChat" -> {
                 val raw = event.getJSONObject("chat")

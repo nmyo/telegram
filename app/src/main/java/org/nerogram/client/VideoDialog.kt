@@ -249,10 +249,6 @@ class PlaybackActivity : Activity() {
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0x73000000)
-            }
             visibility = View.GONE
         }
         private val previewLayer = FrameLayout(host).apply {
@@ -267,30 +263,49 @@ class PlaybackActivity : Activity() {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(8), dp(8), dp(8), dp(8))
             contentDescription = description
-            background = RippleDrawable(
-                ColorStateList.valueOf(0x33ffffff),
-                GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0x73000000)
-                },
-                GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.WHITE)
-                }
-            )
+            background = null
         }
         private val controls = FrameLayout(host)
-        private val toggle = iconButton(R.drawable.ic_player_play, host.ui("播放")).apply {
-            setOnClickListener {
-                engine?.let { player ->
-                    if (player.playbackState == Player.STATE_ENDED) {
-                        player.seekTo(0)
-                        player.play()
-                    } else if (player.playWhenReady) player.pause() else player.play()
-                }
-                showControls()
+        private fun togglePlayback() {
+            engine?.let { player ->
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0)
+                    player.play()
+                } else if (player.playWhenReady) player.pause() else player.play()
             }
+            if (video || photoKey != null) showControls()
         }
+        private val toggle = iconButton(R.drawable.ic_player_play, host.ui("播放")).apply {
+            setOnClickListener { togglePlayback() }
+        }
+        private val audioToggle = iconButton(R.drawable.ic_player_play, host.ui("播放")).apply {
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setOnClickListener { togglePlayback() }
+            visibility = View.GONE
+        }
+        private fun skip(ms: Long) {
+            val p = engine ?: return
+            val length = p.duration.takeIf { it > 0 }
+            val target = (p.currentPosition + ms).coerceAtLeast(0L).let { if (length != null) it.coerceAtMost(length) else it }
+            if (length == null && ms > 0) return
+            p.seekTo(target)
+            elapsed.text = clock(target)
+            showControls()
+        }
+        private fun skipLabel(text: String, description: String, delta: Long) = TextView(host).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            fontFeatureSettings = "tnum"
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            contentDescription = description
+            background = null
+            setOnClickListener { skip(delta) }
+        }
+        private val rewind = skipLabel("-10s", host.ui("快退 10 秒"), -10_000L)
+        private val forward = skipLabel("+10s", host.ui("快进 10 秒"), 10_000L)
         private fun time() = TextView(host).apply {
             textSize = 12f
             setTextColor(Color.WHITE)
@@ -308,18 +323,62 @@ class PlaybackActivity : Activity() {
             secondaryProgressTintList = ColorStateList.valueOf(0x99ffffff.toInt())
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
         }
-        private val bar = LinearLayout(host).apply {
+        private val controlRow = LinearLayout(host).apply {
+            gravity = Gravity.CENTER
+            addView(rewind, WRAP_CONTENT, dp(40))
+            addView(toggle, dp(44), dp(44))
+            addView(forward, WRAP_CONTENT, dp(40))
+        }
+        private val progressRow = LinearLayout(host).apply {
             gravity = Gravity.CENTER_VERTICAL
+            addView(elapsed)
+            addView(seek, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(total)
+        }
+        private val bar = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0x00000000, 0xb3000000.toInt())
             )
             setPadding(dp(8), dp(4), dp(12), dp(4))
-            addView(toggle, dp(40), dp(40))
-            addView(elapsed)
-            addView(seek, LinearLayout.LayoutParams(0, dp(44), 1f))
-            addView(total)
+            addView(controlRow, MATCH_PARENT, WRAP_CONTENT)
+            addView(progressRow, MATCH_PARENT, WRAP_CONTENT)
         }
+        private val audioTitle = TextView(host).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
+        }
+        private val audioSeek = SeekBar(host).apply {
+            max = 10000
+            progressTintList = ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = ColorStateList.valueOf(0x66ffffff)
+            secondaryProgressTintList = ColorStateList.valueOf(0x99ffffff.toInt())
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        }
+        private val audioElapsed = time()
+        private val audioTotal = time()
+        private val audioPanel = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xb3000000.toInt(), 0x00000000)
+            )
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(audioTitle)
+            addView(audioSeek, MATCH_PARENT, dp(36))
+            addView(LinearLayout(host).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(audioElapsed)
+                addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(audioTotal)
+            }, MATCH_PARENT, WRAP_CONTENT)
+            visibility = View.GONE
+        }
+        private var audioDragging = false
         private var dragging = false
         var video = true
         private var swiping = false
@@ -436,8 +495,15 @@ class PlaybackActivity : Activity() {
                 val p = engine ?: return
                 if (playback.failed || p.playerError != null) {
                     status.text = host.ui("播放失败，文件可能已损坏或不支持此格式")
+                    status.translationY = 0f
+                    status.visibility = View.VISIBLE
                     toggle.visibility = View.GONE
                     seek.visibility = View.GONE
+                    rewind.visibility = View.GONE
+                    forward.visibility = View.GONE
+                    bar.visibility = View.GONE
+                    audioToggle.visibility = View.GONE
+                    audioPanel.visibility = View.GONE
                     dismissPosterImmediate()
                     return
                 }
@@ -450,6 +516,13 @@ class PlaybackActivity : Activity() {
                         seek.progress = (p.currentPosition * seek.max / length).toInt()
                         seek.secondaryProgress = (p.bufferedPosition * seek.max / length).toInt()
                     }
+                }
+                if (!audioDragging && length > 0) {
+                    audioElapsed.text = clock(p.currentPosition)
+                    audioTotal.text = clock(length)
+                    audioSeek.isEnabled = p.isCurrentMediaItemSeekable
+                    audioSeek.progress = (p.currentPosition * audioSeek.max / length).toInt()
+                    audioSeek.secondaryProgress = (p.bufferedPosition * audioSeek.max / length).toInt()
                 }
                 controls.postDelayed(this, 400)
             }
@@ -479,11 +552,28 @@ class PlaybackActivity : Activity() {
                     showControls()
                 }
             })
+            audioSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(v: SeekBar) { audioDragging = true }
+                override fun onProgressChanged(v: SeekBar, progress: Int, user: Boolean) {
+                    if (user) engine?.let { audioElapsed.text = clock(it.duration.coerceAtLeast(0) * progress / v.max) }
+                }
+                override fun onStopTrackingTouch(v: SeekBar) {
+                    audioDragging = false
+                    engine?.let { if (it.duration > 0) it.seekTo(it.duration * v.progress / v.max) }
+                    showControls()
+                }
+            })
             controls.addView(back, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.START).apply {
                 topMargin = dp(12)
                 marginStart = dp(12)
             })
             controls.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            controls.addView(audioPanel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply {
+                topMargin = dp(52)
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            })
+            controls.addView(audioToggle, FrameLayout.LayoutParams(dp(76), dp(76), Gravity.CENTER))
             // PlayerView fits the video inside its content frame. Follow the actual surface, not the window.
             fun alignBar() {
                 val picture = surface.videoSurfaceView ?: return
@@ -756,6 +846,8 @@ class PlaybackActivity : Activity() {
                 controls.removeCallbacks(hide)
                 pipButton.visibility = View.GONE
                 bar.visibility = View.GONE
+                audioPanel.visibility = View.GONE
+                audioToggle.visibility = View.GONE
                 status.visibility = View.GONE
                 picture.bind(photo.fileId, 2048, placeholder) {
                     Toast.makeText(host, host.ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
@@ -769,20 +861,35 @@ class PlaybackActivity : Activity() {
                 picture.visibility = View.GONE
                 picture.bind(0, 2048)
             }
-            surface.visibility = View.VISIBLE
-            status.visibility = View.VISIBLE
-            bar.visibility = View.VISIBLE
             video = item.kind == MediaKind.VIDEO
             pipButton.visibility = if (video && supportsPip) View.VISIBLE else View.GONE
-            status.text = if (video) "" else item.name.ifBlank { host.ui("音频") }
-            status.translationY = -dp(80).toFloat()
-            toggle.visibility = View.VISIBLE
-            seek.visibility = View.VISIBLE
-            seek.progress = 0
-            seek.secondaryProgress = 0
-            if (video && placeholder != null) {
-                poster.setImageBitmap(placeholder)
-                poster.visibility = View.VISIBLE
+            status.visibility = View.GONE
+            status.translationY = 0f
+            if (video) {
+                surface.visibility = View.VISIBLE
+                bar.visibility = View.VISIBLE
+                audioPanel.visibility = View.GONE
+                audioToggle.visibility = View.GONE
+                rewind.visibility = View.VISIBLE
+                forward.visibility = View.VISIBLE
+                toggle.visibility = View.VISIBLE
+                seek.visibility = View.VISIBLE
+                seek.progress = 0
+                seek.secondaryProgress = 0
+                if (placeholder != null) {
+                    poster.setImageBitmap(placeholder)
+                    poster.visibility = View.VISIBLE
+                }
+            } else {
+                surface.visibility = View.GONE
+                bar.visibility = View.GONE
+                audioPanel.visibility = View.VISIBLE
+                audioToggle.visibility = View.VISIBLE
+                audioTitle.text = item.name.ifBlank { host.ui("音频") }
+                audioSeek.progress = 0
+                audioSeek.secondaryProgress = 0
+                audioElapsed.text = clock(0)
+                audioTotal.text = clock(0)
             }
             if (!bound) {
                 surface.player = engine
@@ -798,8 +905,12 @@ class PlaybackActivity : Activity() {
         private fun updateButton() {
             val p = engine ?: return
             val playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED
-            toggle.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
-            toggle.contentDescription = host.ui(if (playing) "暂停" else "播放")
+            val icon = if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play
+            val description = host.ui(if (playing) "暂停" else "播放")
+            toggle.setImageResource(icon)
+            toggle.contentDescription = description
+            audioToggle.setImageResource(icon)
+            audioToggle.contentDescription = description
             if (video && poster.visibility == View.VISIBLE && p.playbackState == Player.STATE_READY) dismissPoster()
         }
         override fun onEvents(player: Player, events: Player.Events) {

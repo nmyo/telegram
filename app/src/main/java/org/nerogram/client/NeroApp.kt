@@ -173,6 +173,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
             loadOlder()
         }
     }
+    override fun jumpToMessage(chatId: Long, messageId: Long) { actions.add { jumpToMessage(chatId, messageId) } }
+    override fun clearJumpTarget() { actions.add { clearJumpTarget() } }
     override fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
         actions.add { sendCommand(account, conversationId, chatId, command) }
     }
@@ -211,6 +213,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit) { actions.add { groupInfo(chatId, done) } }
     override fun membership(chatId: Long, join: Boolean) { actions.add { membership(chatId, join) } }
     override fun pin(chatId: Long, pinned: Boolean) { actions.add { pin(chatId, pinned) } }
+    override fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean) { actions.add { pinMessage(chatId, messageId, pinned) } }
     override fun reply(chatId: Long, messageId: Long, text: String) { actions.add { reply(chatId, messageId, text) } }
     override fun forward(chatId: Long, messageId: Long, targetId: Long) { actions.add { forward(chatId, messageId, targetId) } }
     override fun edit(chatId: Long, messageId: Long, text: String) { actions.add { edit(chatId, messageId, text) } }

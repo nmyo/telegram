@@ -172,6 +172,14 @@ class MainActivity : ComponentActivity() {
     private var pick: Pick? = null
     private var copying: Job? = null
     private var updateStickers: ((List<FavoriteSticker>) -> Unit)? = null
+    private data class SaveRequest(val chatId: Long, val messageId: Long, val fileId: Int,
+        val request: Int, val name: String, val mime: String)
+    private data class PendingSave(val chatId: Long, val messageId: Long, val fileId: Int,
+        val uri: Uri, val name: String, val requested: Boolean = false)
+    private var saveRequest: SaveRequest? = null
+    private var pendingSave: PendingSave? = null
+    private var saveJob: Job? = null
+    private var saveCode = 5000
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -232,6 +240,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         closeImage?.invoke()
         cancelPick()
+        saveRequest = null
+        pendingSave = null
+        saveJob?.cancel()
+        saveJob = null
         pictures.clear()
         dialog?.dismiss()
         searchJob?.cancel()
@@ -302,6 +314,8 @@ class MainActivity : ComponentActivity() {
             closeProfile?.invoke()
             searchJob?.cancel()
             cancelPick()
+            saveRequest = null
+            if (pendingSave != null && pendingSave?.chatId != id) pendingSave = null
             if (memory.pending?.id != id) memory.pending = null
             if (page != null || key.panel != Panel.SEARCH || id != null) hideKeyboard()
             dialog?.dismiss()
@@ -357,6 +371,7 @@ class MainActivity : ComponentActivity() {
             } else if (!s.sending && s.error != null) memory.pending = null
         }
         update(s)
+        flushSave(s)
         refreshProfile?.invoke(s)
         updateStickers?.invoke(s.stickers)
     }
@@ -1963,6 +1978,98 @@ class MainActivity : ComponentActivity() {
         copying = null
     }
 
+    private fun attachmentName(a: Attachment): String {
+        val raw = a.name.substringAfterLast('/').substringAfterLast('\\').trim()
+        return raw.ifBlank {
+            when (a.kind) {
+                MediaKind.PHOTO -> "photo.jpg"
+                MediaKind.VIDEO -> "video.mp4"
+                MediaKind.AUDIO -> "audio.mp3"
+                MediaKind.VOICE -> "voice.ogg"
+                MediaKind.STICKER -> "sticker.webp"
+                else -> "file"
+            }
+        }
+    }
+
+    private fun attachmentMime(a: Attachment, name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "mp4", "m4v" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "ogg", "opus" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
+            else -> when (a.kind) {
+                MediaKind.PHOTO -> "image/*"
+                MediaKind.VIDEO -> "video/*"
+                MediaKind.AUDIO, MediaKind.VOICE -> "audio/*"
+                else -> "application/octet-stream"
+            }
+        }
+    }
+
+    private fun saveAttachment(chatId: Long, message: Message, attachment: Attachment) {
+        val name = attachmentName(attachment)
+        val mime = attachmentMime(attachment, name)
+        saveCode = if (saveCode >= 65535) 5000 else saveCode + 1
+        val request = SaveRequest(chatId, message.id, attachment.fileId, saveCode, name, mime)
+        saveRequest = request
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_TITLE, name), request.request)
+        } catch (_: Exception) {
+            saveRequest = null
+            Toast.makeText(this, ui("无法打开系统保存页面"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun flushSave(s: Screen) {
+        val pending = pendingSave ?: return
+        if (s.selected?.id != pending.chatId || s.account != memory.account) return
+        val a = s.messages.firstOrNull { it.id == pending.messageId }?.attachment ?: return
+        if (a.path.isNotBlank()) {
+            pendingSave = null
+            copyToUri(a.path, pending.uri)
+        } else if (!a.downloading && a.fileId > 0 && !pending.requested) {
+            pendingSave = pending.copy(requested = true)
+            client.download(a.fileId)
+        }
+    }
+
+    private fun copyToUri(path: String, uri: Uri) {
+        if (saveJob?.isActive == true) {
+            Toast.makeText(this, ui("正在保存其他附件，请稍候"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        saveJob = CoroutineScope(Dispatchers.IO).launch {
+            val ok = try {
+                contentResolver.openOutputStream(uri, "w")?.use { out ->
+                    java.io.FileInputStream(path).use { input -> input.copyTo(out) }
+                } != null
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    val message = if (ok) "已保存到本地" else "保存附件失败"
+                    Toast.makeText(this@MainActivity, ui(message), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun canSend(id: Long): Boolean {
         val s = client.state.value
         return !isFinishing && !isDestroyed && !isChangingConfigurations && page?.chat == id &&
@@ -2161,6 +2268,21 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        val save = saveRequest
+        if (save != null && save.request == requestCode) {
+            saveRequest = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) return
+            val state = client.state.value
+            val path = if (state.selected?.id == save.chatId)
+                state.messages.firstOrNull { it.id == save.messageId }?.attachment?.path.orEmpty() else ""
+            if (path.isNotBlank()) copyToUri(path, uri)
+            else if (save.fileId > 0) {
+                pendingSave = PendingSave(save.chatId, save.messageId, save.fileId, uri, save.name)
+                client.download(save.fileId)
+            }
+            return
+        }
         val target = pick ?: return
         if (target.request != requestCode || copying != null) return
         val clip = data?.clipData
@@ -2391,24 +2513,44 @@ class MainActivity : ComponentActivity() {
 
     private fun messageMenu(id: Long, message: Message) {
         val actions = linkedMapOf<String, () -> Unit>()
+        val content = message.bubbleContent()
         actions[ui("回复")] = { messageInput(id, message, false) }
         actions[ui("转发")] = { forwardTo(id, message.id) }
-        message.attachment?.takeIf { message.shareable && it.path.isBlank() && !it.downloading }?.let { item ->
-            actions[ui("下载")] = {
-                val now = client.state.value
-                if (now.selected?.id == id && now.messages.any { it.id == message.id && it.shareable && it.attachment?.fileId == item.fileId })
-                    client.download(item.fileId)
+        if (content.text.isNotBlank()) {
+            actions[ui("复制文本")] = {
+                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                    ClipData.newPlainText(message.sender.ifBlank { ui("消息") }, content.text))
+                Toast.makeText(this, ui("已复制文本"), Toast.LENGTH_SHORT).show()
+            }
+        }
+        message.attachment?.let { item ->
+            actions[ui("保存到本地")] = { saveAttachment(id, message, item) }
+            if (message.shareable && item.path.isBlank() && !item.downloading) {
+                actions[ui("下载")] = {
+                    val now = client.state.value
+                    if (now.selected?.id == id && now.messages.any { it.id == message.id && it.shareable && it.attachment?.fileId == item.fileId })
+                        client.download(item.fileId)
+                }
             }
         }
         if (message.outgoing && message.editableText) {
             actions[ui("编辑")] = { messageInput(id, message, true) }
         }
-        actions[ui("删除（仅为我删除）")] = {
-            dialog = MaterialAlertDialogBuilder(this).setTitle(ui("仅为我删除这条消息？"))
-                .setMessage(ui("只从你的聊天记录中删除，其他人仍可看到。这不是撤回。"))
-                .setPositiveButton(ui("仅为我删除")) { _, _ ->
+        val chat = client.state.value.selected
+        if (chat?.kind != null && chat.kind != ChatKind.SECRET && message.id > 0) {
+            val pinned = client.state.value.pinnedMessage?.id == message.id
+            actions[if (pinned) ui("取消置顶") else ui("置顶")] = {
+                client.pinMessage(id, message.id, !pinned)
+            }
+        }
+        val private = chat?.kind == ChatKind.PRIVATE || chat?.kind == ChatKind.SECRET
+        val label = if (private) ui("仅为我删除") else ui("删除")
+        actions[label] = {
+            val title = if (private) ui("仅为我删除这条消息？") else ui("删除这条消息？")
+            dialog = MaterialAlertDialogBuilder(this).setTitle(title)
+                .setPositiveButton(label) { _, _ ->
                     if (client.state.value.selected?.id == id) client.delete(id, message.id)
-                }.setNegativeButton("取消", null).show()
+                }.setNegativeButton(ui("取消"), null).show()
         }
         actionSheet(ui("消息操作"), actions.keys.toList(), actions.size - 1) { actions.values.elementAt(it)() }
     }
@@ -2480,6 +2622,32 @@ class MainActivity : ComponentActivity() {
                 .setNegativeButton(ui("取消"), null).setPositiveButton(ui("结束")) { _, _ -> client.closeSecret(id) }.show()
         }
         header.addView(close)
+        val pinHeading = label(ui("置顶消息"), 12, blue, true)
+        val pinText = label("", 14, ink).line()
+        val pinBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(NeroStyle.tint(sky))
+            pad(14, 8)
+            addView(column().apply {
+                addView(pinHeading)
+                addView(pinText)
+            }, flex())
+            addView(label("×", 22, muted).apply {
+                gravity = Gravity.CENTER
+                pad(12, 4)
+                contentDescription = ui("取消置顶")
+                setOnClickListener {
+                    client.state.value.pinnedMessage?.let { client.pinMessage(id, it.id, false) }
+                }
+            })
+            setOnClickListener {
+                val pin = client.state.value.pinnedMessage ?: return@setOnClickListener
+                jumpToMessage(if (pin.pinTargetId != 0L) pin.pinTargetId else pin.id)
+            }
+        }
+        pinBanner.visibility = View.GONE
+        root.addView(pinBanner, fill, wrap)
         val field = input("写消息…")
         var timestamps = false
         var messages = emptyList<Message>()
@@ -2520,6 +2688,7 @@ class MainActivity : ComponentActivity() {
             jumpToMessage = { messageId ->
                 val index = rows.items.indexOfFirst { group -> group.any { it.id == messageId } }
                 if (index >= 0) setSelectionFromTop(index, dp(32))
+                else client.jumpToMessage(id, messageId)
             }
             transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
             adapter = rows
@@ -2646,6 +2815,25 @@ class MainActivity : ComponentActivity() {
             val chat = s.selected
             title.text = chat?.title.orEmpty()
             icon.bind(id, title.text.toString(), chat?.avatar)
+            val pinned = s.pinnedMessage?.takeIf { chat?.id == id && chat.kind != ChatKind.SECRET }
+            pinBanner.visibility = if (pinned == null) View.GONE else View.VISIBLE
+            if (pinned != null) {
+                val content = pinned.bubbleContent()
+                val preview = content.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                    ?: pinned.attachment?.let { a ->
+                        a.name.ifBlank {
+                            when (a.kind) {
+                                MediaKind.PHOTO -> ui("图片")
+                                MediaKind.VIDEO -> ui("视频")
+                                MediaKind.AUDIO -> ui("音频")
+                                MediaKind.VOICE -> ui("语音")
+                                MediaKind.STICKER -> ui("贴纸")
+                                else -> ui("附件")
+                            }
+                        }
+                    } ?: ui("置顶消息")
+                pinText.setTextIfChanged(preview.take(120))
+            }
             subtitle.text = when (chat?.kind) {
                 ChatKind.SECRET -> ui("秘密聊天")
                 ChatKind.GROUP -> ui("群组")
@@ -2695,10 +2883,19 @@ class MainActivity : ComponentActivity() {
                     if (pos >= 0) list.setSelectionFromTop(pos, top - list.paddingTop)
                 }
             }
+            val jump = s.jumpTarget
+            if (jump != 0L && s.selected?.id == id) {
+                val pos = rows.items.indexOfFirst { group -> group.any { it.id == jump } }
+                if (pos >= 0) {
+                    list.setSelectionFromTop(pos, dp(32))
+                    client.clearJumpTarget()
+                }
+            }
         }
     }
 
     private inner class AlbumView : LinearLayout(this@MainActivity) {
+        private val forward = label("", 12, muted, true).line().apply { pad(8, 0) }
         private val sender = label("", 13, blue, true).apply { pad(8, 3) }
         private val reply = label("", 13, muted).line().apply { pad(8, 3) }
         private val above = column()
@@ -2714,6 +2911,7 @@ class MainActivity : ComponentActivity() {
         init {
             orientation = VERTICAL
             pad(3, 3)
+            addView(forward)
             addView(sender)
             addView(reply)
             addView(above, fill, wrap)
@@ -2724,6 +2922,8 @@ class MainActivity : ComponentActivity() {
                  search: (String) -> Unit, mention: (Message) -> Unit) {
             val first = group.first()
             val state = client.state.value
+            forward.setTextIfChanged(if (first.forwardFrom.isNotBlank()) ui("转发自 ") + first.forwardFrom else "")
+            forward.visibility = if (first.forwardFrom.isNotBlank()) VISIBLE else GONE
             sender.setTextIfChanged(first.sender)
             sender.visibility = if (!first.outgoing && first.sender.isNotBlank()) VISIBLE else GONE
             sender.setOnClickListener(if (first.senderUsername.isNotBlank() && state.selected?.kind == ChatKind.GROUP)
@@ -2763,7 +2963,6 @@ class MainActivity : ComponentActivity() {
                     val index = if (message.captionAbove) aboveCount++ else belowCount++
                     val caption = parent.getChildAt(index) as? TextView ?: label("", sizes[fontIndex], ink).apply {
                         pad(8, 4)
-                        setTextIsSelectable(true)
                         setLinkTextColor(blue)
                     }.also { parent.addView(it, fill, wrap) }
                     caption.setOnLongClickListener { messageMenu(chatId, message); true }
@@ -2939,10 +3138,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class Bubble : LinearLayout(this@MainActivity) {
+        private val forward = label("", 12, muted, true).line()
         private val sender = label("", 13, blue, true)
         private val reply = label("", 13, muted).line()
         private val body = label("", sizes[fontIndex], ink).apply {
-            setTextIsSelectable(true)
             setHorizontallyScrolling(false)
             maxLines = Int.MAX_VALUE
             ellipsize = null
@@ -2964,7 +3163,6 @@ class MainActivity : ComponentActivity() {
             background = stampOverlayBg
             setSingleLine()
         }
-        private var bodySelectable = true
         private var measuredStampText: String? = null
         private var measuredStampWidth = 0
         private var measuredStampHeight = 0
@@ -2987,14 +3185,57 @@ class MainActivity : ComponentActivity() {
             addView(media, flex())
             setOnClickListener { media.performClick() }
         }
+        private val audioProgress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(blue)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(if (dark) 0x33ffffff else 0x22000000)
+            visibility = View.GONE
+        }
+        private var audioKey: PlaybackKey? = null
+        private var audioDurationMs = 0L
+        private val audioTick = object : Runnable {
+            override fun run() {
+                if (!isAttachedToWindow || audioKey == null) return
+                syncAudio()
+                postDelayed(this, 400L)
+            }
+        }
         init { audioPlay.setOnClickListener { media.performClick() } }
         private val box = column().apply {
             pad(11, 6)
+            addView(forward)
             addView(sender)
             addView(reply)
             addView(visual)
             addView(info)
+            addView(audioProgress, LinearLayout.LayoutParams(fill, dp(3)).apply { topMargin = dp(2) })
             addView(body)
+        }
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            removeCallbacks(audioTick)
+            if (audioKey != null) {
+                syncAudio()
+                postDelayed(audioTick, 250L)
+            }
+        }
+        override fun onDetachedFromWindow() {
+            removeCallbacks(audioTick)
+            super.onDetachedFromWindow()
+        }
+        private fun syncAudio() {
+            val key = audioKey
+            val player = (application as NeroApp).transfers.player
+            if (key == null || player.key != key) {
+                audioProgress.visibility = View.GONE
+                return
+            }
+            audioProgress.visibility = View.VISIBLE
+            val engine = player.engine ?: return
+            val duration = engine.duration.takeIf { it > 0 } ?: audioDurationMs
+            val progress = if (duration > 0)
+                (engine.currentPosition * 1000L / duration).coerceIn(0L, 1000L).toInt() else 0
+            if (audioProgress.progress != progress) audioProgress.progress = progress
         }
         private val layer = FrameLayout(this@MainActivity).apply {
             addView(box, wrap, wrap)
@@ -3010,10 +3251,6 @@ class MainActivity : ComponentActivity() {
                 alpha = 1f
             }
             val secret = client.state.value.selected?.kind == ChatKind.SECRET
-            if (bodySelectable != !secret) {
-                bodySelectable = !secret
-                body.setTextIsSelectable(bodySelectable)
-            }
             val menu = View.OnLongClickListener {
                 if (!secret) messageMenu(chatId, m)
                 true
@@ -3023,7 +3260,15 @@ class MainActivity : ComponentActivity() {
             media.setOnLongClickListener(menu)
             reply.visibility = if (joinedTop || m.replyId == 0L) View.GONE else View.VISIBLE
             reply.setTextIfChanged("回复消息 #${m.replyId}")
-            val content = m.bubbleContent()
+            val baseContent = m.bubbleContent()
+            val pinnedTarget = if (m.pinTargetId != 0L)
+                client.state.value.messages.firstOrNull { it.id == m.pinTargetId } else null
+            val content = if (pinnedTarget != null) {
+                val target = pinnedTarget.bubbleContent()
+                val summary = target.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                    ?: target.attachment?.let { a -> a.name.ifBlank { ui("消息") } } ?: ui("消息")
+                m.copy(text = ui("置顶消息：") + summary, links = emptyList(), attachment = null)
+            } else baseContent
             val bare = content.isBareAttachment()
             val compact = bare && when (m.attachment?.kind) {
                 MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.STICKER -> true
@@ -3036,6 +3281,8 @@ class MainActivity : ComponentActivity() {
             val layerWidth = if (joinedTop || joinedBottom) fill else wrap
             layer.widthIfChanged(layerWidth)
             box.widthIfChanged(layerWidth)
+            forward.setTextIfChanged(if (m.forwardFrom.isNotBlank()) ui("转发自 ") + m.forwardFrom else "")
+            forward.visibility = if (m.forwardFrom.isNotBlank()) View.VISIBLE else View.GONE
             sender.visibility = if (!joinedTop && !m.outgoing && m.sender.isNotBlank()) View.VISIBLE else View.GONE
             sender.setTextIfChanged(m.sender)
             sender.setOnClickListener(null)
@@ -3047,6 +3294,15 @@ class MainActivity : ComponentActivity() {
             val photo = a?.takeIf { it.kind == MediaKind.PHOTO }
             val video = a?.kind == MediaKind.VIDEO
             val audio = a?.kind == MediaKind.AUDIO || a?.kind == MediaKind.VOICE
+            audioKey = if (audio && a != null && a.fileId > 0)
+                PlaybackKey(client.state.value.account, chatId, m.id, a.fileId) else null
+            audioDurationMs = (a?.duration ?: 0) * 1000L
+            audioProgress.visibility = View.GONE
+            removeCallbacks(audioTick)
+            if (audioKey != null) {
+                syncAudio()
+                if (isAttachedToWindow) postDelayed(audioTick, 250L)
+            }
             val side = minOf(resources.configuration.screenWidthDp, resources.configuration.screenHeightDp).coerceAtLeast(160)
             val size = if (video) a.videoSize(side, resources.configuration.smallestScreenWidthDp >= 600) else 234 to 176
             val available = (resources.configuration.screenWidthDp - 60 - 2 * inset).coerceAtLeast(90)

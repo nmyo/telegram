@@ -41,7 +41,7 @@ data class MessageButton(val text: String, val kind: ButtonKind = ButtonKind.UNS
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
     val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false,
-    val buttons: List<List<MessageButton>> = emptyList())
+    val buttons: List<List<MessageButton>> = emptyList(), val forwardFrom: String = "", val pinTargetId: Long = 0)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
@@ -122,6 +122,8 @@ data class Screen(
     val mutedScopes: Set<ChatKind> = emptySet(),
     val selected: Chat? = null,
     val conversationId: Long = 0,
+    val pinnedMessage: Message? = null,
+    val jumpTarget: Long = 0,
     val botCommands: List<BotCommand> = emptyList(),
     val messages: List<Message> = emptyList(), // oldest first
     val loadingHistory: Boolean = false,
@@ -152,6 +154,8 @@ interface Client {
         password: String? = null, answer: (String, Boolean, String?) -> Unit = { _, _, _ -> })
     fun back()
     fun loadOlder()
+    fun jumpToMessage(chatId: Long, messageId: Long)
+    fun clearJumpTarget()
     fun send(text: String)
     fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String)
     fun loadStickers()
@@ -170,6 +174,7 @@ interface Client {
     fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit)
     fun membership(chatId: Long, join: Boolean)
     fun pin(chatId: Long, pinned: Boolean)
+    fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean)
     fun reply(chatId: Long, messageId: Long, text: String)
     fun forward(chatId: Long, messageId: Long, targetId: Long)
     fun edit(chatId: Long, messageId: Long, text: String)
