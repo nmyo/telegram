@@ -5,7 +5,9 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -256,6 +258,116 @@ class PlaybackActivity : Activity() {
             visibility = View.GONE
             addView(peek, MATCH_PARENT, MATCH_PARENT)
             addView(previewPlay, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+        }
+        private var adKey: PlaybackKey? = null
+        private var adData: VideoAdvertisements? = null
+        private var adIndex = 0
+        private var adCurrent: VideoAdvertisement? = null
+        private val adTitle = TextView(host).apply { textSize = 14f; setTextColor(Color.WHITE); setSingleLine() }
+        private val adText = TextView(host).apply { textSize = 12f; setTextColor(0xd9ffffff.toInt()); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END }
+        private val adSponsor = TextView(host).apply { textSize = 11f; setTextColor(0xb3ffffff.toInt()); setSingleLine() }
+        private val adReport = TextView(host).apply {
+            text = host.ui("举报"); textSize = 12f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { adCurrent?.let { reportVideoAd(it) } }
+        }
+        private val adClose = TextView(host).apply {
+            text = host.ui("关闭"); textSize = 12f; setTextColor(Color.WHITE); setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { v -> if (v.isEnabled) hideAd() }
+        }
+        private val adBox = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(0xcc000000.toInt()); cornerRadius = dp(10).toFloat() }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+            addView(LinearLayout(host).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(adTitle, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(adReport)
+                addView(adClose)
+            }, MATCH_PARENT, WRAP_CONTENT)
+            addView(adSponsor, MATCH_PARENT, WRAP_CONTENT)
+            addView(adText, MATCH_PARENT, WRAP_CONTENT)
+            setOnClickListener { adCurrent?.let { ad ->
+                client.clickVideoAd(ad.uniqueId, ad.sponsorUrl)
+                if (ad.sponsorUrl.isNotBlank()) runCatching {
+                    host.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ad.sponsorUrl)).addCategory(Intent.CATEGORY_BROWSABLE))
+                }.onFailure { Toast.makeText(host, host.ui("无法打开链接"), Toast.LENGTH_SHORT).show() }
+            } }
+        }
+        private val adView = Runnable { showAd() }
+        private val adNext = Runnable { if (adKey != null) showAd() }
+        private val adHide = Runnable { hideAd() }
+        private val adViewed = Runnable { adCurrent?.let { if (adKey != null) client.viewVideoAd(it.uniqueId) } }
+        private val adUnlock = Runnable { adClose.isEnabled = true; adClose.alpha = 1f }
+        private fun clearAds() {
+            adKey = null; adData = null; adIndex = 0; adCurrent = null
+            controls.removeCallbacks(adView); controls.removeCallbacks(adNext)
+            controls.removeCallbacks(adHide); controls.removeCallbacks(adViewed); controls.removeCallbacks(adUnlock)
+            adBox.visibility = View.GONE
+        }
+        private fun loadVideoAds(key: PlaybackKey) {
+            clearAds(); adKey = key
+            client.videoAds(key.chat, key.message) { data ->
+                host.runOnUiThread {
+                    if (adKey != key || data.items.isEmpty() || isFinishing) return@runOnUiThread
+                    adData = data; adIndex = 0
+                    controls.postDelayed(adView, data.startDelay.coerceAtLeast(0) * 1000L)
+                }
+            }
+        }
+        private fun showAd() {
+            val data = adData ?: return
+            if (adKey == null || adIndex >= data.items.size) { adCurrent = null; adBox.visibility = View.GONE; return }
+            val ad = data.items[adIndex]; adCurrent = ad
+            adTitle.text = ad.title.ifBlank { host.ui("赞助") }
+            adText.text = listOf(ad.text, ad.additionalInfo).filter { it.isNotBlank() }.joinToString("\n")
+            adSponsor.text = listOf(host.ui("赞助"), ad.sponsorName).filter { it.isNotBlank() }.joinToString(" · ")
+            adReport.visibility = if (ad.canBeReported) View.VISIBLE else View.GONE
+            adClose.isEnabled = ad.minDuration <= 0
+            adClose.alpha = if (ad.minDuration <= 0) 1f else 0.35f
+            adBox.visibility = View.VISIBLE
+            controls.removeCallbacks(adViewed); controls.removeCallbacks(adHide); controls.removeCallbacks(adUnlock)
+            val minMs = ad.minDuration.coerceAtLeast(0) * 1000L
+            val maxSeconds = ad.maxDuration.takeIf { it > 0 } ?: 30
+            controls.postDelayed(adViewed, minOf(minMs, maxSeconds * 1000L))
+            controls.postDelayed(adUnlock, minMs)
+            controls.postDelayed(adHide, maxSeconds * 1000L)
+        }
+        private fun hideAd() {
+            if (adCurrent == null && adBox.visibility != View.VISIBLE) return
+            controls.removeCallbacks(adViewed); controls.removeCallbacks(adHide); controls.removeCallbacks(adUnlock)
+            adCurrent = null; adBox.visibility = View.GONE
+            val data = adData ?: return
+            if (adKey == null) return
+            adIndex++
+            if (adIndex < data.items.size) controls.postDelayed(adNext, data.betweenDelay.coerceAtLeast(0) * 1000L)
+        }
+        private fun reportVideoAd(ad: VideoAdvertisement) {
+            val key = adKey ?: return
+            fun send(option: String) {
+                client.reportAd(2, key.chat, key.message, ad.uniqueId, option) { result ->
+                    host.runOnUiThread {
+                        when (result.type) {
+                            "reportSponsoredResultOk" -> Toast.makeText(host, host.ui("已提交举报"), Toast.LENGTH_SHORT).show()
+                            "reportSponsoredResultOptionRequired" -> {
+                                val opts = result.optJSONArray("options") ?: return@runOnUiThread
+                                val labels = mutableListOf<String>(); val ids = mutableListOf<String>()
+                                for (i in 0 until opts.length()) {
+                                    val o = opts.optJSONObject(i) ?: continue
+                                    labels.add(o.optString("text")); ids.add(o.optString("id"))
+                                }
+                                if (labels.isNotEmpty() && !host.isFinishing) AlertDialog.Builder(host)
+                                    .setTitle(result.optString("title").ifBlank { host.ui("举报广告") })
+                                    .setItems(labels.toTypedArray()) { _, i -> send(ids[i]) }
+                                    .setNegativeButton(host.ui("取消"), null).show()
+                            }
+                            "reportSponsoredResultFailed" -> Toast.makeText(host, host.ui("广告已过期或不存在"), Toast.LENGTH_SHORT).show()
+                            else -> Toast.makeText(host, result.errorMessage() ?: host.ui("举报失败"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            send("")
         }
         private fun iconButton(icon: Int, description: String) = ImageButton(host).apply {
             setImageResource(icon)
@@ -808,6 +920,9 @@ class PlaybackActivity : Activity() {
                 addView(picture, MATCH_PARENT, MATCH_PARENT)
                 addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
                 addView(controls, MATCH_PARENT, MATCH_PARENT)
+                addView(adBox, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply {
+                    topMargin = dp(12); leftMargin = dp(12); rightMargin = dp(12)
+                })
                 if (Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { v, insets ->
                     val safe = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                     v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -818,6 +933,7 @@ class PlaybackActivity : Activity() {
         }
         fun mode(small: Boolean) {
             if (small) {
+                clearAds()
                 controls.animate().cancel()
                 controls.visibility = View.GONE
                 controls.alpha = 1f
@@ -839,6 +955,7 @@ class PlaybackActivity : Activity() {
                 val attachment = client.state.value.viewableMedia(photo.account, photo.chat, photo.message)
                 if (attachment?.fileId != photo.fileId) return closeView()
                 video = false
+                clearAds()
                 detach()
                 surface.visibility = View.GONE
                 picture.visibility = View.VISIBLE
@@ -857,6 +974,7 @@ class PlaybackActivity : Activity() {
                 return
             }
             val item = playback.item ?: return finish()
+            if (item.kind != MediaKind.VIDEO) { clearAds() }
             if (picture.visibility == View.VISIBLE) {
                 picture.visibility = View.GONE
                 picture.bind(0, 2048)
@@ -880,6 +998,8 @@ class PlaybackActivity : Activity() {
                     poster.setImageBitmap(placeholder)
                     poster.visibility = View.VISIBLE
                 }
+                val adTarget = playback.key
+                if (adTarget != null && adTarget != adKey) loadVideoAds(adTarget)
             } else {
                 surface.visibility = View.GONE
                 bar.visibility = View.GONE
@@ -914,6 +1034,7 @@ class PlaybackActivity : Activity() {
             if (video && poster.visibility == View.VISIBLE && p.playbackState == Player.STATE_READY) dismissPoster()
         }
         override fun onEvents(player: Player, events: Player.Events) {
+            if (player.playbackState == Player.STATE_ENDED) clearAds()
             if (playback.failed || player.playerError != null) dismissPosterImmediate()
             updateButton()
             if (events.contains(Player.EVENT_VIDEO_SIZE_CHANGED) || events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
@@ -923,6 +1044,7 @@ class PlaybackActivity : Activity() {
         fun detach() {
             controls.removeCallbacks(tick)
             controls.removeCallbacks(hide)
+            clearAds()
             controls.animate().cancel()
             clearSwipe()
             poster.animate().cancel()

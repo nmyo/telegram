@@ -117,6 +117,7 @@ internal class Timeline {
 
     private fun JSONObject.order() = optString("order").toLongOrNull() ?: 0L
     private fun JSONObject.preview() = optJSONObject("last_message")?.optJSONObject("content")?.body().orEmpty()
+    fun contentText(content: JSONObject): String = content.body()
     private fun JSONObject.body(): String = when (type) {
         "messageText" -> optJSONObject("text")?.optString("text").orEmpty()
         "messageDocument" -> optJSONObject("document")?.let {
@@ -138,6 +139,7 @@ internal class Timeline {
         "messageVenue" -> optJSONObject("venue")?.let { "[地点] " + it.optString("title") + "\n" + it.optString("address") } ?: "[地点]"
         "messageLocation" -> optJSONObject("location")?.let { "[位置] " + it.optString("latitude") + ", " + it.optString("longitude") } ?: "[位置]"
         "messagePinMessage" -> "[置顶消息]"
+        "messageExpiredPhoto", "messageExpiredVideo", "messageExpiredVideoNote", "messageExpiredVoiceNote" -> "[消息已销毁]"
         "messagePoll" -> optJSONObject("poll")?.let { poll ->
             val options = poll.optJSONArray("options")
             buildString {
@@ -163,21 +165,24 @@ internal class Timeline {
             "messageSendingStateFailed" -> "发送失败"
             else -> ""
         }
-        val shareable = !secret && raw.optBoolean("can_be_saved") && raw.optJSONObject("self_destruct_type") == null
+        val destruct = raw.optJSONObject("self_destruct_type")
+        val selfDestruct = destruct != null
+        val shareable = !secret && raw.optBoolean("can_be_saved") && !selfDestruct
         val content = raw.getJSONObject("content")
-        val concealed = secret && raw.optJSONObject("self_destruct_type") != null
-        val text = if (concealed) "[暂不支持阅后即焚消息]" else content.body()
+        val text = content.body()
         return Message(raw.getLong("id"), text, raw.optBoolean("is_outgoing"),
             raw.optInt("date"), name.orEmpty(), status,
-            if (shareable) content.attachment() else null, shareable,
+            if (shareable || selfDestruct) content.attachment() else null, shareable,
             raw.optBoolean("is_outgoing") && content.type == "messageText",
             raw.optJSONObject("reply_to")?.optLong("message_id") ?: 0,
             if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
-            if (concealed) emptyList() else content.messageLinks(text),
+            if (secret) emptyList() else content.messageLinks(text),
             raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"),
-            if (concealed) emptyList() else raw.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty(),
-            if (concealed) "" else forwardFrom(raw),
-            if (content.type == "messagePinMessage") content.optLong("message_id") else 0L)
+            raw.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty(),
+            forwardFrom(raw),
+            if (content.type == "messagePinMessage") content.optLong("message_id") else 0L,
+            selfDestruct, destruct?.optInt("self_destruct_time") ?: 0,
+            destruct?.type == "messageSelfDestructTypeImmediately", false)
     }
 
     private fun forwardFrom(raw: JSONObject): String {
@@ -307,16 +312,21 @@ internal class Timeline {
             "updateNewMessage", "updateMessageSendSucceeded", "updateMessageSendFailed" ->
                 return upsert(screen, event.getJSONObject("message"), event.optLong("old_message_id"))
             "updateMessageContent" -> if (screen.selected?.id == id) {
-                if (screen.selected.kind == ChatKind.SECRET) return screen
                 val content = event.getJSONObject("new_content")
                 val bodyText = content.body()
                 val messageId = event.getLong("message_id")
                 fun Message.updated() = if (this.id == messageId) copy(text = bodyText, links = content.messageLinks(bodyText),
                     captionAbove = content.optBoolean("show_caption_above_media"),
-                    attachment = if (shareable) content.attachment() else null,
+                    attachment = if (shareable || selfDestruct) content.attachment() else null,
                     pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
                 return screen.copy(messages = screen.messages.map { it.updated() },
                     pinnedMessage = screen.pinnedMessage?.updated())
+            } else return screen
+            "updateMessageContentOpened" -> if (screen.selected?.id == id) {
+                val messageId = event.getLong("message_id")
+                return screen.copy(messages = screen.messages.map {
+                    if (it.id == messageId) it.copy(contentOpened = true) else it
+                })
             } else return screen
             "updateMessageEdited" -> if (screen.selected?.id == id) {
                 if (screen.selected.kind == ChatKind.SECRET) return screen

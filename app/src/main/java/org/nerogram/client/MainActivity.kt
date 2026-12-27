@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity() {
         frame.addView(scroll, FrameLayout.LayoutParams(minOf(dp(460), resources.displayMetrics.widthPixels), fill, Gravity.CENTER_HORIZONTAL))
         if (auth == Auth.PHONE) {
             body.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_login_plane)
+                setImageResource(R.drawable.nero_cat)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(20) })
@@ -468,6 +468,10 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(dp(12), dp(9), dp(12), dp(12))
+        })
+        body.addView(label(ui("NeroGram 是非官方第三方客户端，与 Telegram 无任何关联。"), 12, subtle).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), dp(12))
         })
         val hint = label("", 14, blue).apply {
             pad(0, 6); gravity = Gravity.CENTER
@@ -903,6 +907,10 @@ class MainActivity : ComponentActivity() {
                 addView(identity)
             }, flex())
         }, fill, wrap)
+        body.addView(label(ui("NeroGram 是非官方第三方客户端，与 Telegram 无任何关联。"), 12, subtle).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(6))
+        })
 
         var container = body
         var detailPage: LinearLayout? = null
@@ -1625,7 +1633,13 @@ class MainActivity : ComponentActivity() {
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
+        val sponsoredBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            visibility = View.GONE
+        }
         if (search) {
+            root.addView(sponsoredBox, fill, wrap)
             root.addView(empty, fill, wrap)
             root.addView(list, weight())
         } else {
@@ -1792,6 +1806,26 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+            }
+            if (search) {
+                val ads = s.sponsoredChats
+                sponsoredBox.visibility = if (ads.isEmpty()) View.GONE else View.VISIBLE
+                sponsoredBox.removeAllViews()
+                for (ad in ads) {
+                    val adRow = label("", 14, ink).line().apply {
+                        background = round(sky, 10)
+                        pad(12, 9)
+                        text = ui("赞助") + " · " + (ad.chat?.title ?: ui("赞助聊天")) +
+                            listOf(ad.sponsorInfo, ad.additionalInfo).filter { it.isNotBlank() }
+                                .joinToString(" · ") { " · $it" }
+                        setOnLongClickListener {
+                            reportAdFlow(1, 0, 0, ad.uniqueId)
+                            true
+                        }
+                        setOnClickListener { client.openSponsoredChat(ad.uniqueId, ad.chatId) }
+                    }
+                    sponsoredBox.addView(adRow, LinearLayout.LayoutParams(fill, wrap).apply { bottomMargin = dp(4) })
                 }
             }
             if (rows.items != data || previews != s.previews || mutedScopes != s.mutedScopes) {
@@ -2075,6 +2109,36 @@ class MainActivity : ComponentActivity() {
         return !isFinishing && !isDestroyed && !isChangingConfigurations && page?.chat == id &&
             s.auth == Auth.READY && s.selected?.id == id && !s.sending && memory.pending == null &&
             (s.selected.kind != ChatKind.SECRET || s.selected.secretState == SecretState.READY)
+    }
+
+    private fun reportAdFlow(kind: Int, chatId: Long, messageId: Long, uniqueId: Long) {
+        fun send(option: String) {
+            client.reportAd(kind, chatId, messageId, uniqueId, option) { result ->
+                runOnUiThread {
+                    when (result.type) {
+                        "reportSponsoredResultOk" -> Toast.makeText(this, ui("已提交举报"), Toast.LENGTH_SHORT).show()
+                        "reportSponsoredResultOptionRequired" -> {
+                            val opts = result.optJSONArray("options") ?: return@runOnUiThread
+                            val labels = mutableListOf<String>()
+                            val ids = mutableListOf<String>()
+                            for (i in 0 until opts.length()) {
+                                val o = opts.optJSONObject(i) ?: continue
+                                labels.add(o.optString("text"))
+                                ids.add(o.optString("id"))
+                            }
+                            if (labels.isNotEmpty()) dialog = MaterialAlertDialogBuilder(this)
+                                .setTitle(ui(result.optString("title").ifBlank { "举报广告" }))
+                                .setItems(labels.toTypedArray()) { _, index -> send(ids[index]) }
+                                .setNegativeButton(ui("取消"), null).show()
+                        }
+                        "reportSponsoredResultFailed" ->
+                            Toast.makeText(this, ui("广告已过期或不存在"), Toast.LENGTH_SHORT).show()
+                        else -> Toast.makeText(this, result.errorMessage() ?: ui("举报失败"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        send("")
     }
 
     private fun openUrl(url: String) {
@@ -2752,6 +2816,40 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(layer, weight())
         list.emptyView = empty
+        val adTitle = label("", 12, blue, true)
+        val adText = label("", 13, ink).line()
+        val adSponsor = label("", 11, subtle).line()
+        val adReport = action(ui("举报")) { }
+        adReport.textSize = 12f
+        adReport.minimumHeight = dp(32)
+        adReport.setPadding(dp(10), dp(4), dp(10), dp(4))
+        var currentAd: SponsoredMessage? = null
+        var viewedAd = 0L
+        val adBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = round(sky, 10)
+            pad(12, 6)
+            addView(column().apply {
+                addView(adTitle)
+                addView(adText)
+                addView(adSponsor)
+            }, flex())
+            addView(adReport)
+            visibility = View.GONE
+            setOnClickListener {
+                val ad = currentAd ?: return@setOnClickListener
+                client.clickSponsored(id, ad.id, false)
+                if (ad.sponsorUrl.isNotBlank()) openUrl(ad.sponsorUrl)
+            }
+        }
+        adReport.setOnClickListener {
+            val ad = currentAd ?: return@setOnClickListener
+            reportAdFlow(0, id, ad.id, 0)
+        }
+        root.addView(adBanner, LinearLayout.LayoutParams(fill, wrap).apply {
+            marginStart = dp(8); marginEnd = dp(8); bottomMargin = dp(4)
+        })
         val composer = bar().apply { setBackgroundColor(chrome); pad(4, 3) }
         field.background = null
         field.pad(4, 8)
@@ -2792,12 +2890,18 @@ class MainActivity : ComponentActivity() {
         }
         send.setColorFilter(blue)
         composer.addView(send)
+        var lastTyping = 0L
         field.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable) {
                 if (s.isEmpty()) memory.drafts.remove(id) else memory.drafts[id] = s.toString()
                 send.available(s.isNotBlank() && canSend(id) && copying == null)
+                val now = System.currentTimeMillis()
+                if (s.isNotEmpty() && canSend(id) && now - lastTyping > 1500L) {
+                    lastTyping = now
+                    client.typing(id)
+                }
             }
         })
         update = { s ->
@@ -2834,11 +2938,25 @@ class MainActivity : ComponentActivity() {
                     } ?: ui("置顶消息")
                 pinText.setTextIfChanged(preview.take(120))
             }
-            subtitle.text = when (chat?.kind) {
+            val typing = s.typing.values.firstOrNull()
+            subtitle.text = if (typing != null && chat?.id == id) typing else when (chat?.kind) {
                 ChatKind.SECRET -> ui("秘密聊天")
                 ChatKind.GROUP -> ui("群组")
                 ChatKind.CHANNEL -> ui("频道")
                 else -> ui("私聊")
+            }
+            val ad = s.sponsoredMessages.firstOrNull { it.id != 0L }
+            currentAd = ad
+            adBanner.visibility = if (ad == null) View.GONE else View.VISIBLE
+            if (ad != null) {
+                if (ad.id != viewedAd) { viewedAd = ad.id; client.viewSponsored(id, ad.id) }
+                adTitle.text = (if (ad.isRecommended) ui("推荐") else ui("赞助")) +
+                    if (ad.title.isNotBlank()) " · " + ad.title else ""
+                adText.text = ad.text.ifBlank { ad.buttonText }
+                val info = listOf(ad.sponsorName, ad.additionalInfo).filter { it.isNotBlank() }.joinToString(" · ")
+                adSponsor.text = info
+                adSponsor.visibility = if (info.isBlank()) View.GONE else View.VISIBLE
+                adReport.visibility = if (ad.canBeReported) View.VISIBLE else View.GONE
             }
             members.visibility = when (s.selected?.kind) {
                 ChatKind.GROUP, ChatKind.CHANNEL -> View.VISIBLE
@@ -3046,7 +3164,10 @@ class MainActivity : ComponentActivity() {
             val description = if (video) ui("播放") else ui("图片")
             if (contentDescription?.toString() != description) contentDescription = description
             setOnLongClickListener { messageMenu(chatId, message); true }
-            setOnClickListener { viewMedia(this@MainActivity, client, chatId, message) }
+            setOnClickListener {
+                if (message.selfDestruct) client.openContent(chatId, message.id)
+                viewMedia(this@MainActivity, client, chatId, message)
+            }
         }
     }
 
@@ -3263,12 +3384,20 @@ class MainActivity : ComponentActivity() {
             val baseContent = m.bubbleContent()
             val pinnedTarget = if (m.pinTargetId != 0L)
                 client.state.value.messages.firstOrNull { it.id == m.pinTargetId } else null
-            val content = if (pinnedTarget != null) {
+            val base = if (pinnedTarget != null) {
                 val target = pinnedTarget.bubbleContent()
                 val summary = target.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
                     ?: target.attachment?.let { a -> a.name.ifBlank { ui("消息") } } ?: ui("消息")
                 m.copy(text = ui("置顶消息：") + summary, links = emptyList(), attachment = null)
             } else baseContent
+            val destructLabel = when {
+                !m.selfDestruct -> ""
+                m.selfDestructImmediately -> ui("阅后即焚 · 打开后销毁")
+                m.selfDestructTime > 0 -> ui("阅后即焚 · ${m.selfDestructTime} 秒后销毁")
+                else -> ui("阅后即焚")
+            }
+            val content = if (destructLabel.isBlank()) base else base.copy(
+                text = listOf(base.text, destructLabel).filter { it.isNotBlank() }.joinToString("\n"))
             val bare = content.isBareAttachment()
             val compact = bare && when (m.attachment?.kind) {
                 MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.STICKER -> true
@@ -3380,6 +3509,7 @@ class MainActivity : ComponentActivity() {
             }
             preview.setOnLongClickListener(menu)
             preview.setOnClickListener {
+                if (m.selfDestruct) client.openContent(chatId, m.id)
                 if (photo != null) viewPhoto(this@MainActivity, client, chatId, m) else media.performClick()
             }
             m.attachment?.takeUnless { it.kind == MediaKind.PHOTO }?.let { a ->
@@ -3407,6 +3537,7 @@ class MainActivity : ComponentActivity() {
                 media.setTextIfChanged(mediaText)
                 media.setOnClickListener {
                     if (!file) collection?.let {
+                        if (m.selfDestruct) client.openContent(chatId, m.id)
                         playMedia(this@MainActivity, client, chatId, m)
                     }
                     else if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)

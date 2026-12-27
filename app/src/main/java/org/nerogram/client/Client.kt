@@ -41,10 +41,16 @@ data class MessageButton(val text: String, val kind: ButtonKind = ButtonKind.UNS
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
     val editableText: Boolean = false, val replyId: Long = 0, val senderUsername: String = "",
     val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false,
-    val buttons: List<List<MessageButton>> = emptyList(), val forwardFrom: String = "", val pinTargetId: Long = 0)
+    val buttons: List<List<MessageButton>> = emptyList(), val forwardFrom: String = "", val pinTargetId: Long = 0,
+    val selfDestruct: Boolean = false, val selfDestructTime: Int = 0, val selfDestructImmediately: Boolean = false,
+    val contentOpened: Boolean = false)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
+data class SponsoredMessage(val id: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val buttonText: String = "", val isRecommended: Boolean = false, val canBeReported: Boolean = false, val additionalInfo: String = "")
+data class SponsoredChat(val uniqueId: Long, val chatId: Long, val chat: Chat?, val sponsorInfo: String = "", val additionalInfo: String = "")
+data class VideoAdvertisement(val uniqueId: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val additionalInfo: String = "", val canBeReported: Boolean = false, val minDuration: Int = 0, val maxDuration: Int = 0)
+data class VideoAdvertisements(val items: List<VideoAdvertisement> = emptyList(), val startDelay: Int = 5, val betweenDelay: Int = 15)
 data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false, val userId: Long = 0)
 // TDLib delivers an album as individual messages, including across history pages.
 internal fun List<Message>.conversationRows(): List<List<Message>> {
@@ -122,6 +128,9 @@ data class Screen(
     val mutedScopes: Set<ChatKind> = emptySet(),
     val selected: Chat? = null,
     val conversationId: Long = 0,
+    val typing: Map<Long, String> = emptyMap(),
+    val sponsoredMessages: List<SponsoredMessage> = emptyList(),
+    val sponsoredChats: List<SponsoredChat> = emptyList(),
     val pinnedMessage: Message? = null,
     val jumpTarget: Long = 0,
     val botCommands: List<BotCommand> = emptyList(),
@@ -147,6 +156,16 @@ interface Client {
     fun loadChats()
     fun selectFolder(id: Int)
     fun open(chat: Chat)
+    fun online(online: Boolean)
+    fun typing(chatId: Long)
+    fun openContent(chatId: Long, messageId: Long)
+    fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean = false)
+    fun viewSponsored(chatId: Long, messageId: Long)
+    fun openSponsoredChat(uniqueId: Long, chatId: Long)
+    fun reportAd(kind: Int, chatId: Long, messageId: Long, uniqueId: Long, optionId: String, done: (org.json.JSONObject) -> Unit)
+    fun videoAds(chatId: Long, messageId: Long, done: (VideoAdvertisements) -> Unit)
+    fun viewVideoAd(uniqueId: Long)
+    fun clickVideoAd(uniqueId: Long, url: String)
     fun viewed(account: Int, conversationId: Long, chatId: Long, ids: List<Long>)
     fun openMention(chatId: Long, link: MessageLink)
     fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String)

@@ -22,6 +22,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private val store = Timeline()
     var identity: (AccountInfo) -> Unit = {}
     private var ownId = 0L
+    private var sponsoredRequest = 0L
+    private var searchAdsRequest = 0L
+    private var videoAdsRequest = 0L
     private fun remember(user: JSONObject) {
         if (user.type != "user" || user.optLong("id") == 0L) return
         ownId = user.getLong("id")
@@ -243,6 +246,36 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     if (revoked) playback(null)
                 }
             }
+            if (event.type == "updateChatAction") {
+                val chatId = event.optLong("chat_id")
+                val sender = event.optJSONObject("sender_id")
+                val userId = if (sender?.type == "messageSenderUser") sender.optLong("user_id") else 0L
+                if (chatId == screen.selected?.id && userId != 0L && userId != ownId) {
+                    val action = event.optJSONObject("action")?.type
+                    val label = when (action) {
+                        "chatActionTyping" -> "正在输入…"
+                        "chatActionChoosingSticker" -> "正在选择贴纸…"
+                        "chatActionRecordingVideo" -> "正在录制视频…"
+                        "chatActionUploadingVideo" -> "正在上传视频…"
+                        "chatActionRecordingVideoNote" -> "正在录制视频消息…"
+                        "chatActionUploadingVideoNote" -> "正在上传视频消息…"
+                        "chatActionRecordingVoiceNote" -> "正在录制语音消息…"
+                        "chatActionUploadingVoiceNote" -> "正在上传语音消息…"
+                        "chatActionUploadingPhoto" -> "正在上传图片…"
+                        "chatActionUploadingDocument" -> "正在上传文件…"
+                        "chatActionChoosingLocation" -> "正在选择位置…"
+                        "chatActionChoosingContact" -> "正在选择联系人…"
+                        else -> null
+                    }
+                    val typing = screen.typing.toMutableMap()
+                    if (label == null) typing.remove(userId)
+                    else {
+                        val name = store.person(userId)?.name.orEmpty()
+                        typing[userId] = if (name.isBlank()) label else "$name $label"
+                    }
+                    screen = screen.copy(typing = typing)
+                }
+            }
             screen = store.update(screen, event, deferChats)
             val chat = screen.selected ?: return
             if (event.type == "updateMessageIsPinned" && event.optLong("chat_id") == chat.id) loadPinned(chat)
@@ -321,6 +354,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             request(td("getMe"), ::remember)
             write(td("setOption", "name" to "notification_group_count_max",
                 "value" to td("optionValueInteger", "value" to 10)))
+            write(td("setOption", "name" to "online", "value" to td("optionValueBoolean", "value" to true)))
             loadChats()
         }
     }
@@ -422,10 +456,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun open(chat: Chat) {
         if (screen.auth != Auth.READY) return
         closeConversation()
-        screen = screen.copy(selected = chat, searching = false, conversationId = generation, jumpTarget = 0)
+        screen = screen.copy(selected = chat, searching = false, conversationId = generation, jumpTarget = 0,
+            typing = emptyMap(), sponsoredMessages = emptyList())
         write(td("openChat", "chat_id" to chat.id))
         loadCommands(chat)
         loadPinned(chat)
+        loadAds(chat)
         loadOlder()
     }
 
@@ -543,7 +579,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
         pinnedRequest++
         screen = screen.copy(selected = null, pinnedMessage = null, botCommands = emptyList(), messages = emptyList(),
-            loadingHistory = false, hasOlder = true, sending = false, error = null)
+            loadingHistory = false, hasOlder = true, sending = false, error = null,
+            typing = emptyMap(), sponsoredMessages = emptyList())
     }
 
     fun preferences(previews: Boolean, timestamps: Boolean) {
@@ -632,13 +669,169 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    fun online(online: Boolean) {
+        if (screen.auth == Auth.READY && !loggingOut && nextAccount == null)
+            write(td("setOption", "name" to "online", "value" to td("optionValueBoolean", "value" to online)))
+    }
+
+    fun typing(chatId: Long) {
+        val chat = screen.selected ?: return
+        if (screen.auth != Auth.READY || chat.id != chatId || chat.kind == ChatKind.SECRET) return
+        write(td("sendChatAction", "chat_id" to chatId, "topic_id" to 0,
+            "business_connection_id" to "", "action" to td("chatActionTyping")))
+    }
+
+    fun openContent(chatId: Long, messageId: Long) {
+        if (screen.auth != Auth.READY || screen.selected?.id != chatId) return
+        write(td("openMessageContent", "chat_id" to chatId, "message_id" to messageId))
+    }
+
+    private fun loadAds(chat: Chat) {
+        val page = generation
+        val ticket = ++sponsoredRequest
+        fun fetch() {
+            request(td("getChatSponsoredMessages", "chat_id" to chat.id)) { result ->
+                if (page != generation || ticket != sponsoredRequest || screen.selected?.id != chat.id) return@request
+                val items = result.optJSONArray("messages") ?: run { screen = screen.copy(sponsoredMessages = emptyList()); return@request }
+                val ads = (0 until items.length()).mapNotNull { i ->
+                    val m = items.optJSONObject(i) ?: return@mapNotNull null
+                    val sponsor = m.optJSONObject("sponsor")
+                    SponsoredMessage(m.optLong("message_id"), m.optString("title"),
+                        m.optJSONObject("content")?.let { store.contentText(it) }.orEmpty(),
+                        sponsor?.optString("url").orEmpty(), sponsor?.optString("info").orEmpty(),
+                        m.optString("button_text"), m.optBoolean("is_recommended"),
+                        m.optBoolean("can_be_reported"), m.optString("additional_info"))
+                }
+                screen = screen.copy(sponsoredMessages = ads)
+            }
+        }
+        when (chat.kind) {
+            ChatKind.CHANNEL -> fetch()
+            ChatKind.PRIVATE -> {
+                val userId = chat.peerId.takeIf { it > 0 } ?: chat.id
+                val person = store.person(userId)
+                if (person?.isBot == true) fetch()
+                else if (person == null) request(td("getUser", "user_id" to userId)) { user ->
+                    if (user.type == "user" && store.readUser(user).isBot) fetch()
+                }
+            }
+            else -> {}
+        }
+    }
+
+    fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean) {
+        if (screen.auth != Auth.READY) return
+        write(td("clickChatSponsoredMessage", "chat_id" to chatId, "message_id" to messageId,
+            "is_media_click" to isMedia, "from_fullscreen" to false))
+    }
+
+    fun viewSponsored(chatId: Long, messageId: Long) {
+        if (screen.auth != Auth.READY || messageId == 0L) return
+        write(td("viewMessages", "chat_id" to chatId, "message_ids" to JSONArray().put(messageId),
+            "source" to td("messageSourceOther"), "force_read" to false))
+    }
+
+    fun openSponsoredChat(uniqueId: Long, chatId: Long) {
+        if (screen.auth != Auth.READY || uniqueId == 0L) return
+        write(td("viewSponsoredChat", "unique_id" to uniqueId))
+        write(td("openSponsoredChat", "unique_id" to uniqueId))
+        val cached = store.chat(chatId)
+        if (cached != null) { open(cached); return }
+        val page = generation
+        request(td("getChat", "chat_id" to chatId)) { result ->
+            if (page != generation) return@request
+            if (result.type == "chat") open(store.readChat(result))
+            else screen = screen.copy(error = result.errorMessage() ?: "无法打开赞助聊天")
+        }
+    }
+
+    fun reportAd(kind: Int, chatId: Long, messageId: Long, uniqueId: Long, optionId: String, done: (JSONObject) -> Unit) {
+        if (screen.auth != Auth.READY) return
+        val query = when (kind) {
+            0 -> td("reportChatSponsoredMessage", "chat_id" to chatId, "message_id" to messageId, "option_id" to optionId)
+            1 -> td("reportSponsoredChat", "unique_id" to uniqueId, "option_id" to optionId)
+            2 -> td("reportVideoMessageAdvertisement", "unique_id" to uniqueId, "option_id" to optionId)
+            else -> return
+        }
+        request(query) { done(it) }
+    }
+
+    fun videoAds(chatId: Long, messageId: Long, done: (VideoAdvertisements) -> Unit) {
+        if (screen.auth != Auth.READY) return
+        val page = generation
+        val ticket = ++videoAdsRequest
+        request(td("getMessageProperties", "chat_id" to chatId, "message_id" to messageId)) { props ->
+            if (page != generation || ticket != videoAdsRequest) return@request
+            if (!props.optBoolean("can_get_video_advertisements")) { done(VideoAdvertisements()); return@request }
+            request(td("getVideoMessageAdvertisements", "chat_id" to chatId, "message_id" to messageId)) { result ->
+                if (page != generation || ticket != videoAdsRequest) return@request
+                val arr = result.optJSONArray("advertisements") ?: run { done(VideoAdvertisements()); return@request }
+                val items = (0 until arr.length()).mapNotNull { i ->
+                    val a = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val sponsor = a.optJSONObject("sponsor")
+                    VideoAdvertisement(a.optLong("unique_id"), a.optString("title"), a.optString("text"),
+                        sponsor?.optString("url").orEmpty(), sponsor?.optString("info").orEmpty(),
+                        a.optString("additional_info"), a.optBoolean("can_be_reported"),
+                        a.optInt("min_display_duration"), a.optInt("max_display_duration"))
+                }
+                done(VideoAdvertisements(items, result.optInt("start_delay"), result.optInt("between_delay")))
+            }
+        }
+    }
+
+    fun viewVideoAd(uniqueId: Long) {
+        if (screen.auth == Auth.READY && uniqueId != 0L)
+            write(td("viewVideoMessageAdvertisement", "unique_id" to uniqueId))
+    }
+
+    fun clickVideoAd(uniqueId: Long, url: String) {
+        if (screen.auth == Auth.READY && uniqueId != 0L)
+            write(td("clickVideoMessageAdvertisement", "unique_id" to uniqueId))
+    }
+
     fun search(query: String) {
         if (screen.panel != Panel.SEARCH || screen.selected != null) return
         val page = ++generation
         val term = query.trim()
-        screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(), error = null)
+        screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(),
+            sponsoredChats = emptyList(), error = null)
         if (term.isEmpty()) return
         // TDLib supplies updateNewChat before referring to a previously unknown chat ID.
+        val adsTicket = ++searchAdsRequest
+        val viewedAds = mutableSetOf<Long>()
+        request(td("getSearchSponsoredChats", "query" to term)) { response ->
+            if (generation != page || adsTicket != searchAdsRequest) return@request
+            val items = response.optJSONArray("chats") ?: return@request
+            val chats = MutableList<SponsoredChat?>(items.length()) { null }
+            var left = items.length()
+            fun publish() {
+                if (generation == page && adsTicket == searchAdsRequest) {
+                    val list = chats.filterNotNull()
+                    screen = screen.copy(sponsoredChats = list)
+                    for (ad in list) if (viewedAds.add(ad.uniqueId))
+                        write(td("viewSponsoredChat", "unique_id" to ad.uniqueId))
+                }
+            }
+            if (left == 0) publish()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: run { left--; null } ?: continue
+                val uniqueId = item.optLong("unique_id")
+                val chatId = item.optLong("chat_id")
+                val sponsor = item.optString("sponsor_info")
+                val info = item.optString("additional_info")
+                val cached = store.chat(chatId)
+                if (cached != null) {
+                    chats[i] = SponsoredChat(uniqueId, chatId, cached, sponsor, info)
+                    if (--left == 0) publish()
+                } else {
+                    request(td("getChat", "chat_id" to chatId)) { result ->
+                        if (generation != page || adsTicket != searchAdsRequest) return@request
+                        if (result.type == "chat") chats[i] = SponsoredChat(uniqueId, chatId, store.readChat(result), sponsor, info)
+                        if (--left == 0) publish()
+                    }
+                }
+            }
+        }
         val requests = listOf(td("searchChats", "query" to term, "type_filter" to JSONObject.NULL, "limit" to 50),
             td("searchChatsOnServer", "query" to term, "type_filter" to JSONObject.NULL, "limit" to 50),
             td("searchPublicChats", "query" to term, "type_filter" to JSONObject.NULL))
@@ -952,7 +1145,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 }
 
-private fun JSONObject.errorMessage(): String? {
+internal fun JSONObject.errorMessage(): String? {
     if (type != "error") return null
     return when (optString("message")) {
         "PHONE_NUMBER_INVALID" -> "请检查手机号和国家区号"

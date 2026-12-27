@@ -1,7 +1,9 @@
 package org.nerogram.client
 
+import android.app.Activity
 import android.app.Application
 import android.os.Build
+import android.os.Bundle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.drinkless.tdlib.JsonClient
@@ -23,9 +25,24 @@ class NeroApp : Application() {
     lateinit var client: Client
         private set
 
+    private var startedActivities = 0
+
     override fun onCreate() {
         super.onCreate()
         network.observe()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                if (startedActivities++ == 0) client.online(true)
+            }
+            override fun onActivityStopped(activity: Activity) {
+                if (startedActivities > 0 && --startedActivities == 0) client.online(false)
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
         val prefs = getSharedPreferences("display", MODE_PRIVATE)
         if (!prefs.contains("accountIndex")) {
             val edit = prefs.edit()
@@ -161,6 +178,22 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     }
     override fun openMention(chatId: Long, link: MessageLink) { actions.add { openMention(chatId, link) } }
     override fun open(chat: Chat) { actions.add { open(chat) } }
+    override fun online(online: Boolean) { actions.add { online(online) } }
+    override fun typing(chatId: Long) { actions.add { typing(chatId) } }
+    override fun openContent(chatId: Long, messageId: Long) { actions.add { openContent(chatId, messageId) } }
+    override fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean) {
+        actions.add { clickSponsored(chatId, messageId, isMedia) }
+    }
+    override fun viewSponsored(chatId: Long, messageId: Long) { actions.add { viewSponsored(chatId, messageId) } }
+    override fun openSponsoredChat(uniqueId: Long, chatId: Long) { actions.add { openSponsoredChat(uniqueId, chatId) } }
+    override fun reportAd(kind: Int, chatId: Long, messageId: Long, uniqueId: Long, optionId: String, done: (JSONObject) -> Unit) {
+        actions.add { reportAd(kind, chatId, messageId, uniqueId, optionId, done) }
+    }
+    override fun videoAds(chatId: Long, messageId: Long, done: (VideoAdvertisements) -> Unit) {
+        actions.add { videoAds(chatId, messageId, done) }
+    }
+    override fun viewVideoAd(uniqueId: Long) { actions.add { viewVideoAd(uniqueId) } }
+    override fun clickVideoAd(uniqueId: Long, url: String) { actions.add { clickVideoAd(uniqueId, url) } }
     override fun resendCode() { actions.add { resendCode() } }
     override fun viewed(account: Int, conversationId: Long, chatId: Long, ids: List<Long>) {
         actions.add { viewed(account, conversationId, chatId, ids) }
