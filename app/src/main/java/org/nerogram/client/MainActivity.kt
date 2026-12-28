@@ -30,6 +30,9 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.ComponentActivity
@@ -238,6 +241,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        closeProfile?.invoke()
         closeImage?.invoke()
         cancelPick()
         saveRequest = null
@@ -2167,7 +2171,18 @@ class MainActivity : ComponentActivity() {
                     sendCallback(chatId, message.id, button.value, null)
                 }
             }
-            ButtonKind.URL, ButtonKind.WEB_APP -> if (button.value.isNotBlank()) openUrl(button.value)
+            ButtonKind.URL -> if (button.value.isNotBlank()) openUrl(button.value)
+            ButtonKind.WEB_APP -> {
+                val s = client.state.value
+                val selected = s.selected?.takeIf { it.id == chatId }
+                val bot = message.viaBotId.takeIf { it > 0 }
+                    ?: selected?.peerId?.takeIf { it > 0 }
+                    ?: selected?.id?.takeIf { selected.kind == ChatKind.PRIVATE }
+                    ?: message.senderId.takeIf { it > 0 }
+                if (button.value.isNotBlank() || bot != null && bot > 0)
+                    openBotApp(chatId, bot ?: 0L, button.value, selected?.title.orEmpty())
+                else Toast.makeText(this, ui("无法打开此按钮"), Toast.LENGTH_SHORT).show()
+            }
             ButtonKind.COPY -> {
                 runCatching {
                     getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
@@ -2558,6 +2573,262 @@ class MainActivity : ComponentActivity() {
         sheet.enter(x = 24)
     }
 
+    private fun privateProfile(chat: Chat, jump: (Long) -> Unit) {
+        if (closeProfile != null || chat.kind != ChatKind.PRIVATE) return
+        hideKeyboard()
+        val account = client.state.value.account
+        val peerId = chat.peerId.takeIf { it > 0 } ?: chat.id
+        val sheet = column().apply { setBackgroundColor(white) }
+        fun current() = sheet.parent === pages && client.state.value.let { it.account == account && it.selected?.id == chat.id }
+        fun close() {
+            hideKeyboard()
+            pages.removeView(sheet)
+            root.visibility = View.VISIBLE
+            closeProfile = null
+            refreshProfile = null
+        }
+        val header = LinearLayout(this).apply {
+            setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
+            addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
+            addView(label(ui("个人资料"), 18, headerInk, true).line(), flex())
+        }
+        sheet.addView(header, fill, dp(56))
+        val avatar = Avatar(36, allowPreview = true)
+        val name = label("", 21, ink, true).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
+        val username = label("", 14, subtle).line()
+        val kind = label("", 13, blue, true)
+        val identity = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; pad(20, 16)
+            addView(avatar, dp(96), dp(96))
+            addView(column().apply {
+                pad(16, 0)
+                addView(name, fill, wrap)
+                addView(username, fill, wrap)
+                addView(kind, fill, wrap)
+            }, flex())
+        }
+        sheet.addView(identity, fill, wrap)
+        val bio = label(ui("正在获取个人资料…"), 16, ink).apply {
+            setTextIsSelectable(true); pad(20, 12)
+        }
+        sheet.addView(bio, fill, wrap)
+        val menuButton = action("打开机器人页面", true) {}
+        val chatButton = action("聊天") { close() }
+        val actions = LinearLayout(this).apply {
+            pad(10, 8); setBackgroundColor(chrome)
+            addView(chatButton, flex())
+            addView(menuButton, flex())
+        }
+        sheet.addView(actions, fill, wrap)
+        menuButton.setOnClickListener {
+            val s = client.state.value
+            val bot = s.bot
+            if (current() && bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || bot.menuText.isNotBlank())) {
+                val title = bot.name.ifBlank { chat.title }
+                close()
+                openBotApp(chat.id, bot.userId, bot.menuUrl, title)
+            }
+        }
+        closeProfile = ::close
+        root.visibility = View.INVISIBLE
+        pages.addView(sheet, fill, fill)
+        refreshProfile = { s ->
+            if (current()) {
+                val person = s.peer?.takeIf { it.id == peerId }
+                val bot = s.bot
+                val isBot = person?.isBot == true || bot != null
+                val displayName = person?.name?.takeIf { it.isNotBlank() }
+                    ?: bot?.name?.takeIf { it.isNotBlank() } ?: chat.title
+                val handle = (person?.username?.takeIf { it.isNotBlank() } ?: bot?.username.orEmpty()).removePrefix("@")
+                name.text = displayName
+                username.text = if (handle.isBlank()) "" else "@$handle"
+                username.visibility = if (handle.isBlank()) View.GONE else View.VISIBLE
+                kind.text = ui(if (isBot) "机器人" else "用户")
+                avatar.bind(peerId, displayName, person?.avatar ?: chat.avatar)
+                val description = if (isBot)
+                    bot?.description?.takeIf { it.isNotBlank() } ?: person?.bio.orEmpty()
+                else person?.bio.orEmpty()
+                bio.text = when {
+                    description.isNotBlank() -> description
+                    person == null && bot == null -> ui("正在获取个人资料…")
+                    else -> ui("暂无简介")
+                }
+                val canMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || bot.menuText.isNotBlank())
+                menuButton.visibility = if (canMenu) View.VISIBLE else View.GONE
+                if (canMenu) menuButton.text = bot?.menuText?.takeIf { it.isNotBlank() } ?: ui("打开机器人页面")
+            }
+        }
+        refreshProfile?.invoke(client.state.value)
+        sheet.enter(x = 24)
+    }
+
+    private fun pinnedList(chatId: Long, jump: (Long) -> Unit, onSelect: (Message) -> Unit = {}) {
+        if (closeProfile != null) return
+        hideKeyboard()
+        val account = client.state.value.account
+        val sheet = column().apply { setBackgroundColor(white) }
+        fun current() = sheet.parent === pages && client.state.value.let { it.account == account && it.selected?.id == chatId }
+        fun close() {
+            hideKeyboard()
+            pages.removeView(sheet)
+            root.visibility = View.VISIBLE
+            closeProfile = null
+            refreshProfile = null
+        }
+        val title = label(ui("置顶消息"), 18, headerInk, true).line()
+        val header = LinearLayout(this).apply {
+            setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
+            addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
+            addView(title, flex())
+        }
+        sheet.addView(header, fill, dp(56))
+        val list = listView()
+        val empty = label(ui("暂无置顶消息"), 15, muted).apply {
+            gravity = Gravity.CENTER; pad(12, 24)
+        }
+        val rows = Rows<Message>({ it.id }) { m, recycled ->
+            val row = recycled as? LinearLayout ?: LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; pad(14, 10)
+                addView(column().apply {
+                    addView(label("", 15, ink).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                    addView(label("", 13, subtle).line())
+                }, flex())
+                addView(label(ui("取消置顶"), 13, blue, true).apply { pad(10, 10) })
+            }
+            val lines = row.getChildAt(0) as LinearLayout
+            val preview = m.bubbleContent().text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                ?: m.attachment?.let { a -> a.name.ifBlank { ui("消息") } } ?: ui("消息")
+            (lines.getChildAt(0) as TextView).text = preview
+            val stamp = DateFormat.format("yyyy-MM-dd HH:mm", Date(m.date * 1000L)).toString()
+            (lines.getChildAt(1) as TextView).text = listOf(m.sender, stamp).filter { it.isNotBlank() }.joinToString(" · ")
+            row.setOnClickListener {
+                if (current()) {
+                    onSelect(m)
+                    close()
+                    jump(m.pinTargetId.takeIf { it != 0L } ?: m.id)
+                }
+            }
+            (row.getChildAt(1) as TextView).setOnClickListener {
+                if (current()) client.pinMessage(chatId, m.id, false)
+            }
+            row
+        }
+        val body = FrameLayout(this).apply {
+            addView(list, FrameLayout.LayoutParams(fill, fill))
+            addView(empty, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
+        }
+        sheet.addView(body, weight())
+        list.adapter = rows
+        list.emptyView = empty
+        closeProfile = ::close
+        root.visibility = View.INVISIBLE
+        pages.addView(sheet, fill, fill)
+        refreshProfile = { s ->
+            if (current()) {
+                val items = s.pinnedMessages
+                rows.replace(items)
+                title.text = ui("置顶消息") + if (items.isEmpty()) "" else " (${items.size})"
+            }
+        }
+        refreshProfile?.invoke(client.state.value)
+        sheet.enter(x = 24)
+    }
+
+    private fun openBotApp(chatId: Long, botUserId: Long, rawUrl: String, title: String) {
+        val s = client.state.value
+        if (s.auth != Auth.READY || s.selected?.id != chatId) return
+        val account = s.account
+        client.openBotWebApp(chatId, botUserId, rawUrl) { launchId, url ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    if (launchId > 0L) client.closeWebApp(launchId)
+                    return@runOnUiThread
+                }
+                val now = client.state.value
+                val ok = now.auth == Auth.READY && now.account == account && now.selected?.id == chatId
+                if (!ok || (launchId > 0L && !url.startsWith("http", true))) {
+                    if (launchId > 0L) client.closeWebApp(launchId)
+                    return@runOnUiThread
+                }
+                if (launchId > 0L) showWebApp(title, launchId, url)
+                else if (url.isNotBlank()) openUrl(url)
+            }
+        }
+    }
+
+    private fun showWebApp(title: String, launchId: Long, url: String) {
+        if (closeProfile != null) {
+            if (launchId > 0L) client.closeWebApp(launchId)
+            return
+        }
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) {
+            if (launchId > 0L) client.closeWebApp(launchId)
+            return
+        }
+        hideKeyboard()
+        val sheet = column().apply { setBackgroundColor(white) }
+        var closed = false
+        var web: WebView? = null
+        fun close() {
+            if (closed) return
+            closed = true
+            hideKeyboard()
+            web?.let { view ->
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.stopLoading()
+                view.loadUrl("about:blank")
+                view.destroy()
+            }
+            web = null
+            pages.removeView(sheet)
+            root.visibility = View.VISIBLE
+            closeProfile = null
+            refreshProfile = null
+            if (launchId > 0L) client.closeWebApp(launchId)
+        }
+        closeProfile = ::close
+        val header = LinearLayout(this).apply {
+            setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
+            addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
+            addView(label(title.ifBlank { ui("机器人页面") }, 18, headerInk, true).line(), flex())
+        }
+        sheet.addView(header, fill, dp(56))
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; visibility = View.GONE
+        }
+        sheet.addView(progress, fill, dp(3))
+        val view = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mediaPlaybackRequiresUserGesture = false
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    progress.visibility = View.GONE
+                }
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val target = request?.url?.toString().orEmpty()
+                    return !(target.startsWith("http://", true) || target.startsWith("https://", true))
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    progress.progress = newProgress
+                    progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                }
+            }
+            loadUrl(url)
+        }
+        web = view
+        sheet.addView(view, weight())
+        root.visibility = View.INVISIBLE
+        pages.addView(sheet, fill, fill)
+        sheet.enter(x = 0)
+    }
+
     private fun membership(chat: Chat) {
         val type = when (chat.kind) {
             ChatKind.PRIVATE, ChatKind.SECRET -> return
@@ -2602,8 +2873,9 @@ class MainActivity : ComponentActivity() {
         }
         val chat = client.state.value.selected
         if (chat?.kind != null && chat.kind != ChatKind.SECRET && message.id > 0) {
-            val pinned = client.state.value.pinnedMessage?.id == message.id
+            val pinned = client.state.value.pinnedMessages.any { it.id == message.id }
             actions[if (pinned) ui("取消置顶") else ui("置顶")] = {
+                if (!pinned) getSharedPreferences("display", MODE_PRIVATE).edit().remove("pin_$id").apply()
                 client.pinMessage(id, message.id, !pinned)
             }
         }
@@ -2673,7 +2945,10 @@ class MainActivity : ComponentActivity() {
         val subtitle = label("", 13, headerHint).line()
         var jumpToMessage: (Long) -> Unit = {}
         fun details() {
-            client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage) }
+            client.state.value.selected?.takeIf { it.id == id }?.let {
+                if (it.kind == ChatKind.PRIVATE) privateProfile(it, jumpToMessage)
+                else groupProfile(it, jumpToMessage)
+            }
         }
         header.addView(column().apply {
             pad(10, 0); addView(title); addView(subtitle); setOnClickListener { details() }
@@ -2688,6 +2963,27 @@ class MainActivity : ComponentActivity() {
         header.addView(close)
         val pinHeading = label(ui("置顶消息"), 12, blue, true)
         val pinText = label("", 14, ink).line()
+        var pinnedIndex = 0
+        fun effectivePinned(state: Screen): List<Message> {
+            val selected = state.selected
+            if (selected?.id != id || selected.kind == ChatKind.SECRET) return emptyList()
+            val items = state.pinnedMessages
+            val hidden = getSharedPreferences("display", MODE_PRIVATE).getLong("pin_$id", 0L)
+            return if (items.size == 1 && items[0].id == hidden) emptyList() else items
+        }
+        val pinListButton = label(ui("列表"), 13, blue, true).apply {
+            gravity = Gravity.CENTER
+            pad(10, 8)
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(ice), null, round(white, 0))
+            contentDescription = ui("全部置顶消息")
+            visibility = View.GONE
+        }
+        val pinClose = label("×", 22, muted).apply {
+            gravity = Gravity.CENTER
+            pad(12, 4)
+            contentDescription = ui("取消置顶")
+        }
         val pinBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2697,18 +2993,58 @@ class MainActivity : ComponentActivity() {
                 addView(pinHeading)
                 addView(pinText)
             }, flex())
-            addView(label("×", 22, muted).apply {
-                gravity = Gravity.CENTER
-                pad(12, 4)
-                contentDescription = ui("取消置顶")
-                setOnClickListener {
-                    client.state.value.pinnedMessage?.let { client.pinMessage(id, it.id, false) }
-                }
-            })
-            setOnClickListener {
-                val pin = client.state.value.pinnedMessage ?: return@setOnClickListener
-                jumpToMessage(if (pin.pinTargetId != 0L) pin.pinTargetId else pin.id)
+            addView(pinListButton)
+            addView(pinClose)
+        }
+        fun renderPinned(state: Screen) {
+            val pinned = effectivePinned(state)
+            pinBanner.visibility = if (pinned.isEmpty()) View.GONE else View.VISIBLE
+            if (pinned.isEmpty()) {
+                pinnedIndex = 0
+                return
             }
+            pinnedIndex = pinnedIndex.coerceIn(0, pinned.lastIndex)
+            val pin = pinned[pinnedIndex]
+            pinHeading.text = if (pinned.size > 1) ui("置顶消息") + " · " + (pinnedIndex + 1) + "/" + pinned.size else ui("置顶消息")
+            pinListButton.visibility = if (pinned.size > 1) View.VISIBLE else View.GONE
+            pinClose.visibility = if (pinned.size > 1) View.GONE else View.VISIBLE
+            val target = if (pin.pinTargetId != 0L) state.messages.firstOrNull { it.id == pin.pinTargetId } else null
+            val source = target ?: pin
+            val content = source.bubbleContent()
+            val preview = content.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                ?: source.attachment?.let { a ->
+                    a.name.ifBlank {
+                        when (a.kind) {
+                            MediaKind.PHOTO -> ui("图片")
+                            MediaKind.VIDEO -> ui("视频")
+                            MediaKind.AUDIO -> ui("音频")
+                            MediaKind.VOICE -> ui("语音")
+                            MediaKind.STICKER -> ui("贴纸")
+                            else -> ui("附件")
+                        }
+                    }
+                } ?: ui("置顶消息")
+            pinText.setTextIfChanged(preview.take(120))
+        }
+        pinListButton.setOnClickListener {
+            pinnedList(id, jumpToMessage) { m ->
+                val index = effectivePinned(client.state.value).indexOfFirst { it.id == m.id }
+                if (index >= 0) {
+                    pinnedIndex = index
+                    renderPinned(client.state.value)
+                }
+            }
+        }
+        pinClose.setOnClickListener {
+            val items = effectivePinned(client.state.value)
+            val pin = items.getOrNull(pinnedIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))) ?: return@setOnClickListener
+            dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(ui("取消置顶"))
+                .setMessage(ui("从置顶消息中移除这条消息？"))
+                .setPositiveButton(ui("移除")) { _, _ ->
+                    getSharedPreferences("display", MODE_PRIVATE).edit().putLong("pin_$id", pin.id).apply()
+                    client.pinMessage(id, pin.id, false)
+                    renderPinned(client.state.value)
+                }.setNegativeButton(ui("取消"), null).show()
         }
         pinBanner.visibility = View.GONE
         root.addView(pinBanner, fill, wrap)
@@ -2768,10 +3104,39 @@ class MainActivity : ComponentActivity() {
                     }
                     prior = first
                 }
+                val state = client.state.value
+                val pins = effectivePinned(state)
+                if (pins.isNotEmpty()) {
+                    val start = first.coerceAtLeast(0)
+                    val end = minOf(start + count - 1, rows.items.lastIndex)
+                    if (start <= end) {
+                        val visible = HashSet<Long>()
+                        for (i in start..end) for (m in rows.items[i]) if (m.id > 0) visible.add(m.id)
+                        val index = pins.indexOfFirst { p -> p.id in visible || (p.pinTargetId != 0L && p.pinTargetId in visible) }
+                        if (index >= 0 && index != pinnedIndex) {
+                            pinnedIndex = index
+                            renderPinned(state)
+                        }
+                    }
+                }
             }, onState = { scrolling = it != AbsListView.OnScrollListener.SCROLL_STATE_IDLE }) {
                 val state = client.state.value
                 if (state.selected?.id == id && state.hasOlder && !state.loadingHistory && state.error == null) client.loadOlder()
             }
+        }
+        pinBanner.setOnClickListener {
+            val state = client.state.value
+            val items = effectivePinned(state)
+            if (items.isEmpty()) return@setOnClickListener
+            pinnedIndex = pinnedIndex.coerceIn(0, items.lastIndex)
+            val currentTarget = items[pinnedIndex].pinTargetId.takeIf { it != 0L } ?: items[pinnedIndex].id
+            val first = list.firstVisiblePosition.coerceAtLeast(0)
+            val last = minOf(list.lastVisiblePosition, rows.items.lastIndex)
+            val visible = if (first <= last) rows.items.subList(first, last + 1).flatMap { group -> group.map { it.id } }.toSet() else emptySet()
+            if (currentTarget in visible) pinnedIndex = (pinnedIndex + 1) % items.size
+            val pin = items[pinnedIndex]
+            jumpToMessage(pin.pinTargetId.takeIf { it != 0L } ?: pin.id)
+            renderPinned(state)
         }
         // Sample after ListView has laid out the current adapter, not when history arrives.
         var shownPage = -1L
@@ -2864,10 +3229,10 @@ class MainActivity : ComponentActivity() {
             setColorFilter(subtle)
         }
         composer.addView(emoji)
-        val commands = action("命令") {
+        fun chooseCommand() {
             val state = client.state.value
             val items = state.botCommands
-            if (canSend(id) && items.isNotEmpty()) {
+            if (state.auth == Auth.READY && state.selected?.id == id && items.isNotEmpty()) {
                 val labels = items.map { listOf(it.text, it.description).filter(String::isNotBlank).joinToString("  ·  ") }
                 dialog = MaterialAlertDialogBuilder(this).setTitle(ui("机器人命令"))
                     .setItems(labels.toTypedArray()) { _, index ->
@@ -2877,6 +3242,14 @@ class MainActivity : ComponentActivity() {
                     }.setNegativeButton(ui("取消"), null).show()
             }
         }
+        val commands = action("命令") {
+            val state = client.state.value
+            val bot = state.bot?.takeIf { state.auth == Auth.READY && state.selected?.id == id }
+            if (bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp))
+                openBotApp(id, bot.userId, bot.menuUrl, bot.name)
+            else chooseCommand()
+        }
+        commands.setOnLongClickListener { chooseCommand(); true }
         composer.addView(commands)
         composer.addView(field, flex())
         composer.addView(attach)
@@ -2919,25 +3292,7 @@ class MainActivity : ComponentActivity() {
             val chat = s.selected
             title.text = chat?.title.orEmpty()
             icon.bind(id, title.text.toString(), chat?.avatar)
-            val pinned = s.pinnedMessage?.takeIf { chat?.id == id && chat.kind != ChatKind.SECRET }
-            pinBanner.visibility = if (pinned == null) View.GONE else View.VISIBLE
-            if (pinned != null) {
-                val content = pinned.bubbleContent()
-                val preview = content.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-                    ?: pinned.attachment?.let { a ->
-                        a.name.ifBlank {
-                            when (a.kind) {
-                                MediaKind.PHOTO -> ui("图片")
-                                MediaKind.VIDEO -> ui("视频")
-                                MediaKind.AUDIO -> ui("音频")
-                                MediaKind.VOICE -> ui("语音")
-                                MediaKind.STICKER -> ui("贴纸")
-                                else -> ui("附件")
-                            }
-                        }
-                    } ?: ui("置顶消息")
-                pinText.setTextIfChanged(preview.take(120))
-            }
+            renderPinned(s)
             val typing = s.typing.values.firstOrNull()
             subtitle.text = if (typing != null && chat?.id == id) typing else when (chat?.kind) {
                 ChatKind.SECRET -> ui("秘密聊天")
@@ -2964,7 +3319,11 @@ class MainActivity : ComponentActivity() {
             }
             empty.text = if (s.loadingHistory) ui("正在读取消息…") else ui("打个招呼吧  ฅ^•ﻌ•^ฅ")
             if (id !in memory.drafts && field.length() > 0) field.text.clear()
-            commands.visibility = if (s.botCommands.isEmpty()) View.GONE else View.VISIBLE
+            val bot = s.bot?.takeIf { chat?.id == id && chat?.kind == ChatKind.PRIVATE }
+            val hasBotMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp)
+            commands.visibility = if (hasBotMenu || s.botCommands.isNotEmpty()) View.VISIBLE else View.GONE
+            commands.text = if (hasBotMenu) bot?.menuText?.takeIf { it.isNotBlank() } ?: ui("菜单")
+            else if (s.botCommands.isNotEmpty()) ui("命令") else ""
             commands.available(!s.sending && copying == null)
             emoji.available(ready)
             attach.available(!s.sending && copying == null)
@@ -3382,13 +3741,17 @@ class MainActivity : ComponentActivity() {
             reply.visibility = if (joinedTop || m.replyId == 0L) View.GONE else View.VISIBLE
             reply.setTextIfChanged("回复消息 #${m.replyId}")
             val baseContent = m.bubbleContent()
-            val pinnedTarget = if (m.pinTargetId != 0L)
+            val pinService = m.pinTargetId != 0L
+            val pinnedTarget = if (pinService)
                 client.state.value.messages.firstOrNull { it.id == m.pinTargetId } else null
-            val base = if (pinnedTarget != null) {
-                val target = pinnedTarget.bubbleContent()
-                val summary = target.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-                    ?: target.attachment?.let { a -> a.name.ifBlank { ui("消息") } } ?: ui("消息")
-                m.copy(text = ui("置顶消息：") + summary, links = emptyList(), attachment = null)
+            val base = if (pinService) {
+                val actor = m.sender.takeIf { it.isNotBlank() } ?: ui("有人")
+                val summary = pinnedTarget?.bubbleContent()?.let { target ->
+                    target.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                        ?: target.attachment?.let { a -> a.name.ifBlank { ui("消息") } }
+                }
+                m.copy(text = actor + " " + ui("置顶了消息") + if (summary.isNullOrBlank()) "" else "\n" + summary,
+                    links = emptyList(), attachment = null)
             } else baseContent
             val destructLabel = when {
                 !m.selfDestruct -> ""
@@ -3562,6 +3925,9 @@ class MainActivity : ComponentActivity() {
                     else -> client.openMention(chatId, it)
                 }
             }
+            body.setOnClickListener(if (pinService && m.pinTargetId != 0L) View.OnClickListener {
+                client.jumpToMessage(chatId, m.pinTargetId)
+            } else null)
             val overlay = visual.visibility == View.VISIBLE && (above || body.visibility != View.VISIBLE) && info.visibility != View.VISIBLE
             if (overlay != stampOverlay) {
                 stampOverlay = overlay

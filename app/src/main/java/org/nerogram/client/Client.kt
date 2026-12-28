@@ -3,7 +3,7 @@ package org.nerogram.client
 import kotlinx.coroutines.flow.StateFlow
 
 enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS }
-data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false)
+data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false, val hasMainWebApp: Boolean = false)
 enum class Auth { STARTING, PHONE, CODE, EMAIL, EMAIL_CODE, PASSWORD, READY, UNSUPPORTED, CLOSED }
 internal val Auth.canEditPhone get() = this == Auth.CODE || this == Auth.EMAIL_CODE || this == Auth.EMAIL || this == Auth.PASSWORD
 internal val Screen.loginPage get() = if (editingPhone) Auth.PHONE else auth
@@ -36,6 +36,7 @@ internal fun unreadLabel(count: Int): String {
 
 internal fun Chat.isMuted(defaults: Set<ChatKind>) = muteOverride ?: (kind in defaults)
 data class BotCommand(val text: String, val description: String)
+data class BotProfile(val userId: Long, val name: String, val username: String, val description: String = "", val menuText: String = "", val menuUrl: String = "", val hasMainWebApp: Boolean = false)
 enum class ButtonKind { CALLBACK, CALLBACK_PASSWORD, URL, WEB_APP, COPY, USER, UNSUPPORTED }
 data class MessageButton(val text: String, val kind: ButtonKind = ButtonKind.UNSUPPORTED, val value: String = "")
 data class Message(val id: Long, val text: String, val outgoing: Boolean, val date: Int, val sender: String = "", val status: String = "", val attachment: Attachment? = null, val shareable: Boolean = false,
@@ -43,7 +44,7 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false,
     val buttons: List<List<MessageButton>> = emptyList(), val forwardFrom: String = "", val pinTargetId: Long = 0,
     val selfDestruct: Boolean = false, val selfDestructTime: Int = 0, val selfDestructImmediately: Boolean = false,
-    val contentOpened: Boolean = false)
+    val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
@@ -131,9 +132,11 @@ data class Screen(
     val typing: Map<Long, String> = emptyMap(),
     val sponsoredMessages: List<SponsoredMessage> = emptyList(),
     val sponsoredChats: List<SponsoredChat> = emptyList(),
-    val pinnedMessage: Message? = null,
+    val pinnedMessages: List<Message> = emptyList(),
     val jumpTarget: Long = 0,
     val botCommands: List<BotCommand> = emptyList(),
+    val bot: BotProfile? = null,
+    val peer: Person? = null,
     val messages: List<Message> = emptyList(), // oldest first
     val loadingHistory: Boolean = false,
     val hasOlder: Boolean = true,
@@ -187,6 +190,8 @@ interface Client {
     fun showPanel(panel: Panel)
     fun search(query: String)
     fun openPerson(person: Person)
+    fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
+    fun closeWebApp(launchId: Long) {}
     fun startSecret(person: Person)
     fun closeSecret(chatId: Long)
     fun preferences(previews: Boolean, timestamps: Boolean)

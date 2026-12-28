@@ -2,6 +2,7 @@ package org.nerogram.client
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 
 internal fun td(type: String, vararg fields: Pair<String, Any>) = JSONObject().apply {
     put("@type", type)
@@ -278,9 +279,18 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             }
             screen = store.update(screen, event, deferChats)
             val chat = screen.selected ?: return
+            if (event.type == "updateUser" && chat.kind == ChatKind.PRIVATE) {
+                val userId = event.optJSONObject("user")?.optLong("id") ?: 0L
+                if (userId == privatePeerId(chat)) {
+                    val person = store.person(userId)
+                    screen = screen.copy(peer = person ?: screen.peer, bot = screen.bot?.let { b ->
+                        if (person != null && b.userId == userId) b.copy(name = person.name, username = person.username, hasMainWebApp = person.hasMainWebApp) else b
+                    })
+                }
+            }
             if (event.type == "updateMessageIsPinned" && event.optLong("chat_id") == chat.id) loadPinned(chat)
             when (event.type) {
-                "updateUserFullInfo" -> if (chat.kind == ChatKind.PRIVATE && event.optLong("user_id") == chat.peerId)
+                "updateUserFullInfo" -> if (chat.kind == ChatKind.PRIVATE && event.optLong("user_id") == privatePeerId(chat))
                     event.optJSONObject("user_full_info")?.let { readCommands(chat, it) }
                 "updateBasicGroupFullInfo" -> if (chat.kind == ChatKind.GROUP && !chat.supergroup && event.optLong("basic_group_id") == chat.peerId)
                     event.optJSONObject("basic_group_full_info")?.let { readCommands(chat, it) }
@@ -453,11 +463,14 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    private fun privatePeerId(chat: Chat) = chat.peerId.takeIf { it > 0 } ?: chat.id
+
     fun open(chat: Chat) {
         if (screen.auth != Auth.READY) return
         closeConversation()
+        val peer = if (chat.kind == ChatKind.PRIVATE) store.person(privatePeerId(chat)) else null
         screen = screen.copy(selected = chat, searching = false, conversationId = generation, jumpTarget = 0,
-            typing = emptyMap(), sponsoredMessages = emptyList())
+            typing = emptyMap(), sponsoredMessages = emptyList(), peer = peer, bot = null, pinnedMessages = emptyList())
         write(td("openChat", "chat_id" to chat.id))
         loadCommands(chat)
         loadPinned(chat)
@@ -469,12 +482,40 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun loadPinned(chat: Chat) {
         val page = generation
         val ticket = ++pinnedRequest
-        request(td("getChatPinnedMessage", "chat_id" to chat.id)) { result ->
-            if (page != generation || ticket != pinnedRequest || screen.selected?.id != chat.id) return@request
-            screen = screen.copy(pinnedMessage = if (result.type == "message") {
-                store.message(result, chat.kind == ChatKind.SECRET)
-            } else null)
+        val secret = chat.kind == ChatKind.SECRET
+        fun current() = page == generation && ticket == pinnedRequest && screen.selected?.id == chat.id
+        fun set(items: List<Message>) {
+            if (!current()) return
+            screen = screen.copy(pinnedMessages = items.distinctBy { it.id }.sortedByDescending { it.id })
         }
+        fun fallback() {
+            request(td("getChatPinnedMessage", "chat_id" to chat.id)) { result ->
+                if (!current()) return@request
+                set(if (result.type == "message") listOf(store.message(result, secret)) else emptyList())
+            }
+        }
+        if (secret) { fallback(); return }
+        val collected = mutableListOf<Message>()
+        fun fetch(fromId: Long, pageIndex: Int) {
+            request(td("searchChatMessages", "chat_id" to chat.id, "topic_id" to JSONObject.NULL, "query" to "",
+                "sender_id" to JSONObject.NULL, "from_message_id" to fromId, "offset" to 0, "limit" to 100,
+                "filter" to td("searchMessagesFilterPinned"))) { result ->
+                if (!current()) return@request
+                if (result.type != "foundChatMessages") {
+                    if (collected.isEmpty()) fallback() else set(collected)
+                    return@request
+                }
+                val messages = result.optJSONArray("messages")
+                val added = messages?.let { arr ->
+                    (0 until arr.length()).map { store.message(arr.getJSONObject(it), false) }
+                }.orEmpty()
+                collected.addAll(added)
+                val next = result.optLong("next_from_message_id")
+                if (added.isNotEmpty() && next != 0L && next != fromId && pageIndex < 9) fetch(next, pageIndex + 1)
+                else set(collected)
+            }
+        }
+        fetch(0L, 0)
     }
 
     private var commandRevision = 0L
@@ -482,7 +523,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         val query = when (chat.kind) {
             ChatKind.PRIVATE -> {
                 val userId = chat.peerId.takeIf { it > 0 } ?: chat.id
-                if (userId <= 0 || store.person(userId)?.isBot == false) return
+                if (userId <= 0) return
                 td("getUserFullInfo", "user_id" to userId)
             }
             ChatKind.GROUP -> {
@@ -515,7 +556,31 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         fun publish() {
             screen = screen.copy(botCommands = items.distinctBy { it.text })
         }
-        if (chat.kind == ChatKind.PRIVATE) full.optJSONObject("bot_info")?.let { append(it, "") }
+        if (chat.kind == ChatKind.PRIVATE) {
+            val userId = privatePeerId(chat)
+            val bio = full.optJSONObject("bio")?.let { store.contentText(it) }.orEmpty()
+            val info = full.optJSONObject("bot_info")
+            if (info != null) {
+                append(info, "")
+                readBotProfile(chat, userId, info, bio)
+            }
+            val existing = screen.peer?.takeIf { it.id == userId } ?: store.person(userId)
+            if (existing != null && bio.isNotBlank() && bio != existing.bio)
+                screen = screen.copy(peer = existing.copy(bio = bio))
+            if (screen.peer == null || screen.bot != null && store.person(userId) == null || store.person(userId) == null) {
+                request(td("getUser", "user_id" to userId)) { result ->
+                    if (page != generation || screen.selected?.id != chat.id || result.type != "user" || result.optLong("id") != userId) return@request
+                    val raw = store.readUser(result)
+                    val person = raw.copy(bio = raw.bio.ifBlank {
+                        if (screen.peer?.id == userId) screen.peer?.bio.orEmpty() else store.person(userId)?.bio.orEmpty()
+                    })
+                    val bot = screen.bot?.let { b ->
+                        if (b.userId == userId) b.copy(name = person.name, username = person.username, hasMainWebApp = person.hasMainWebApp) else b
+                    }
+                    screen = screen.copy(peer = if (screen.peer == null || screen.peer?.id == userId) person else screen.peer, bot = bot)
+                }
+            }
+        }
         else full.optJSONArray("bot_commands")?.let { bots ->
             for (i in 0 until bots.length()) {
                 val info = bots.optJSONObject(i) ?: continue
@@ -534,6 +599,110 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             }
         }
         publish()
+    }
+
+    private fun readBotProfile(chat: Chat, userId: Long, info: JSONObject, bio: String = "") {
+        val person = store.person(userId)
+        val menu = info.optJSONObject("menu_button")
+        val description = info.optString("description").ifBlank { info.optString("short_description") }.ifBlank { bio }
+        val bot = BotProfile(userId,
+            person?.name?.takeIf { it.isNotBlank() } ?: screen.peer?.takeIf { it.id == userId }?.name?.takeIf { it.isNotBlank() } ?: chat.title,
+            person?.username ?: screen.peer?.takeIf { it.id == userId }?.username.orEmpty(), description,
+            menu?.optString("text").orEmpty(), menu?.optString("url").orEmpty(),
+            person?.hasMainWebApp == true)
+        screen = screen.copy(bot = bot)
+    }
+
+    private fun themeParameters() = td("themeParameters",
+        "background_color" to 0xffffffff.toInt(), "secondary_background_color" to 0xfff2f2f2.toInt(),
+        "header_background_color" to 0xffffffff.toInt(), "bottom_bar_background_color" to 0xffffffff.toInt(),
+        "section_background_color" to 0xffffffff.toInt(), "section_separator_color" to 0xffe5e5e5.toInt(),
+        "text_color" to 0xff111111.toInt(), "accent_text_color" to 0xff3390ec.toInt(),
+        "section_header_text_color" to 0xff3390ec.toInt(), "subtitle_text_color" to 0xff7a7a7a.toInt(),
+        "destructive_text_color" to 0xffd93636.toInt(), "hint_color" to 0xff9b9b9b.toInt(),
+        "link_color" to 0xff3390ec.toInt(), "button_color" to 0xff3390ec.toInt(),
+        "button_text_color" to 0xffffffff.toInt())
+
+    private fun webAppParameters() = td("webAppOpenParameters", "theme" to themeParameters(),
+        "application_name" to "NeroGram", "mode" to td("webAppOpenModeFullSize"))
+
+    private fun webAppLink(url: String): Pair<String, String?>? {
+        val match = Regex("^https?://(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]+)(?:/([^/?#]+))?(?:[?#](.*))?$", RegexOption.IGNORE_CASE).matchEntire(url.trim()) ?: return null
+        val username = match.groupValues[1]
+        val shortName = match.groupValues[2]
+        val query = match.groupValues[3]
+        val start = query.split('&').firstNotNullOfOrNull { part ->
+            val pair = part.split('=', limit = 2)
+            if (pair[0] == "startapp" || pair[0] == "start") runCatching { URLDecoder.decode(pair.getOrElse(1) { "" }, "UTF-8") }.getOrNull() else null
+        }
+        return username to (if (shortName.isBlank() || shortName.equals("app", true)) null else shortName + "\u0000" + start.orEmpty())
+    }
+
+    fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) {
+        val selected = screen.selected
+        if (screen.auth != Auth.READY || selected == null || selected.id != chatId) { done(0L, ""); return }
+        val page = generation
+        val bot = botUserId.takeIf { it > 0 } ?: store.person(privatePeerId(selected))?.id ?: 0L
+        if (bot <= 0L) { done(0L, url); return }
+        val params = webAppParameters()
+        fun launch(webUrl: String) {
+            request(td("openWebApp", "chat_id" to chatId, "bot_user_id" to bot, "url" to webUrl,
+                "topic_id" to JSONObject.NULL, "reply_to" to JSONObject.NULL, "parameters" to params)) { result ->
+                if (page != generation || screen.selected?.id != chatId) return@request
+                if (result.type == "webAppInfo") {
+                    done(result.optLong("launch_id"), result.optJSONObject("url")?.optString("url").orEmpty())
+                } else {
+                    screen = screen.copy(error = result.errorMessage() ?: "无法打开机器人页面")
+                    done(0L, "")
+                }
+            }
+        }
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            val person = store.person(bot)
+            if (person?.hasMainWebApp == true) {
+                request(td("getMainWebApp", "chat_id" to chatId, "bot_user_id" to bot, "start_parameter" to "", "parameters" to params)) { result ->
+                    if (page != generation || screen.selected?.id != chatId) return@request
+                    val webUrl = result.optJSONObject("url")?.optString("url").orEmpty()
+                    if (result.type == "mainWebApp" && webUrl.isNotBlank()) launch(webUrl)
+                    else {
+                        screen = screen.copy(error = result.errorMessage() ?: "无法打开机器人页面")
+                        done(0L, "")
+                    }
+                }
+            } else launch("")
+            return
+        }
+        val link = webAppLink(trimmed)
+        if (link != null) {
+            val (username, rest) = link
+            val shortName = rest?.substringBefore('\u0000')
+            val start = rest?.substringAfter('\u0000').orEmpty()
+            if (shortName == null) {
+                request(td("getMainWebApp", "chat_id" to chatId, "bot_user_id" to bot, "start_parameter" to start, "parameters" to params)) { result ->
+                    if (page != generation || screen.selected?.id != chatId) return@request
+                    val webUrl = result.optJSONObject("url")?.optString("url").orEmpty()
+                    if (result.type == "mainWebApp" && webUrl.isNotBlank()) launch(webUrl)
+                    else { screen = screen.copy(error = result.errorMessage() ?: "无法打开机器人页面"); done(0L, "") }
+                }
+            } else {
+                request(td("getWebAppLinkUrl", "chat_id" to chatId, "bot_user_id" to bot,
+                    "web_app_short_name" to shortName, "start_parameter" to start, "allow_write_access" to true,
+                    "parameters" to params)) { result ->
+                    if (page != generation || screen.selected?.id != chatId) return@request
+                    val webUrl = result.optString("url")
+                    if (result.type == "webAppUrl" && webUrl.isNotBlank()) launch(webUrl)
+                    else { screen = screen.copy(error = result.errorMessage() ?: "无法打开机器人页面"); done(0L, "") }
+                }
+            }
+            return
+        }
+        launch(trimmed)
+    }
+
+    fun closeWebApp(launchId: Long) {
+        if (screen.auth == Auth.READY && launchId > 0L)
+            write(td("closeWebApp", "web_app_launch_id" to launchId))
     }
 
     fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {
@@ -578,8 +747,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         generation++
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
         pinnedRequest++
-        screen = screen.copy(selected = null, pinnedMessage = null, botCommands = emptyList(), messages = emptyList(),
-            loadingHistory = false, hasOlder = true, sending = false, error = null,
+        screen = screen.copy(selected = null, pinnedMessages = emptyList(), botCommands = emptyList(), bot = null, peer = null,
+            messages = emptyList(), loadingHistory = false, hasOlder = true, sending = false, error = null,
             typing = emptyMap(), sponsoredMessages = emptyList())
     }
 
@@ -971,10 +1140,11 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     private fun permitted(chatId: Long, messageId: Long, permission: String, query: JSONObject) {
-        if (screen.selected?.kind == ChatKind.SECRET || screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
+        fun known() = screen.messages.any { it.id == messageId } || screen.pinnedMessages.any { it.id == messageId }
+        if (screen.selected?.kind == ChatKind.SECRET || screen.selected?.id != chatId || !known()) return
         val page = generation
         request(td("getMessageProperties", "chat_id" to chatId, "message_id" to messageId)) { props ->
-            if (page != generation || screen.messages.none { it.id == messageId }) return@request
+            if (page != generation || !known()) return@request
             if (props.optBoolean(permission)) action(query)
             else screen = screen.copy(error = props.errorMessage() ?: "此消息不支持该操作")
         }

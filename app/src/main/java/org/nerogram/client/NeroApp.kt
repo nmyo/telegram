@@ -239,6 +239,10 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun startSecret(person: Person) { actions.add { startSecret(person) } }
     override fun closeSecret(chatId: Long) { actions.add { closeSecret(chatId) } }
     override fun openPerson(person: Person) { actions.add { openPerson(person) } }
+    override fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) {
+        actions.add { openBotWebApp(chatId, botUserId, url, done) }
+    }
+    override fun closeWebApp(launchId: Long) { actions.add { closeWebApp(launchId) } }
     override fun preferences(previews: Boolean, timestamps: Boolean) {
         prefs.edit().putBoolean("previews", previews).putBoolean("timestamps", timestamps).apply()
         actions.add { preferences(previews, timestamps) }

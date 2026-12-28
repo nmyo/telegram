@@ -74,7 +74,8 @@ internal class Timeline {
         val username = user.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
         val name = (user.optString("first_name") + " " + user.optString("last_name")).trim()
         val person = Person(user.getLong("id"), name.ifBlank { username.ifBlank { "未知用户" } }, username, rank = user.optJSONObject("status").rank(),
-            avatar = user.optJSONObject("profile_photo").portrait(), isBot = user.optJSONObject("type")?.type == "userTypeBot")
+            avatar = user.optJSONObject("profile_photo").portrait(), isBot = user.optJSONObject("type")?.type == "userTypeBot",
+            hasMainWebApp = user.optJSONObject("type")?.optBoolean("has_main_web_app") == true)
         users[person.id] = person
         return person
     }
@@ -182,7 +183,9 @@ internal class Timeline {
             forwardFrom(raw),
             if (content.type == "messagePinMessage") content.optLong("message_id") else 0L,
             selfDestruct, destruct?.optInt("self_destruct_time") ?: 0,
-            destruct?.type == "messageSelfDestructTypeImmediately", false)
+            destruct?.type == "messageSelfDestructTypeImmediately", false,
+            if (sender?.type == "messageSenderUser") sender.optLong("user_id") else 0L,
+            raw.optLong("via_bot_user_id"))
     }
 
     private fun forwardFrom(raw: JSONObject): String {
@@ -301,13 +304,28 @@ internal class Timeline {
             }
             "updateFile" -> return screen.updateFile(event.getJSONObject("file"))
             "updateUser" -> {
-                return refreshContacts(screen, readUser(event.getJSONObject("user")).id)
+                val json = event.getJSONObject("user")
+                val existing = users[json.getLong("id")]
+                val raw = readUser(json)
+                val person = raw.copy(bio = raw.bio.ifBlank { existing?.bio.orEmpty() })
+                users[person.id] = person
+                val updated = refreshContacts(screen, person.id)
+                val selected = screen.selected
+                val bot = updated.bot?.let { b ->
+                    if (b.userId == person.id) b.copy(name = person.name, username = person.username, hasMainWebApp = person.hasMainWebApp) else b
+                }
+                return if (selected?.kind == ChatKind.PRIVATE && (selected.peerId.takeIf { it > 0 } ?: selected.id) == person.id)
+                    updated.copy(peer = person, bot = bot) else updated.copy(bot = bot)
             }
             "updateUserStatus" -> {
                 val userId = event.getLong("user_id")
                 val person = users[userId] ?: return screen
-                users[userId] = person.copy(rank = event.optJSONObject("status").rank())
-                return refreshContacts(screen, userId)
+                val updatedPerson = person.copy(rank = event.optJSONObject("status").rank())
+                users[userId] = updatedPerson
+                val updated = refreshContacts(screen, userId)
+                val selected = screen.selected
+                return if (selected?.kind == ChatKind.PRIVATE && (selected.peerId.takeIf { it > 0 } ?: selected.id) == userId && updated.peer != null)
+                    updated.copy(peer = updatedPerson) else updated
             }
             "updateNewMessage", "updateMessageSendSucceeded", "updateMessageSendFailed" ->
                 return upsert(screen, event.getJSONObject("message"), event.optLong("old_message_id"))
@@ -320,7 +338,7 @@ internal class Timeline {
                     attachment = if (shareable || selfDestruct) content.attachment() else null,
                     pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
                 return screen.copy(messages = screen.messages.map { it.updated() },
-                    pinnedMessage = screen.pinnedMessage?.updated())
+                    pinnedMessages = screen.pinnedMessages.map { it.updated() })
             } else return screen
             "updateMessageContentOpened" -> if (screen.selected?.id == id) {
                 val messageId = event.getLong("message_id")
@@ -341,7 +359,7 @@ internal class Timeline {
                 val ids = event.getJSONArray("message_ids")
                 val deleted = (0 until ids.length()).mapTo(hashSetOf()) { ids.getLong(it) }
                 return screen.copy(messages = screen.messages.filterNot { it.id in deleted },
-                    pinnedMessage = screen.pinnedMessage?.takeIf { it.id !in deleted })
+                    pinnedMessages = screen.pinnedMessages.filterNot { it.id in deleted })
             }
             "updateNewChat" -> {
                 val raw = event.getJSONObject("chat")
