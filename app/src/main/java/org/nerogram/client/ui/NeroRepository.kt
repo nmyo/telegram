@@ -27,7 +27,7 @@ internal class NeroRepository(private val client: Client) : ContactsRepository {
 
     override val state: StateFlow<Screen> get() = client.state
 
-    override fun openPerson(person: Person) = client.openPerson(person)
+    override fun openPerson(person: Person) = client.openForward(0, 0, person.id)
     override fun startSecret(person: Person) = client.startSecret(person)
     override fun showPanel(panel: Panel) = client.showPanel(panel)
     override fun dismissError() = client.dismissError()

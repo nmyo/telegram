@@ -33,7 +33,7 @@ internal fun JSONArray.withPrivacyBase(base: String): JSONArray {
 
 internal class AccountSettings(private val host: Activity, private val client: Client, private val account: Int,
                                private val show: (Popup) -> Unit) {
-    private fun send(query: JSONObject, next: (JSONObject) -> Unit = {
+    fun send(query: JSONObject, next: (JSONObject) -> Unit = {
         Toast.makeText(host, host.ui("已保存"), Toast.LENGTH_SHORT).show()
     }) {
         client.setting(account, query) { result ->
@@ -41,7 +41,7 @@ internal class AccountSettings(private val host: Activity, private val client: C
                 val s = client.state.value
                 if (!host.isFinishing && !host.isDestroyed && s.account == account && s.panel == Panel.SETTINGS && s.auth == Auth.READY)
                     if (result.type == "error") Toast.makeText(host, result.optString("message"), Toast.LENGTH_LONG).show()
-                    else next(result)
+                    else { if (result.type == "ok" || result.type == "chatFolderInfo") revision++; next(result) }
             }
         }
     }
@@ -57,13 +57,13 @@ internal class AccountSettings(private val host: Activity, private val client: C
         )
     }
 
-    private fun message(title: String, text: String, action: String? = null, accept: () -> Unit = {}) {
+    fun message(title: String, text: String, action: String? = null, accept: () -> Unit = {}) {
         show { dismiss ->
             SettingsDialog(title, dismiss, action, { dismiss(); accept() }) { Text(text) }
         }
     }
 
-    private fun pick(title: String, labels: List<String>, selected: Int? = null, choice: (Int) -> Unit) {
+    fun pick(title: String, labels: List<String>, selected: Int? = null, choice: (Int) -> Unit) {
         show { dismiss ->
             SettingsDialog(title, dismiss) {
                 Column(if (selected == null) Modifier else Modifier.selectableGroup()) {
@@ -87,9 +87,13 @@ internal class AccountSettings(private val host: Activity, private val client: C
         "最后上线时间" to "ShowStatus", "个人头像" to "ShowProfilePhoto", "个人简介" to "ShowBio",
         "生日" to "ShowBirthdate", "转发消息" to "ShowLinkInForwardedMessages", "通话" to "AllowCalls",
         "点对点通话" to "AllowPeerToPeerCalls", "群组邀请" to "AllowChatInvites",
-        "语音和视频消息" to "AllowPrivateVoiceAndVideoNoteMessages", "个人资料音乐" to "ShowProfileAudio"
+        "语音和视频消息" to "AllowPrivateVoiceAndVideoNoteMessages", "个人资料音乐" to "ShowProfileAudio",
+        "自动展示礼物" to "AutosaveGifts"
     )
     val privacyLabels get() = privacy.keys
+    fun privacyType(label: String) = td("userPrivacySetting" + privacy.getValue(label))
+    var revision by mutableIntStateOf(0)
+        private set
     fun privacy(title: String) {
         val name = privacy.getValue(title)
         val setting = td("userPrivacySetting$name")
@@ -140,21 +144,50 @@ internal class AccountSettings(private val host: Activity, private val client: C
             }
         }
     }
-    fun notifications() {
-        val types = listOf("PrivateChats", "GroupChats", "ChannelChats")
-        val labels = listOf("私聊", "群组", "频道")
-        pick("通知", labels) { i ->
-            val scope = td("notificationSettingsScope" + types[i])
-            send(td("getScopeNotificationSettings", "scope" to scope)) { current ->
-                if (current.type != "scopeNotificationSettings") return@send
-                val values = listOf("开启通知", "静音 1 小时", "静音 8 小时", "关闭通知")
-                val status = if (current.optInt("mute_for") > 0) "已静音" else "已开启"
-                pick(host.ui(labels[i]) + " · " + host.ui(status), values) { index ->
-                    current.remove("@extra")
-                    current.remove("@client_id")
-                    current.put("mute_for", listOf(0, 3600, 28800, Int.MAX_VALUE)[index])
-                    send(td("setScopeNotificationSettings", "scope" to scope, "notification_settings" to current))
+    fun notificationDuration(title: String, scope: JSONObject, current: JSONObject) {
+        val values = listOf("开启通知", "静音 1 小时", "静音 8 小时", "关闭通知")
+        pick(title, values) { index -> updateScope(scope, current, "mute_for", listOf(0, 3600, 28800, Int.MAX_VALUE)[index]) }
+    }
+    fun updateScope(scope: JSONObject, current: JSONObject, key: String, value: Any) {
+        val updated = JSONObject(current.toString()).apply {
+            remove("@extra"); remove("@client_id"); put(key, value)
+            if (key == "mute_stories") put("use_default_mute_stories", false)
+        }
+        send(td("setScopeNotificationSettings", "scope" to scope, "notification_settings" to updated))
+    }
+    fun autoDelete(seconds: Int) {
+        val days = listOf(0, 1, 7, 30, 90, 180, 365)
+        val labels = days.map { if (it == 0) host.ui("关闭") else "$it " + host.ui("天") }
+        pick("自动删除消息", labels, days.indexOf(seconds / 86400)) { i ->
+            message("自动删除消息", host.ui("仅对新聊天生效") + " · " + labels[i], "保存") {
+                send(td("setDefaultMessageAutoDeleteTime", "message_auto_delete_time" to td("messageAutoDeleteTime", "time" to days[i] * 86400)))
+            }
+        }
+    }
+    fun birthday() {
+        show { dismiss ->
+            var date by remember { mutableStateOf("") }
+            var invalid by remember { mutableStateOf(false) }
+            SettingsDialog("添加生日", dismiss, "保存", {
+                val parsed = runCatching { java.time.LocalDate.parse(date) }.getOrNull()
+                if (parsed == null || parsed > java.time.LocalDate.now() || parsed.year < 1900) invalid = true
+                else {
+                    dismiss()
+                    message("生日", date + " · " + host.ui("请先确认生日可见范围"), "保存") {
+                        send(td("setBirthdate", "birthdate" to td("birthdate", "year" to parsed.year, "month" to parsed.monthValue, "day" to parsed.dayOfMonth)))
+                    }
                 }
+            }) { OutlinedTextField(date, { date = it; invalid = false }, singleLine = true, isError = invalid, label = { Text("YYYY-MM-DD") }) }
+        }
+    }
+    fun channels() = send(td("getSuitablePersonalChats")) { result ->
+        val ids = result.optJSONArray("chat_ids") ?: JSONArray()
+        val options = (0 until ids.length()).map { ids.getLong(it) }
+        val chats = client.state.value.chats.associateBy { it.id }
+        pick("个人频道", options.map { chats[it]?.title ?: it.toString() } + host.ui("移除个人频道")) { i ->
+            val id = options.getOrNull(i) ?: 0L
+            message("个人频道", if (id == 0L) host.ui("移除个人频道") else chats[id]?.title ?: id.toString(), "保存") {
+                send(td("setPersonalChat", "chat_id" to id))
             }
         }
     }

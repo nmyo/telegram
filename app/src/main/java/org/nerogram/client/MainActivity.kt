@@ -28,8 +28,6 @@ import org.nerogram.client.ui.MainMemory
 import org.nerogram.client.ui.MainStateViewModel
 import org.nerogram.client.ui.NeroRepository
 import org.nerogram.client.ui.Pending
-import org.nerogram.client.ui.contacts.ContactsRoute
-import org.nerogram.client.ui.contacts.ContactsViewModel
 import org.nerogram.client.ui.settings.ChatSettingsRoute
 import org.nerogram.client.ui.settings.ChatSettingsViewModel
 import org.nerogram.client.ui.settings.DataStorageRoute
@@ -46,14 +44,6 @@ class MainActivity : ComponentActivity() {
 
     private val client by lazy { (application as NeroApp).client }
     private val repository by lazy { NeroRepository(client) }
-    private val contactsViewModel by lazy {
-        ViewModelProvider(this, object : ViewModelProvider.Factory {
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                @Suppress("UNCHECKED_CAST")
-                return ContactsViewModel(repository) as T
-            }
-        })[ContactsViewModel::class.java]
-    }
     private val chatSettingsViewModel by lazy {
         ViewModelProvider(this, object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -136,7 +126,16 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     val current = page
                     val state = rendered
-                    if (current != null && state != null) key(current) { MainPage(current, state) }
+                    val notices = remember { SnackbarHostState() }
+                    LaunchedEffect(state?.account, state?.error) {
+                        val error = state?.error?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+                        val result = notices.showSnackbar(ui(error), actionLabel = ui("关闭"), duration = SnackbarDuration.Short)
+                        if (result == SnackbarResult.ActionPerformed && client.state.value.error == error) client.dismissError()
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        if (current != null && state != null) key(current) { MainPage(current, state) }
+                        SnackbarHost(notices, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 56.dp))
+                    }
                 }
             }
         }
@@ -146,17 +145,13 @@ class MainActivity : ComponentActivity() {
     private fun MainPage(current: Page, state: Screen) {
         BackHandler(current.canGoBack || returnAccount() != null) { goBack() }
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            if (!state.error.isNullOrBlank() && !(current.auth == Auth.READY && current.chat == null && current.panel == Panel.CONTACTS)) {
-                Surface(Modifier.fillMaxWidth().clickable { client.dismissError() }, color = MaterialTheme.colorScheme.errorContainer) {
-                    Text(ui(state.error) + ui("　·　点此关闭"), Modifier.padding(16.dp, 12.dp))
-                }
-            }
             Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath)) {
                 when {
                     current.auth != Auth.READY -> Login(current.auth, current.account)
                     current.chat != null -> Conversation(current.chat, state)
-                    current.panel == Panel.CONTACTS -> ContactsRoute(contactsViewModel)
-                    current.panel == Panel.PROFILE -> OwnProfile(client, pictures, ::editProfile) { chooseFile(0L, MediaKind.PHOTO) }
+                    current.panel == Panel.PROFILE -> OwnProfile(client, pictures,
+                        accountPrefs.accounts().find { it.slot == state.account }?.phone.orEmpty(),
+                        ::editProfile, { editUsername(state) }) { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }
                     current.panel == Panel.SETTINGS -> Settings(current.account, state)
                     else -> Chats(state, current.panel == Panel.SEARCH)
                 }
@@ -286,6 +281,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun editUsername(state: Screen) {
+        val field = ui("5–32 位字母、数字或下划线") to state.profile?.username.orEmpty()
+        dialog = { close -> EditFields(ui("设置公开用户名"), listOf(field), close) {
+            val name = it.first().trim().removePrefix("@")
+            if (!name.matches(Regex("[A-Za-z][A-Za-z0-9_]{4,31}"))) ui("以字母开头，5–32 位字母、数字或下划线")
+            else { client.changeUsername(name); null }
+        } }
+    }
+
     private fun editProfile(editName: Boolean) {
         val s = client.state.value
         val me = s.profile ?: return
@@ -335,28 +339,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        fun username() {
-            val field = ui("5–32 位字母、数字或下划线") to state.profile?.username.orEmpty()
-            dialog = { close -> EditFields(ui("设置公开用户名"), listOf(field), close) {
-                val name = it.first().trim().removePrefix("@")
-                if (!name.matches(Regex("[A-Za-z][A-Za-z0-9_]{4,31}"))) ui("以字母开头，5–32 位字母、数字或下划线")
-                else { client.changeUsername(name); null }
-            } }
-        }
         val settings = remember(account) { AccountSettings(this, client, account) { dialog = it } }
         val folders = remember(state.folders, folderRevision) { state.orderedFolders() }
         SettingsScreen(client, pictures, settingsPath?.substringAfterLast('/'), appearance,
             accountPrefs.accounts(), folders, settings, ::goBack,
             open = { title -> navigate(settingsPath?.let { "$it/$title" } ?: title) },
-            photo = { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }, username = ::username,
-            edit = ::editProfile, switch = ::switch, logout = {
+            photo = { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }, username = { editUsername(state) },
+            switch = ::switch, logout = {
                 confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
             }, move = ::moveFolder, terminate = { device ->
                 confirm(ui("退出 %s？").format(device.name.ifBlank { ui("未知设备") }),
                     ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
-            }, power = { (application as NeroApp).notices.powerSaving = it }, recreate = ::recreate,
+            }, power = { (application as NeroApp).notices.refreshPower() }, recreate = ::recreate,
             chat = { ChatSettingsRoute(chatSettingsViewModel) { recreate() } },
-            storage = { DataStorageRoute(dataStorageViewModel) { dialog = proxySettings(client, account) } })
+            storage = { DataStorageRoute(dataStorageViewModel, client, settings) { dialog = proxySettings(client, account) } })
     }
 
     private fun Screen.orderedFolders() = folders.inLocalOrder(accountPrefs.getString("folderOrder-$account", null))
@@ -527,11 +523,13 @@ class MainActivity : ComponentActivity() {
         dialog = { close -> ActionSheet(title, items, -1, choose, close) }
     }
 
-    private fun chooseFile(id: Long, kind: MediaKind) {
+    private fun chooseFile(id: Long, kind: MediaKind, directory: Uri? = null) {
         requestCode = (requestCode + 1) % 65535
         pick = Pick(id, kind, requestCode)
         try {
-            startActivityForResult(AttachmentPicker.intent(kind, id != 0L && kind != MediaKind.VOICE), requestCode)
+            val intent = AttachmentPicker.intent(kind, id != 0L && kind != MediaKind.VOICE)
+            if (directory != null) intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, directory)
+            startActivityForResult(intent, requestCode)
         } catch (_: Exception) {
             cancelPick()
             Toast.makeText(this, ui("无法打开系统文件选择器"), Toast.LENGTH_SHORT).show()
@@ -614,7 +612,7 @@ class MainActivity : ComponentActivity() {
         hideKeyboard()
         val account = client.state.value.account
         fun close() { hideKeyboard(); profile = null }
-        val thumbs = appearance.getBoolean("thumbnails", true) && !appearance.getBoolean("power", false)
+        val thumbs = loadThumbnails()
         profile = {
             PeerProfile(client, pictures, account, chat, tag, thumbs, ::close,
                 onJump = { close(); jump(it) },
@@ -704,9 +702,11 @@ class MainActivity : ComponentActivity() {
                     expanded = !expanded
                 }, {
                     expanded = false
-                    dialog = { close -> AttachmentSheet({ if (canSend(id) && pick == null) chooseFile(id, it) }, { uris ->
+                    dialog = { close -> AttachmentSheet({ kind, directory ->
+                        if (canSend(id) && pick == null) chooseFile(id, kind, directory)
+                    }, { kind, uris ->
                         if (canSend(id) && pick == null) {
-                            val target = Pick(id, MediaKind.PHOTO, -1)
+                            val target = Pick(id, kind, -1)
                             pick = target
                             handleSelection(target, uris)
                         }

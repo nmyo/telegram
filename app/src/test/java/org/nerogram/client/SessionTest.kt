@@ -742,7 +742,30 @@ class SessionTest {
         auth("Closed"); assertFalse(client.loggingOut); assertEquals(3, client.nextAccount)
     }
 
-    @Test fun storageStatisticsAreReadOnlyUntilConfirmed() {
+    @Test fun ownStoriesUseCurrentProfileAndIgnoreLateArchiveResponses() {
+        auth("Ready")
+        client.showPanel(Panel.PROFILE)
+        reply(wire.last(), td("user", "id" to 42L, "first_name" to "Test"))
+        val account = client.screen.account
+        var result = emptyList<ProfileStory>()
+        client.ownStories(account, false, 0) { result = it.profileStories() }
+        assertEquals("getChatPostedToChatPageStories", wire.last().type)
+        assertEquals(42L, wire.last().getLong("chat_id"))
+        val video = td("storyContentVideo", "video" to td("storyVideo", "video" to td("file", "id" to 11)))
+        val photo = td("storyContentPhoto", "photo" to td("photo", "sizes" to JSONArray().put(
+            td("photoSize", "photo" to td("file", "id" to 12)))))
+        reply(wire.last(), td("stories", "stories" to JSONArray().put(td("story", "id" to 3, "content" to video))
+            .put(td("story", "id" to 2, "content" to photo))))
+        assertEquals(listOf(11, 12), result.map { it.media?.fileId })
+        client.ownStories(account, true, 2) { error("late archive response") }
+        val query = wire.last()
+        assertEquals("getChatArchivedStories", query.type)
+        assertEquals(2, query.getInt("from_story_id"))
+        client.showPanel(Panel.CHATS)
+        reply(query, td("stories"))
+    }
+
+    @Test fun storageStatisticsAreReadOnlyUntilClearRequested() {
         auth("Ready")
         client.showPanel(Panel.SETTINGS); client.storage(false)
         assertEquals("getStorageStatistics", wire.last().type)
@@ -1147,18 +1170,10 @@ class SessionTest {
         assertFalse(client.screen.hasOlder)
     }
 
-    @Test fun contactOrderFollowsTdlibStatusAndLateUserUpdates() {
+    @Test fun panelsNeverRequestOrImportContacts() {
         auth("Ready")
-        fun user(id: Int, name: String) = client.receive(td("updateUser", "user" to
-            td("user", "id" to id, "first_name" to name)))
-        user(1, "Ann")
-        client.showPanel(Panel.CONTACTS)
-        reply(wire.last(), td("users", "user_ids" to JSONArray(listOf(1, 2))))
-        user(2, "Ben")
-        user(3, "Not a contact")
-        assertEquals(listOf(1L, 2L), client.screen.people.map { it.id })
-        client.receive(td("updateUserStatus", "user_id" to 2, "status" to td("userStatusOnline", "expires" to 123)))
-        assertEquals(listOf(2L, 1L), client.screen.people.map { it.id })
+        Panel.entries.forEach { client.showPanel(it) }
+        assertFalse(wire.any { it.type in setOf("getContacts", "importContacts", "changeImportedContacts") })
     }
 
     @Test fun mentionUsesPublicHandleAndPreservesDraft() {
@@ -1167,21 +1182,12 @@ class SessionTest {
         assertEquals("", mentionSuffix("hello", ""))
     }
 
-    @Test fun contactOpensPrivateChatAndBackRestoresDirectory() {
-        auth("Ready")
-        client.receive(td("updateUser", "user" to td("user", "id" to 21, "first_name" to "Alice")))
-        client.showPanel(Panel.CONTACTS)
-        reply(wire.last(), td("users", "user_ids" to JSONArray().put(21)))
-        val person = client.screen.people.single()
-        assertEquals("Alice", person.name)
-        client.openPerson(person)
-        assertEquals("createPrivateChat", wire.last().type)
-        reply(wire.last(), td("chat", "id" to 21, "title" to "Alice"))
-        assertEquals(21L, client.screen.selected?.id)
-        client.back()
-        assertEquals(Panel.CONTACTS, client.screen.panel)
-        client.back()
-        assertEquals(Panel.CHATS, client.screen.panel)
+    @Test fun dialCodeDoesNotPreselectLocale() {
+        val countries = listOf("86;CN;China", "1;CA;Canada", "1;US;USA").map(DialCountry::parse)
+        assertNull(countries.forCode("", "CN"))
+        assertNull(countries.forCode("8", "CN"))
+        assertEquals("CN", countries.forCode("86", "US")?.iso)
+        assertEquals("CA", countries.forCode("1", "CA")?.iso)
     }
 
     @Test fun searchMergesInPriorityOrderAndRejectsStaleResults() {
@@ -1215,9 +1221,9 @@ class SessionTest {
     @Test fun secretTextRequiresReadyAndNeverFallsBackToCloud() {
         auth("Ready")
         client.receive(td("updateUser", "user" to td("user", "id" to 8, "first_name" to "Ada")))
-        client.showPanel(Panel.CONTACTS)
-        reply(wire.last(), td("users", "user_ids" to JSONArray().put(8)))
-        client.startSecret(client.screen.people.single())
+        chat(8, "10")
+        client.open(client.screen.chats.single().copy(kind = ChatKind.PRIVATE, peerId = 8))
+        client.startSecret(client.screen.peer!!)
         assertEquals("createNewSecretChat", wire.last().type)
         reply(wire.last(), td("chat", "id" to 1, "title" to "Ada", "last_message" to msg(1),
             "type" to td("chatTypeSecret", "secret_chat_id" to 11)))

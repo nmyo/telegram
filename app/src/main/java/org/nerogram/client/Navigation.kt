@@ -40,7 +40,6 @@ internal fun Picture(pictures: Pictures, account: Int, file: Int, edge: Int, mod
 
 private val destinations = listOf(
     Triple(Panel.CHATS, "消息", R.drawable.ic_chats to R.drawable.ic_chats_filled),
-    Triple(Panel.CONTACTS, "联系人", R.drawable.ic_people to R.drawable.ic_people_filled),
     Triple(Panel.SETTINGS, "设置", R.drawable.ic_settings to R.drawable.ic_settings_filled),
     Triple(Panel.PROFILE, "个人资料", R.drawable.ic_menu_myplaces to R.drawable.ic_menu_myplaces)
 )

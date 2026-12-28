@@ -60,31 +60,93 @@ private fun ActionRow(text: String, icon: Int, enabled: Boolean = true, click: (
 }
 
 @Composable
-internal fun OwnProfile(client: Client, pictures: Pictures, edit: (Boolean) -> Unit, photo: () -> Unit) {
+internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit: (Boolean) -> Unit,
+                        username: () -> Unit, photo: () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val me = state.profile
     val enabled = me != null && !state.searching && !state.savingProfile
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text(context.ui("个人资料"), style = MaterialTheme.typography.titleLarge)
-            if (state.searching || state.savingProfile) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (me != null) {
-                Identity(pictures, state.account, me.avatar ?: state.ownAvatar, me.name,
-                    me.username.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty())
-                if (me.bio.isNotBlank()) SelectionContainer { Text(me.bio, Modifier.padding(16.dp)) }
-                ActionRow("更换头像", R.drawable.ic_menu_camera, enabled, photo)
-                ActionRow("编辑姓名", R.drawable.ic_menu_edit, enabled) { edit(true) }
-                ActionRow("编辑简介", R.drawable.ic_menu_info_details, enabled && state.bioLoaded) { edit(false) }
+    Surface(Modifier.fillMaxSize(), color = colors.surfaceContainerLow) {
+        if (me == null) {
+            if (state.searching) Box { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else Box(contentAlignment = Alignment.Center) {
+                Button({ client.showPanel(Panel.PROFILE) }) { Text(context.ui("重试")) }
+            }
+            return@Surface
+        }
+        val handle = me.username.removePrefix("@")
+        var menu by remember(state.account) { mutableStateOf(false) }
+        var qr by remember(state.account, handle) { mutableStateOf(false) }
+        val url = "https://t.me/$handle"
+        fun share() {
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, url)
+            }, context.ui("分享")))
+        }
+        if (qr) ProfileQr(url, { qr = false }, ::share)
+        key(state.account, me.id) {
+            ProfileStories(client, pictures, state.account) {
+                Box(Modifier.fillMaxWidth()) {
+                    Identity(pictures, state.account, me.avatar ?: state.ownAvatar, me.name,
+                        if (handle.isEmpty()) "" else "@$handle")
+                    if (handle.isNotEmpty()) FilledTonalIconButton({ qr = true }, Modifier.align(Alignment.TopStart)) {
+                        Icon(painterResource(R.drawable.ic_profile_qr), context.ui("二维码"))
+                    }
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        FilledTonalIconButton({ menu = true }) {
+                            Icon(painterResource(R.drawable.ic_chat_menu), context.ui("更多"))
+                        }
+                        DropdownMenu(menu, { menu = false }) {
+                            if (handle.isNotEmpty()) DropdownMenuItem({ Text(context.ui("分享")) }, { menu = false; share() })
+                            DropdownMenuItem({ Text(context.ui("编辑姓名")) }, { menu = false; edit(true) }, enabled = enabled)
+                            DropdownMenuItem({ Text(context.ui("编辑简介")) }, { menu = false; edit(false) }, enabled = enabled && state.bioLoaded)
+                            DropdownMenuItem({ Text(context.ui("设置公开用户名")) }, { menu = false; username() }, enabled = enabled)
+                        }
+                    }
+                }
+                if (!enabled) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Shortcut("设置照片", R.drawable.ic_menu_camera, enabled = enabled, click = photo)
+                    Shortcut("编辑信息", R.drawable.ic_menu_edit, enabled = enabled) { menu = true }
+                    Shortcut("设置", R.drawable.ic_settings) { client.showPanel(Panel.SETTINGS) }
+                }
+                Spacer(Modifier.height(14.dp))
+                Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainer) {
+                    Column {
+                        if (phone.isNotBlank()) {
+                            SelectionContainer { ProfileField("手机", phone) }
+                            HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.outlineVariant)
+                        }
+                        ProfileField("个人简介", me.bio.ifBlank { context.ui("暂无简介") },
+                            Modifier.clickable(enabled = enabled && state.bioLoaded) { edit(false) })
+                        HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.outlineVariant)
+                        ProfileField("用户名", if (handle.isEmpty()) context.ui("未设置") else "@$handle",
+                            Modifier.clickable(enabled = enabled) {
+                                if (handle.isEmpty()) username() else context.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("username", "@$handle"))
+                            }, true)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RowScope.Shortcut(label: String, icon: Int, destructive: Boolean = false, click: () -> Unit) {
+private fun ProfileField(label: String, value: String, modifier: Modifier = Modifier, accent: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = click, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.large,
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = if (accent) colors.primary else colors.onSurface)
+        Text(LocalContext.current.ui(label), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun RowScope.Shortcut(label: String, icon: Int, destructive: Boolean = false, enabled: Boolean = true, click: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = click, enabled = enabled, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.large,
         color = colors.surfaceContainerHigh, contentColor = if (destructive) colors.error else colors.primary) {
         Column(Modifier.heightIn(min = 72.dp).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
@@ -107,18 +169,22 @@ private fun PublicLink(handle: String, privateChat: Boolean, share: () -> Unit) 
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(value, value))
             Toast.makeText(context, context.ui("已复制"), Toast.LENGTH_SHORT).show()
         })
-    if (qr) {
-        val image by produceState<Bitmap?>(null, url) {
-            this.value = withContext(Dispatchers.Default) {
-                val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 512, 512)
-                val pixels = IntArray(512 * 512) { if (matrix[it % 512, it / 512]) android.graphics.Color.BLACK else -1 }
-                Bitmap.createBitmap(pixels, 512, 512, Bitmap.Config.ARGB_8888)
-            }
+    if (qr) ProfileQr(url, { qr = false }, share)
+}
+
+@Composable
+private fun ProfileQr(url: String, close: () -> Unit, share: () -> Unit) {
+    val context = LocalContext.current
+    val image by produceState<Bitmap?>(null, url) {
+        this.value = withContext(Dispatchers.Default) {
+            val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 512, 512)
+            val pixels = IntArray(512 * 512) { if (matrix[it % 512, it / 512]) android.graphics.Color.BLACK else -1 }
+            Bitmap.createBitmap(pixels, 512, 512, Bitmap.Config.ARGB_8888)
         }
-        AlertDialog(onDismissRequest = { qr = false }, title = { Text(url) }, text = {
-            image?.let { Image(it.asImageBitmap(), url, Modifier.fillMaxWidth().aspectRatio(1f)) }
-        }, confirmButton = { TextButton(share) { Text(context.ui("分享")) } })
     }
+    AlertDialog(onDismissRequest = close, title = { Text(url) }, text = {
+        image?.let { Image(it.asImageBitmap(), url, Modifier.fillMaxWidth().aspectRatio(1f)) }
+    }, confirmButton = { TextButton(share) { Text(context.ui("分享")) } })
 }
 
 private data class Directory(val title: String, val kind: ProfileList?, val entries: List<ProfileEntry>?)
@@ -241,6 +307,9 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                                     ActionRow("管理员", R.drawable.ic_menu_accounts) { list("管理员", ProfileList.ADMINS) }
                                 }
                                 if (info.canEdit) ActionRow("编辑简介", R.drawable.ic_menu_edit) { editing = true }
+                                if (peer != null && !isBot) ActionRow("发起秘密聊天", R.drawable.ic_lock_lock) {
+                                    confirm = context.ui("发起秘密聊天") to { client.startSecret(peer); close() }
+                                }
                                 if (privateChat) ActionRow("共同群组", R.drawable.ic_people) { list("共同群组", ProfileList.COMMON) }
                                 if (bot != null && (bot.hasMainWebApp || bot.menuUrl.isNotBlank() || bot.menuText.isNotBlank())) {
                                     ActionRow("打开机器人页面", R.drawable.ic_open_in_new) { onBot(bot) }

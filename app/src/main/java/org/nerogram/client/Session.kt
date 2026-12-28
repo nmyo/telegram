@@ -76,7 +76,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (!inSettings() || screen.account != account || query.type !in setOf(
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
                 "getPasswordState", "getAccountTtl", "setAccountTtl",
-                "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder")) return
+                "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder",
+                "getRecommendedChatFolders", "getNetworkStatistics", "clearAllDraftMessages", "getLoginPasskeys",
+                "getDefaultMessageAutoDeleteTime", "setDefaultMessageAutoDeleteTime", "getBlockedMessageSenders",
+                "getSuitablePersonalChats", "setPersonalChat", "setBirthdate", "resetAllNotificationSettings",
+                "getChatNotificationSettingsExceptions", "setInactiveSessionTtl", "getChat", "getUser",
+                "deleteSavedCredentials", "deleteSavedOrderInfo", "getActiveSessions")) return
         val page = generation
         request(query) { result ->
             if (page != generation) return@request
@@ -128,6 +133,16 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun changeUsername(name: String) {
         if (!name.matches(Regex("[A-Za-z][A-Za-z0-9_]{4,31}"))) return
         saveProfile(td("setUsername", "username" to name)) { s -> s.copy(profile = s.profile?.copy(username = name)) }
+    }
+
+    fun ownStories(account: Int, archived: Boolean, from: Int, done: (JSONObject) -> Unit) {
+        if (screen.account != account || screen.panel != Panel.PROFILE || screen.auth != Auth.READY ||
+            ownId <= 0 || screen.profile?.id != ownId || screen.selected != null) return
+        val page = generation
+        val method = if (archived) "getChatArchivedStories" else "getChatPostedToChatPageStories"
+        request(td(method, "chat_id" to ownId, "from_story_id" to from, "limit" to 30)) {
+            if (page == generation) done(it)
+        }
     }
 
     fun changeAvatar(path: String) {
@@ -910,13 +925,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         screen = screen.copy(panel = panel, query = "", results = emptyList(), people = emptyList(),
             devices = null, loadingDevices = false, savingProfile = false, profile = null,
             firstName = "", lastName = "", bioLoaded = false,
-            searching = panel == Panel.CONTACTS || panel == Panel.SETTINGS || panel == Panel.PROFILE)
+            searching = panel == Panel.SETTINGS || panel == Panel.PROFILE)
         when (panel) {
-            Panel.CONTACTS -> request(td("getContacts")) { response ->
-                if (generation != page) return@request
-                val people = store.contacts(response.ids("user_ids"))
-                screen = screen.copy(people = people, searching = false, error = response.errorMessage())
-            }
             Panel.SETTINGS, Panel.PROFILE -> request(td("getMe")) { user ->
                 if (generation != page) return@request
                 if (user.type != "user") {
@@ -938,9 +948,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun startSecret(person: Person) {
-        if (screen.auth != Auth.READY || screen.panel != Panel.CONTACTS || screen.selected != null ||
-            screen.searching || person !in screen.people) return
-        val page = ++generation
+        val chat = screen.selected ?: return
+        if (screen.auth != Auth.READY || chat.kind != ChatKind.PRIVATE || screen.searching ||
+            person.id != privatePeerId(chat) || person.id == ownId || person.isBot || screen.peer?.id != person.id) return
+        val page = generation
         screen = screen.copy(searching = true, error = null)
         request(td("createNewSecretChat", "user_id" to person.id)) { result ->
             if (generation != page) return@request
@@ -974,16 +985,6 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun openPerson(person: Person) {
-        if (screen.panel != Panel.CONTACTS || screen.selected != null) return
-        val page = ++generation
-        screen = screen.copy(searching = true, error = null)
-        request(td("createPrivateChat", "user_id" to person.id, "force" to false)) { response ->
-            if (generation != page) return@request
-            screen = screen.copy(searching = false, error = response.errorMessage())
-            if (response.type == "chat") open(store.readChat(response))
-        }
-    }
 
     fun online(online: Boolean) {
         if (screen.auth == Auth.READY && !loggingOut && nextAccount == null)

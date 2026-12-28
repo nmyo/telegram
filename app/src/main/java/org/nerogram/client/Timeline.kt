@@ -1,7 +1,6 @@
 package org.nerogram.client
 
 import org.json.JSONObject
-import org.nerogram.features.contacts.OnlineContacts
 
 /** TDLib encodes int64 positions as strings. Never convert them through Double. */
 internal class Timeline {
@@ -43,7 +42,6 @@ internal class Timeline {
     }
     private val users = mutableMapOf<Long, Person>()
 
-    private var contactIds = emptySet<Long>()
     private fun JSONObject?.rank(): Int = when (this?.type) {
         "userStatusOnline" -> optInt("expires")
         "userStatusOffline" -> optInt("was_online")
@@ -53,21 +51,6 @@ internal class Timeline {
         else -> 0
     }
 
-    fun contacts(ids: Collection<Long>): List<Person> {
-        contactIds = ids.toSet()
-        return sortedContacts()
-    }
-
-    private fun sortedContacts(): List<Person> {
-        val result = contactIds.mapNotNullTo(ArrayList(), users::get)
-        result.sortBy { it.name.lowercase() }
-        OnlineContacts.sort(result, Person::id) { users[it]?.rank ?: 0 }
-        return result
-    }
-
-    private fun refreshContacts(screen: Screen, userId: Long): Screen =
-        if (screen.panel == Panel.CONTACTS && userId in contactIds && !screen.searching)
-            screen.copy(people = sortedContacts()) else screen
     fun person(id: Long) = users[id]
     fun chat(id: Long) = chats[id]
     fun setBio(id: Long, bio: String) {
@@ -353,7 +336,7 @@ internal class Timeline {
                 val raw = readUser(json)
                 val person = raw.copy(bio = raw.bio.ifBlank { existing?.bio.orEmpty() })
                 users[person.id] = person
-                val updated = refreshContacts(screen, person.id)
+                val updated = screen
                 val selected = screen.selected
                 val bot = updated.bot?.let { b ->
                     if (b.userId == person.id) b.copy(name = person.name, username = person.username, hasMainWebApp = person.hasMainWebApp) else b
@@ -370,7 +353,7 @@ internal class Timeline {
                 val person = users[userId] ?: return screen
                 val updatedPerson = person.copy(rank = event.optJSONObject("status").rank())
                 users[userId] = updatedPerson
-                val updated = refreshContacts(screen, userId)
+                val updated = screen
                 val selected = screen.selected
                 return if (selected?.kind == ChatKind.PRIVATE && (selected.peerId.takeIf { it > 0 } ?: selected.id) == userId && updated.peer != null)
                     updated.copy(peer = updatedPerson) else updated

@@ -63,7 +63,7 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
     LaunchedEffect(nearStart, rows.size, state.loadingHistory, state.hasOlder, state.error) {
         if (nearStart && state.hasOlder && !state.loadingHistory && state.error == null) client.loadOlder()
     }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+    Column(Modifier.fillMaxSize().background(chatBackdrop(ctx.getSharedPreferences("appearance", 0).getInt("backdrop", 0)))) {
         if (chat.kind == ChatKind.PRIVATE && state.messages.size >= 2) {
             state.sponsoredMessages.firstOrNull { it.id != 0L }?.let { ad ->
                 LaunchedEffect(ad.id) { if (viewed.add(ad.id)) client.viewSponsored(id, ad.id) }

@@ -3,7 +3,7 @@ package org.nerogram.client
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
-enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS, PROFILE }
+enum class Panel { CHATS, SEARCH, SETTINGS, PROFILE }
 data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false, val hasMainWebApp: Boolean = false, val canJoinGroups: Boolean = false)
 enum class Auth { STARTING, PHONE, CODE, EMAIL, EMAIL_CODE, PASSWORD, READY, UNSUPPORTED, CLOSED }
 internal val Auth.canEditPhone get() = this == Auth.CODE || this == Auth.EMAIL_CODE || this == Auth.EMAIL || this == Auth.PASSWORD
@@ -216,7 +216,6 @@ interface Client {
     fun clearHistory(chat: Chat, revoke: Boolean = false)
     fun deleteChat(chat: Chat, block: Boolean)
     fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String, done: (JSONObject) -> Unit)
-    fun openPerson(person: Person)
     fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
     fun closeWebApp(launchId: Long) {}
     fun muteChat(chat: Chat, muted: Boolean) {}
@@ -242,6 +241,7 @@ interface Client {
     fun terminate(device: Device)
     fun changeName(first: String, last: String)
     fun changeUsername(name: String)
+    fun ownStories(account: Int, archived: Boolean, from: Int, done: (JSONObject) -> Unit)
     fun changeAvatar(path: String)
     fun changeBio(bio: String)
     fun cacheLimit(gib: Int)

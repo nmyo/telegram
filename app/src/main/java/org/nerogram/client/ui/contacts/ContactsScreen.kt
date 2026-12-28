@@ -28,7 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -82,7 +81,6 @@ internal fun ContactsRoute(viewModel: ContactsViewModel) {
         onRequestSecret = viewModel::requestSecret,
         onConfirmSecret = viewModel::confirmSecret,
         onDismissSecret = viewModel::dismissSecret,
-        onDismissError = viewModel::dismissError,
         onBack = viewModel::back,
         loadAvatar = viewModel::avatar
     )
@@ -98,7 +96,6 @@ internal fun ContactsScreen(
     onRequestSecret: (Person) -> Unit,
     onConfirmSecret: () -> Unit,
     onDismissSecret: () -> Unit,
-    onDismissError: () -> Unit,
     onBack: () -> Unit,
     loadAvatar: suspend (Int, Int) -> Bitmap?
 ) {
@@ -134,20 +131,6 @@ internal fun ContactsScreen(
 
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).background(colors.surface)) {
-            if (!state.error.isNullOrBlank()) {
-                Surface(
-                    onClick = onDismissError,
-                    color = colors.errorContainer,
-                    contentColor = colors.onErrorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        state.error.orEmpty() + ui("　·　点此关闭"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = NeroDimens.ErrorHorizontal, vertical = NeroDimens.ErrorVertical)
-                    )
-                }
-            }
             Text(
                 ui("按状态排序 · 长按开启秘密聊天"),
                 style = MaterialTheme.typography.bodySmall,

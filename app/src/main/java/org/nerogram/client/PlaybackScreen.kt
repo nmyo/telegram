@@ -160,7 +160,7 @@ private class GalleryGesture {
 }
 
 private fun Modifier.galleryInput(
-    g: GalleryGesture, client: Client, id: PlaybackKey, photo: Boolean, motion: Boolean,
+    g: GalleryGesture, client: Client, id: PlaybackKey, photo: Boolean, motion: Boolean, edgeTap: Boolean,
     tap: () -> Unit, open: (PlaybackKey) -> Unit
 ) = pointerInput(g) {
     coroutineScope {
@@ -218,7 +218,13 @@ private fun Modifier.galleryInput(
                 event.changes.forEach { it.consume() }
             }
             if (g.direction == 0) {
-                if (!multi && !moved && !cancelled) tap()
+                if (!multi && !moved && !cancelled) {
+                    val x = down.position.x / width
+                    val next = if (edgeTap && g.zoom == 1f && (x < .2f || x > .8f))
+                        client.state.value.adjacentVisual(id, x > .8f) else null
+                    val media = next?.attachment
+                    if (media != null) open(id.copy(message = next.id, fileId = media.fileId)) else tap()
+                }
             } else {
                 val velocity = tracker.calculateVelocity().x
                 val target = g.next?.takeIf { !cancelled && g.x * g.direction > 0 &&
@@ -341,6 +347,7 @@ internal fun PlaybackScreen(
             val frameGap = if (ratio > 0f) ((maxHeight - maxWidth / ratio) / 2).coerceAtLeast(0.dp) else 0.dp
             val frame = if (ratio > 0f && ratio.isFinite()) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
             val input = if (small || !visual) Modifier else Modifier.galleryInput(g, client, id, photo, motion,
+                context.getSharedPreferences("appearance", 0).getBoolean("edgeTap", false),
                 { toggleChrome() }) { target ->
                 placeholder = g.preview?.let { target to it }
                 open(target)

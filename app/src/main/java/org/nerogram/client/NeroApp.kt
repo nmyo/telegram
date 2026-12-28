@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class NeroApp : Application() {
-    private val network by lazy { NetworkMonitor(this) }
+    internal val network by lazy { NetworkMonitor(this) }
     internal val transfers by lazy { Transfers(this) }
     internal fun foreground() {
         network.foreground()
@@ -30,6 +30,7 @@ class NeroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         network.observe()
+        notices.observeBattery()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 if (startedActivities++ == 0) client.online(true)
@@ -247,7 +248,6 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     }
     override fun startSecret(person: Person) { actions.add { startSecret(person) } }
     override fun closeSecret(chatId: Long) { actions.add { closeSecret(chatId) } }
-    override fun openPerson(person: Person) { actions.add { openPerson(person) } }
     override fun openForward(chatId: Long, messageId: Long, userId: Long) { actions.add { openForward(chatId, messageId, userId) } }
     override fun clearHistory(chat: Chat, revoke: Boolean) { actions.add { clearHistory(chat, revoke) } }
     override fun deleteChat(chat: Chat, block: Boolean) { actions.add { deleteChat(chat, block) } }
@@ -288,6 +288,9 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun terminate(device: Device) { actions.add { terminate(device) } }
     override fun changeName(first: String, last: String) { actions.add { changeName(first, last) } }
     override fun changeUsername(name: String) { actions.add { changeUsername(name) } }
+    override fun ownStories(account: Int, archived: Boolean, from: Int, done: (org.json.JSONObject) -> Unit) {
+        actions.add { ownStories(account, archived, from, done) }
+    }
     override fun changeAvatar(path: String) { actions.add { changeAvatar(path) } }
     override fun changeBio(bio: String) { actions.add { changeBio(bio) } }
     override fun cacheLimit(gib: Int) { actions.add { cacheLimit(gib) } }

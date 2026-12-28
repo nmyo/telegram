@@ -36,22 +36,14 @@ import org.nerogram.client.ui
 
 @Composable
 internal fun SettingsSection(title: String? = null, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!title.isNullOrEmpty()) {
-            Text(
-                text = title,
-                modifier = Modifier.padding(horizontal = 6.dp),
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            if (!title.isNullOrEmpty()) Text(title, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
+                color = MaterialTheme.colorScheme.primary)
+            content()
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            content = { Column(content = { content() }) }
-        )
     }
 }
 
@@ -81,22 +73,22 @@ internal fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
             modifier = Modifier.size(20.dp),
-            tint = if (destructive) colors.error else colors.onSurfaceVariant
+            tint = colors.onSurfaceVariant
         )
         Spacer(Modifier.width(16.dp))
         Text(
             text = title,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = if (destructive) colors.error else colors.onSurface
         )
         if (value != null) {
@@ -117,9 +109,9 @@ internal fun ToggleRow(icon: Int, title: String, checked: Boolean, onCheckedChan
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -132,7 +124,7 @@ internal fun ToggleRow(icon: Int, title: String, checked: Boolean, onCheckedChan
         Text(
             text = title,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.width(8.dp))

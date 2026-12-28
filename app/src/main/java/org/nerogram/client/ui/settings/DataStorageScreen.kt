@@ -19,18 +19,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.nerogram.client.R
+import org.nerogram.client.*
 import org.nerogram.client.ui
 import org.nerogram.client.ui.theme.NeroDimens
 
 @Composable
 internal fun DataStorageRoute(
-    viewModel: DataStorageViewModel,
+    viewModel: DataStorageViewModel, client: Client, settings: AccountSettings,
     onProxySettings: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     DataStorageScreen(
-        state = state,
+        state = state, extra = { StorageOptions(client, settings) },
         onProxySettings = onProxySettings,
         onRefreshCache = viewModel::refreshCache,
         onClearCache = viewModel::clearCache,
@@ -46,14 +46,13 @@ internal fun DataStorageScreen(
     onRefreshCache: () -> Unit,
     onClearCache: () -> Unit,
     onThumbnails: (Boolean) -> Unit,
-    onCacheLimit: (Int) -> Unit
+    onCacheLimit: (Int) -> Unit, extra: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ui = { text: String -> context.ui(text) }
     val colors = MaterialTheme.colorScheme
     var showLimitDialog by remember { mutableStateOf(false) }
     var pendingLimitIndex by remember { mutableStateOf<Int?>(null) }
-    var showClearDialog by remember { mutableStateOf(false) }
 
     val limits = state.cacheLimits
     val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }
@@ -95,7 +94,7 @@ internal fun DataStorageScreen(
                     icon = R.drawable.ic_menu_delete,
                     title = ui("清理媒体缓存"),
                     destructive = true,
-                    onClick = { showClearDialog = true }
+                    onClick = onClearCache
                 )
             }
         }
@@ -109,6 +108,7 @@ internal fun DataStorageScreen(
                 )
             }
         }
+        item { extra() }
     }
 
     if (showLimitDialog) {
@@ -152,28 +152,4 @@ internal fun DataStorageScreen(
         )
     }
 
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text(ui("清理当前账号的媒体缓存？"), style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                Text(
-                    ui("仅清理 TDLib 下载缓存，不删除原文件或发送副本。"),
-                    color = colors.onSurfaceVariant
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearDialog = false
-                    onClearCache()
-                }) { Text(ui("清理")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text(ui("取消")) }
-            },
-            containerColor = colors.surface,
-            titleContentColor = colors.onSurface,
-            textContentColor = colors.onSurfaceVariant
-        )
-    }
 }

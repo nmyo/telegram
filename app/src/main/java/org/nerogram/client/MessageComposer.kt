@@ -65,6 +65,7 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
     val bot = state.bot?.takeIf { chat.kind == ChatKind.PRIVATE }
     val hasMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp)
     val ctx = LocalContext.current
+    val enter = ctx.getSharedPreferences("appearance", 0).getBoolean("enterSend", false)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val colors = MaterialTheme.colorScheme
@@ -91,7 +92,11 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
                     .onFocusChanged { if (it.isFocused && expanded) emoji() }, enabled = ready, maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                     cursorBrush = SolidColor(colors.primary),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)) { field ->
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = {
+                        if (enter && enabled && draft.value.text.isNotBlank()) send()
+                    }),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = if (enter) ImeAction.Send else ImeAction.Default)) { field ->
                     Box(Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                         if (draft.value.text.isEmpty()) Text(ctx.ui(when {
                             ready -> "写消息…"

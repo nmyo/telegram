@@ -73,15 +73,15 @@ private fun LoginFields(state: Screen, auth: Auth, client: Client) {
             lines.filter(String::isNotBlank).map(DialCountry::parse).toList().sortedBy { it.english }
         }
     }
-    val initial = remember { countries.splitPhone(state.phone, Locale.getDefault().country) }
+    val initial = remember { if (state.editingPhone) countries.splitPhone(state.phone, Locale.getDefault().country) else null }
     var preferred by remember { mutableStateOf(initial?.first?.iso ?: Locale.getDefault().country) }
-    var prefix by remember { mutableStateOf(countries.find { it.iso == preferred }?.code ?: "86") }
+    var prefix by remember { mutableStateOf(initial?.first?.code.orEmpty()) }
     val region = countries.forCode(prefix, preferred)
     var picking by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     // Keep passwords and one-time codes out of saved instance state.
-    var input by remember(code) { mutableStateOf(if (phone) initial?.second ?: state.phone else "") }
+    var input by remember(code) { mutableStateOf(initial?.second.orEmpty()) }
     val focus = remember { FocusRequester() }
     fun submit(value: String) {
         val current = client.state.value
@@ -114,7 +114,11 @@ private fun LoginFields(state: Screen, auth: Auth, client: Client) {
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (phone) OutlinedTextField(prefix, {
-            prefix = it.filter(Char::isDigit).take(4); error = null
+            val split = countries.splitPhone(it, preferred)
+            if (split != null) {
+                preferred = split.first.iso; prefix = split.first.code; input = split.second; focus.requestFocus()
+            } else prefix = it.filter { digit -> digit in '0'..'9' }.take(4)
+            error = null
         }, Modifier.width(96.dp), label = { Text(ctx.ui("区号")) }, prefix = { Text("+") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next))
         val label = when (auth) {

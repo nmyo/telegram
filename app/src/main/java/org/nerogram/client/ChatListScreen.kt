@@ -4,7 +4,6 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -95,14 +94,9 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                     }
                 }
             }
-        }, floatingActionButton = {
-            if (!search) AnimatedVisibility(!list.lastScrolledForward || !list.canScrollBackward) {
-                FloatingActionButton({ client.showPanel(Panel.CONTACTS) }) {
-                    Icon(painterResource(R.drawable.ic_menu_edit), context.ui("发起聊天"))
-                }
-            }
         }) { padding ->
-        val swipe = if (search || folders.size < 2) Modifier else Modifier.pointerInput(folders, folder) {
+        val swipeMode = context.getSharedPreferences("appearance", 0).getInt("chatSwipe", 0)
+        val swipe = if (search || swipeMode != 0 || folders.size < 2) Modifier else Modifier.pointerInput(folders, folder) {
             var distance = 0f
             detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
                 val index = folders.indexOfFirst { it.id == folder }
@@ -122,7 +116,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
         }) { current ->
             val chats = current.chats
             LazyColumn(Modifier.fillMaxSize(), state = current.scroll,
-                contentPadding = PaddingValues(bottom = if (search) 12.dp else 88.dp)) {
+                contentPadding = PaddingValues(bottom = 12.dp)) {
                 if (search) items(state.sponsoredChats, key = { "ad:${it.uniqueId}" }) { ad ->
                     ListItem(headlineContent = { Text(context.ui("赞助") + " · " + (ad.chat?.title ?: context.ui("赞助聊天"))) },
                         supportingContent = { Text(listOf(ad.sponsorInfo, ad.additionalInfo).filter(String::isNotBlank).joinToString(" · ")) },
@@ -143,7 +137,12 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                 }
                 items(chats, key = { it.id }) { chat ->
                     ChatListItem(chat, pictures, state.account, compact, state.previews, chat.isMuted(state.mutedScopes),
-                        onLongPress = { actions(chat) }, onOpen = {
+                        swipe = if (search || swipeMode != 1) Modifier else Modifier.pointerInput(chat.id, chat.pinned) {
+                            var distance = 0f
+                            detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                                if (distance < -80.dp.toPx()) client.pin(chat.id, !chat.pinned)
+                            }) { change, dx -> change.consume(); distance += dx }
+                        }, onLongPress = { actions(chat) }, onOpen = {
                             if (!search) chats.getOrNull(current.scroll.firstVisibleItemIndex)?.let {
                                 memory.listAnchor = it.id to current.scroll.firstVisibleItemScrollOffset
                             }
@@ -181,7 +180,7 @@ private fun ChatSearchField(client: Client, initial: String) {
 
 @Composable
 private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: Boolean, previews: Boolean,
-                         muted: Boolean, onLongPress: () -> Unit, onOpen: () -> Unit) {
+                         muted: Boolean, swipe: Modifier, onLongPress: () -> Unit, onOpen: () -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val unread = chat.unread > 0 || chat.markedUnread
@@ -189,7 +188,7 @@ private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: 
     val kind = when (chat.kind) { ChatKind.GROUP -> context.ui("群组"); ChatKind.CHANNEL -> context.ui("频道"); else -> "" }
     val preview = if (previews) chat.preview.ifBlank { context.ui("暂无消息") } else ""
     val detail = listOf(kind, preview).filter(String::isNotBlank).joinToString(" · ")
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+    Row(Modifier.fillMaxWidth().then(swipe).combinedClickable(onClick = onOpen, onLongClick = onLongPress)
         .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Picture(pictures, account, chat.avatar?.small ?: 0, 256, Modifier.size(if (compact) 44.dp else 54.dp)
@@ -199,7 +198,7 @@ private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (chat.kind == ChatKind.SECRET) "🔒 $name" else name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal)
-            if (detail.isNotBlank()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            if (detail.isNotBlank()) Text(detail, maxLines = if (context.getSharedPreferences("appearance", 0).getBoolean("threeLines", false)) 2 else 1, overflow = TextOverflow.Ellipsis,
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {

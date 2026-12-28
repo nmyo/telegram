@@ -39,7 +39,7 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
             val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             engine = ExoPlayer.Builder(app, renderers).build().apply {
-                setAudioAttributes(AudioAttributes.DEFAULT, true)
+                setAudioAttributes(AudioAttributes.DEFAULT, app.getSharedPreferences("appearance", 0).getBoolean("audioFocus", true))
                 setHandleAudioBecomingNoisy(true)
                 addListener(this@MediaPlayback)
             }

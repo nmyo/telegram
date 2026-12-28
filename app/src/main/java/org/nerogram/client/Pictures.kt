@@ -7,7 +7,15 @@ import android.util.LruCache
 import kotlinx.coroutines.*
 
 internal fun Context.motionEnabled() = android.animation.ValueAnimator.areAnimatorsEnabled() &&
-    !getSharedPreferences("appearance", Context.MODE_PRIVATE).getBoolean("power", false)
+    !(applicationContext as NeroApp).notices.powerSaving &&
+        getSharedPreferences("appearance", Context.MODE_PRIVATE).getBoolean("smoothMotion", true)
+
+internal fun Context.loadThumbnails(): Boolean {
+    val app = applicationContext as NeroApp
+    val prefs = getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    return !app.notices.powerSaving && prefs.getBoolean("thumbnails", true) &&
+        prefs.getBoolean("thumbs-" + app.network.route.kind, true)
+}
 
 // Avatar previews are interactive reads, not background file transfers.
 internal const val AVATAR_EDGE = 1024

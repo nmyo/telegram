@@ -98,7 +98,7 @@ internal fun MessageBubble(
             }
         }, radius, MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = (size + 5).sp,
             color = if (first.outgoing) colors.onSecondaryContainer else colors.onSurface),
-        !prefs.getBoolean("power", false) && prefs.getBoolean("thumbnails", true), state.account, kind)
+        context.loadThumbnails(), state.account, kind)
     val clear = group.size == 1 && first.bubbleContent().isBareAttachment() &&
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
     val background = when { clear -> Color.Transparent; first.outgoing -> colors.secondaryContainer; else -> colors.surface }
