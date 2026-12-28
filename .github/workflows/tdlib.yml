@@ -1,0 +1,63 @@
+name: Follow official TDLib
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  workflow_run:
+    workflows: [nerogram Android]
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  track:
+    if: github.event_name != 'workflow_run' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: follow-tdlib-main
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Check schema and advance only the official gitlink and app version
+        id: update
+        run: python3 .github/track_tdlib.py
+      # Pushes authenticated with GITHUB_TOKEN don't trigger push workflows.
+      - name: Dispatch the existing signed APK pipeline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          test "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" = "$head"
+          if [[ '${{ steps.update.outputs.changed }}' != true ]]; then
+            # Recover a missed dispatch or transient failure, not a successful build.
+            if [[ $(git log -1 --format=%s) != 'Track official TDLib '* ]]; then exit 0; fi
+            state=$(gh run list --workflow android.yml --commit "$head" --limit 1 --json status,conclusion --jq '.[0] | .conclusion // .status // "missing"')
+            case "$state" in missing|cancelled|failure|timed_out) ;; *) exit 0 ;; esac
+          fi
+          gh workflow run android.yml --ref main
+  notes:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Identify the exact core shipped in this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          gh api "$repo/releases/latest" > latest.json
+          [[ $(jq -r .target_commitish latest.json) == "$HEAD_SHA" ]] || exit 0
+          pin=$(gh api "$repo/contents/TMessagesProj/jni/td?ref=$HEAD_SHA" --jq .sha)
+          [[ $pin =~ ^[a-f0-9]{40}$ ]]
+          version=$(gh api "repos/tdlib/td/contents/CMakeLists.txt?ref=$pin" --jq '.content | @base64d' | awk '/^project\(TDLib VERSION / {print $3}')
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          url="https://github.com/tdlib/td/commit/$pin"
+          if jq -e --arg url "$url" '(.body // "") | contains($url)' latest.json; then exit 0; fi
+          jq --arg line "TDLib $version · [$pin]($url)" '{body: ($line + "\n\n" + (.body // ""))}' latest.json | gh api -X PATCH "$repo/releases/$(jq -r .id latest.json)" --input - --silent

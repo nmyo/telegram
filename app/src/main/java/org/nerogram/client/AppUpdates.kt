@@ -90,6 +90,10 @@ internal fun CheckUpdates() {
         val response = JsonClient.execute(td("getOption", "name" to "version").toString())
         response?.let { JSONObject(it).optString("value") }.orEmpty().ifBlank { "—" }
     }
+    val revision = remember {
+        val response = JsonClient.execute(td("getOption", "name" to "commit_hash").toString())
+        response?.let { JSONObject(it).optString("value") }?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+    }
     var upstream by remember { mutableStateOf<String?>(null) }
     val current = BuildConfig.VERSION_NAME
     OutlinedButton({
@@ -117,6 +121,7 @@ internal fun CheckUpdates() {
                 failed -> ctx.ui("无法从 GitHub 获取版本信息，请稍后重试或查看发布页。")
                 else -> ctx.ui("当前版本") + "：$current\nGitHub：${result?.version}"
             } + "\n\nTDLib · " + ctx.ui("当前版本") + "：$core\n" +
+                (revision?.let { "Git: $it\n" } ?: "") +
                 ctx.ui("官方最新版本") + "：" + (upstream ?: ctx.ui("获取失败")) +
                 "\n" + ctx.ui("核心随应用一起更新")) },
             confirmButton = { TextButton({
