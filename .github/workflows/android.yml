@@ -23,11 +23,35 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Identify pinned native inputs
+        id: inputs
+        run: |
+          digest=$(git rev-parse HEAD:native HEAD:TMessagesProj/jni/td HEAD:TMessagesProj/jni/third_party/boringssl HEAD:TMessagesProj/jni/prebuild/lib/arm64-v8a | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Reuse native library only for identical pinned inputs
+        id: native
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libtdjni.so
+          key: tdjni-ubuntu24-ndk27.2-v1-${{ steps.inputs.outputs.digest }}
+      - name: Cache Gradle distribution and downloaded dependencies only
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: gradle-linux-jdk17-v1-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', 'build.gradle', 'settings.gradle') }}
+          restore-keys: gradle-linux-jdk17-v1-
       - name: Prepare pinned dependencies
         run: |
-          git submodule update --init --depth 1 -- TMessagesProj/jni/td TMessagesProj/jni/third_party/boringssl
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ninja-build gperf
+          git submodule update --init --depth 1 -- TMessagesProj/jni/td
+          packages=('platforms;android-36' 'build-tools;36.0.0')
+          if [[ '${{ steps.native.outputs.cache-hit }}' != 'true' ]]; then
+            git submodule update --init --depth 1 -- TMessagesProj/jni/third_party/boringssl
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ninja-build gperf
+            packages+=('ndk;27.2.12479018')
+          fi
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
           mkdir -p "$sdk_root"
           if command -v sdkmanager >/dev/null 2>&1; then
@@ -45,22 +69,10 @@ jobs:
           fi
           # Ignore yes receiving SIGPIPE once sdkmanager finishes reading.
           (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses) >/dev/null
-          "$sdkmanager" --sdk_root="$sdk_root" 'platforms;android-36' 'build-tools;36.0.0' \
-            'ndk;27.2.12479018'
+          "$sdkmanager" --sdk_root="$sdk_root" "${packages[@]}"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
       - name: Compile Android client and test session handling without credentials
-        run: ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:processDebugResources
-      - name: Identify pinned native inputs
-        id: inputs
-        run: |
-          digest=$(git rev-parse HEAD:native HEAD:TMessagesProj/jni/td HEAD:TMessagesProj/jni/third_party/boringssl HEAD:TMessagesProj/jni/prebuild/lib/arm64-v8a | sha256sum | cut -d' ' -f1)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Reuse native library only for identical pinned inputs
-        id: native
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: app/src/main/jniLibs/arm64-v8a/libtdjni.so
-          key: tdjni-ubuntu24-ndk27.2-v1-${{ steps.inputs.outputs.digest }}
+        run: ./gradlew --daemon --max-workers=4 :app:testDebugUnitTest :app:processDebugResources
       - name: Compile TDLib JSON Java for ARM64
         if: steps.native.outputs.cache-hit != 'true'
         run: ANDROID_SDK_ROOT="$ANDROID_HOME" bash native/build.sh
@@ -69,7 +81,7 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
-          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+          ./gradlew --daemon --max-workers=4 :app:assembleDebug :app:assembleRelease
           apk=app/build/outputs/apk/debug/app-debug.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/zipalign" -c -P 16 4 "$apk"
@@ -79,11 +91,7 @@ jobs:
           sha256sum "$apk"
           stat -c '%s bytes' "$apk"
       - name: Verify shrinker and report unsigned release size
-        env:
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
-          ./gradlew --no-daemon --max-workers=2 :app:assembleRelease
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
@@ -200,8 +208,13 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c nerogram.apk.sha256
-          gh release download --pattern nerogram.apk --pattern nerogram.apk.sha256 --dir previous
-          (cd previous && sha256sum -c nerogram.apk.sha256)
+          latest=$(gh release view --json tagName --jq .tagName)
+          [[ "$latest" =~ ^nerogram-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          previous="$latest.apk"
+          # The final release with unversioned assets predates the naming change.
+          if [[ "$latest" == nerogram-v2.0.41 ]]; then previous=nerogram.apk; fi
+          gh release download "$latest" --pattern "$previous" --pattern "$previous.sha256" --dir previous
+          (cd previous && sha256sum -c "$previous.sha256")
           sudo chown "$(id -u)" /dev/kvm
           sudo chmod u+rw /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
@@ -234,7 +247,7 @@ jobs:
           adb shell getprop ro.product.cpu.abilist | grep arm64-v8a
           adb install --no-streaming nerogram.apk
           adb uninstall org.personal.telegram.web
-          adb install --no-streaming previous/nerogram.apk
+          adb install --no-streaming "previous/$previous"
           adb install --no-streaming -r nerogram.apk
 
   publish:
@@ -256,23 +269,26 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum -c nerogram.apk.sha256
-          unzip -tq nerogram.apk
-          unzip -Z1 nerogram.apk | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          apk="$TAG.apk"
+          mv nerogram.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
           repo="repos/$GH_REPO"
           refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
           if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
             echo "Tag $TAG already exists; refusing to replace it."
             exit 1
           fi
-          gh release create "$TAG" nerogram.apk nerogram.apk.sha256 --draft \
+          gh release create "$TAG" "$apk" "$apk.sha256" --draft \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes 'Android 8.0+ · ARM64 · 正式签名版。下载 nerogram.apk 安装。从 1.x 升级需重新登录，请先保存重要本地资料。未经真机覆盖安装测试。Unofficial Telegram API client, not affiliated with Telegram.'
+            --notes "Android 8.0+ · ARM64 · 正式签名版。下载 $apk 安装。从 1.x 升级需重新登录，请先保存重要本地资料。未经真机覆盖安装测试。Unofficial Telegram API client, not affiliated with Telegram."
           id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
           verify() {
             gh api "$repo/releases/$id" > release.json
             jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" --argjson draft "$1" \
               '.tag_name == $tag and .target_commitish == $sha and .draft == $draft and (.prerelease | not) and (.assets | length == 2)' release.json
-            for file in nerogram.apk nerogram.apk.sha256; do
+            for file in "$apk" "$apk.sha256"; do
               digest=$(sha256sum "$file" | cut -d' ' -f1)
               test "$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest' release.json)" = "sha256:$digest"
             done

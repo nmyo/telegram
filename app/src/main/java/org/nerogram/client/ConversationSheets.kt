@@ -359,14 +359,13 @@ internal fun PinnedBanner(
         }
         if (multiple) {
             val description = context.ui("全部置顶消息")
-            Button(onClick = {
+            FilledIconButton(onClick = {
                 showList { selected ->
                     val match = currentPins().indexOfFirst { it.id == selected.id }
                     if (match >= 0) index = match
                 }
-            }, modifier = Modifier.padding(end = 4.dp).height(32.dp).semantics { contentDescription = description },
-                contentPadding = PaddingValues(horizontal = 14.dp)) {
-                Text(context.ui("列表"), fontSize = 13.sp)
+            }) {
+                Icon(painterResource(R.drawable.ic_pin_list), contentDescription = description)
             }
         } else {
             val description = context.ui("取消置顶")
