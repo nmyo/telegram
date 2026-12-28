@@ -22,7 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.sp
 import org.nerogram.client.ui
-import org.nerogram.client.ui.theme.NeroDimens
+import androidx.compose.foundation.layout.fillMaxWidth
 
 private data class ChoiceDialog(
     val title: String,
@@ -82,12 +82,12 @@ internal fun ChatSettingsScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = NeroDimens.ScreenHorizontal, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 SettingsSection(ui("外观")) {
-                    Box(Modifier.background(chatBackdrop(backdrop)).padding(12.dp)) {
+                    Box(Modifier.fillMaxWidth().padding(12.dp).background(chatBackdrop(backdrop), MaterialTheme.shapes.medium).padding(16.dp), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
                         Text(ui("聊天预览"), Modifier.background(colors.primaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(listOf(16,8,24)[state.radius].dp)).padding(12.dp),
                             color = colors.onPrimaryContainer, fontSize = (14 + state.messageSizeIndex * 2).sp)
                     }

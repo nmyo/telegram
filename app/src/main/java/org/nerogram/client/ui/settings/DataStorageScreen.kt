@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.nerogram.client.*
 import org.nerogram.client.ui
-import org.nerogram.client.ui.theme.NeroDimens
 
 @Composable
 internal fun DataStorageRoute(
@@ -62,7 +61,7 @@ internal fun DataStorageScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background),
-        contentPadding = PaddingValues(horizontal = NeroDimens.ScreenHorizontal, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {

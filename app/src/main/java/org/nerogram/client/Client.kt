@@ -134,7 +134,7 @@ enum class SharedTab(val title: String, vararg val indices: SharedIndex) {
 
 data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long,
     val platform: String = "", val system: String = "", val version: String = "", val ip: String = "",
-    val location: String = "")
+    val location: String = "", val official: Boolean = false, val deviceType: String = "")
 data class ChatFolder(val id: Int, val title: String)
 enum class Connection(val title: String?) {
     WAITING("等待网络…"), PROXY("正在连接代理…"), CONNECTING("连接中…"), UPDATING("刷新中…"), READY(null)
@@ -229,7 +229,6 @@ interface Client {
     fun sendGif(chatId: Long, gif: SavedGif)
     fun loadStickers()
     fun sendSticker(chatId: Long, sticker: FavoriteSticker)
-    fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit)
     fun playback(key: PlaybackKey?)
     suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange?
     suspend fun resolve(account: Int, fileId: Int, priority: Int): String?

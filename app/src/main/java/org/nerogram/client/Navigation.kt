@@ -118,10 +118,11 @@ internal fun ChannelMute(client: Client, id: Long) {
     val muted = chat.isMuted(state.mutedScopes)
     val colors = MaterialTheme.colorScheme
     OutlinedButton(onClick = { client.muteChat(chat, !muted) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 54.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp).heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
         colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surfaceContainer, contentColor = colors.primary)) {
-        Icon(painterResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications), null)
+        Icon(painterResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications), null, Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text(LocalContext.current.ui(if (muted) "取消静音" else "静音"))
+        Text(LocalContext.current.ui(if (muted) "取消静音" else "静音"), style = MaterialTheme.typography.labelMedium)
     }
 }

@@ -122,15 +122,22 @@ internal fun PowerOptions(prefs: SharedPreferences, power: (Boolean) -> Unit) {
     Sections {
         SettingsSection(ctx.ui("省电模式")) {
             Column(Modifier.padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(ctx.ui("关闭"))
-                    Text(if (level in 1..99) ctx.ui("低于 %d%%").format(level) else ctx.ui(if (level == 0) "关闭" else "开启"), color = MaterialTheme.colorScheme.primary)
-                    Text(ctx.ui("开启"))
+                val colors = MaterialTheme.colorScheme
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("$level%", style = MaterialTheme.typography.displaySmall, color = colors.primary,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Surface(shape = CircleShape, color = colors.primaryContainer) {
+                        Text(if (level in 1..99) ctx.ui("低于 %d%%").format(level) else ctx.ui(if (level == 0) "关闭" else "开启"),
+                            Modifier.padding(14.dp, 7.dp), style = MaterialTheme.typography.labelLarge)
+                    }
                 }
                 Slider(level.toFloat(), { level = it.roundToInt() }, valueRange = 0f..100f, steps = 19, onValueChangeFinished = {
                     prefs.edit().putInt("powerThreshold", level).putBoolean("power", level == 100).apply()
                     power(level == 100)
                 })
+                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    listOf(0, 25, 50, 75, 100).forEach { mark -> Text("$mark%", color = if (mark == level) colors.primary else colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) }
+                }
                 Text(ctx.ui("省电时减少动画和封面加载，降低后台轮询频率。"), style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -139,11 +146,11 @@ internal fun PowerOptions(prefs: SharedPreferences, power: (Boolean) -> Unit) {
 }
 
 @Composable
-internal fun FolderOptions(client: Client, account: Int, settings: AccountSettings, folders: List<ChatFolder>, move: (ChatFolder) -> Unit) {
+internal fun FolderOptions(client: Client, account: Int, settings: AccountSettings, folders: List<ChatFolder>, move: (List<ChatFolder>) -> Unit) {
     val ctx = LocalContext.current
     val recommendations = client.settingValue(account, td("getRecommendedChatFolders"), settings.revision)?.optJSONArray("chat_folders")
     Sections {
-        Icon(painterResource(R.drawable.ic_menu_agenda), null, Modifier.size(72.dp).align(Alignment.CenterHorizontally), MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painterResource(R.drawable.ic_menu_agenda), null, Modifier.size(40.dp).align(Alignment.CenterHorizontally), MaterialTheme.colorScheme.onSurfaceVariant)
         Text(ctx.ui("按聊天类型整理消息，在聊天列表中左右滑动切换文件夹。"), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         if (recommendations != null && recommendations.length() > 0) SettingsSection(ctx.ui("推荐的文件夹")) {
             for (i in 0 until recommendations.length()) {
@@ -156,12 +163,7 @@ internal fun FolderOptions(client: Client, account: Int, settings: AccountSettin
             }
         }
         SettingsSection(ctx.ui("聊天文件夹")) {
-            folders.forEach { folder ->
-                Entry(if (folder.id == 0) ctx.ui("全部") else folder.title, icon = R.drawable.ic_menu_sort_by_size,
-                    trailing = { TextButton({ move(folder) }) { Text(ctx.ui("移动")) } }) {
-                    if (folder.id == 0) move(folder) else settings.folder(folder)
-                }
-            }
+            FolderRows(folders, move) { settings.folder(it) }
             Entry(ctx.ui("新建文件夹"), icon = R.drawable.ic_menu_add) { settings.folder(null) }
         }
     }
@@ -173,16 +175,18 @@ internal fun PrivacyOptions(client: Client, account: Int, settings: AccountSetti
     val revision = settings.revision
     val timer = client.settingValue(account, td("getDefaultMessageAutoDeleteTime"), revision)?.optInt("time", -1) ?: -1
     val blocked = client.settingValue(account, td("getBlockedMessageSenders", "block_list" to td("blockListMain"), "offset" to 0, "limit" to 100), revision)
-    val keys = client.settingValue(account, td("getLoginPasskeys"))?.optJSONArray("passkeys")
+    val keys = client.settingValue(account, td("getLoginPasskeys"), revision)?.optJSONArray("passkeys")
     val ttl = client.settingValue(account, td("getAccountTtl"), revision)?.optInt("days") ?: 0
-    val password = client.settingValue(account, td("getPasswordState"))
+    val password = client.settingValue(account, td("getPasswordState"), revision)
+    val lock = (ctx.applicationContext as NeroApp).appLock
     Sections {
         SettingsSection(ctx.ui("安全")) {
-            Entry(ctx.ui("两步验证"), password?.takeIf { it.has("has_password") }?.let { ctx.ui(if (it.optBoolean("has_password")) "已开启" else "未开启") }.orEmpty(), R.drawable.ic_lock_lock) { settings.security() }
+            Entry(ctx.ui("锁定码"), ctx.ui(if (lock.enabled) "已开启" else "未开启"), R.drawable.ic_lock_lock) { settings.lockSettings(lock) }
+            Entry(ctx.ui("两步验证"), password?.takeIf { it.has("has_password") }?.let { ctx.ui(if (it.optBoolean("has_password")) "已开启" else "未开启") } ?: "—",
+                R.drawable.ic_lock_lock, password?.has("has_password") == true) { settings.security(password?.optBoolean("has_password") == true) }
             Entry(ctx.ui("自动删除消息"), when { timer < 0 -> "—"; timer == 0 -> ctx.ui("关闭"); else -> "${timer / 86400} " + ctx.ui("天") }, R.drawable.ic_menu_recent_history, timer >= 0) { settings.autoDelete(timer) }
             Entry(ctx.ui("通行密钥"), keys?.length()?.toString() ?: "—", R.drawable.ic_lock_lock, keys != null) {
-                val names = (0 until (keys?.length() ?: 0)).map { keys?.optJSONObject(it)?.optString("name").orEmpty() }
-                settings.message("通行密钥", names.joinToString("\n").ifEmpty { ctx.ui("未设置") })
+                if (keys != null) settings.passkeys(keys)
             }
             Entry(ctx.ui("已屏蔽的用户"), blocked?.optString("total_count", "—") ?: "—", R.drawable.ic_people, blocked?.type == "messageSenders") {
                 val senders = blocked?.optJSONArray("senders")
@@ -203,10 +207,10 @@ internal fun PrivacyOptions(client: Client, account: Int, settings: AccountSetti
                     val base = (0 until list.length()).map { list.getJSONObject(it).type }.firstOrNull { it in privacyBases }
                     listOf("所有人", "我的联系人", "没有人").getOrNull(privacyBases.indexOf(base)) ?: "没有人"
                 }
-                Entry(ctx.ui(label), trailing = { Text(value?.let { ctx.ui(it) } ?: "—", color = MaterialTheme.colorScheme.primary) }) { settings.privacy(label) }
+                Entry(ctx.ui(label), trailing = { Text(value?.let { ctx.ui(it) } ?: "—", color = MaterialTheme.colorScheme.primary) }) { settings.privacy(label, rules) }
             }
         }
-        SettingsSection(ctx.ui("自动删除账号")) { Entry(ctx.ui("离线多久后自动删除账号"), if (ttl > 0) "$ttl " + ctx.ui("天") else "—") { settings.accountTtl() } }
+        SettingsSection(ctx.ui("自动删除账号")) { Entry(ctx.ui("离线多久后自动删除账号"), if (ttl > 0) "$ttl " + ctx.ui("天") else "—", enabled = ttl > 0) { settings.accountTtl(ttl) } }
         SettingsSection(ctx.ui("机器人与网站")) {
             listOf("清除付款信息" to "deleteSavedCredentials", "清除配送信息" to "deleteSavedOrderInfo").forEach { (label, method) ->
                 Entry(ctx.ui(label), danger = true) { settings.message(label, ctx.ui("此操作无法撤销。"), "确认") { settings.send(td(method)) } }

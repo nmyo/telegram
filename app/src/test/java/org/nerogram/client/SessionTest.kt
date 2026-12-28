@@ -1236,6 +1236,22 @@ class SessionTest {
         reply(load, td("addedProxies"))
     }
 
+    @Test fun passwordChangeRequiresCurrentSettingsAndCannotRemovePassword() {
+        auth("Ready")
+        val change = td("setPassword", "old_password" to "old", "new_password" to "new",
+            "new_hint" to "", "set_recovery_email_address" to false, "new_recovery_email_address" to "")
+        client.setting(1, change) { fail() }
+        client.showPanel(Panel.SETTINGS)
+        client.setting(2, change) { fail() }
+        client.setting(1, JSONObject(change.toString()).put("new_password", "")) { fail() }
+        assertFalse(wire.any { it.type == "setPassword" })
+        var saved = false
+        client.setting(1, change) { saved = it.optBoolean("has_password") }
+        assertEquals("setPassword", wire.last().type)
+        reply(wire.last(), td("passwordState", "has_password" to true))
+        assertTrue(saved)
+    }
+
     @Test fun remotePreferencesRequireCurrentAccountAndSettingsPage() {
         auth("Ready")
         val query = td("getUserPrivacySettingRules", "setting" to td("userPrivacySettingShowPhoneNumber"))
@@ -1428,6 +1444,33 @@ class SessionTest {
         client.closeSecret(1); assertEquals(11, wire.last().getInt("secret_chat_id"))
         state("Closed"); client.send("blocked")
         assertEquals("closeSecretChat", wire.last().type)
+    }
+
+    @Test fun officialSessionsFallBackToDeviceTypeAndDoNotAssumeCurrent() {
+        auth("Ready"); client.showPanel(Panel.SETTINGS); client.devices()
+        reply(wire.last(), td("sessions", "sessions" to JSONArray()
+            .put(td("session", "id" to "99", "device_type" to td("sessionDeviceTypeIphone"), "is_official_application" to true))
+            .put(td("session", "id" to "0", "device_model" to "Nerogram"))))
+        val devices = client.screen.devices!!
+        assertTrue(devices.first().current)
+        assertFalse(devices.last().current)
+        assertTrue(devices.last().official)
+        assertEquals("iPhone", devices.last().name)
+        assertEquals("Telegram", devices.last().app)
+    }
+
+    @Test fun passkeyRegistrationPreservesRawClientDataAndConvertsBinaryToTdlibBase64() {
+        val raw = """{"type":"webauthn.create", "challenge":"example"}"""
+        val data = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray())
+        val query = passkeyRegistration("""{"response":{"clientDataJSON":"$data","attestationObject":"-_8"}}""")
+        assertEquals("addLoginPasskey", query.type)
+        assertEquals(raw, query.getString("client_data"))
+        assertEquals("+/8=", query.getString("attestation_object"))
+        auth("Ready"); client.showPanel(Panel.SETTINGS)
+        client.setting(1, td("getPasskeyParameters")) {}
+        assertEquals("getPasskeyParameters", wire.last().type)
+        client.setting(1, query) {}
+        assertEquals("addLoginPasskey", wire.last().type)
     }
 
     @Test fun devicesProtectCurrentSessionAndKeep64BitIds() {

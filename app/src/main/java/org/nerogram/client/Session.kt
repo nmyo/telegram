@@ -75,13 +75,15 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
         val phoneChange = query.type in setOf("sendPhoneNumberCode", "checkPhoneNumberCode")
         if (screen.account != account || loggingOut || nextAccount != null) return
+        if (query.type == "setPassword" && (query.optString("new_password").isBlank() ||
+                query.optBoolean("set_recovery_email_address"))) return
         if (phoneChange) {
             if (screen.auth != Auth.READY || screen.panel !in setOf(Panel.PROFILE, Panel.SETTINGS) ||
                 screen.selected != null || screen.profile?.id != ownId) return
             if (query.type == "sendPhoneNumberCode" && query.optJSONObject("type")?.type != "phoneNumberCodeTypeChange") return
         } else if (!inSettings() || query.type !in setOf(
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
-                "getPasswordState", "getAccountTtl", "setAccountTtl",
+                "getPasswordState", "setPassword", "getPasskeyParameters", "addLoginPasskey", "getAccountTtl", "setAccountTtl",
                 "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder",
                 "getRecommendedChatFolders", "getNetworkStatistics", "clearAllDraftMessages", "getLoginPasskeys",
                 "getDefaultMessageAutoDeleteTime", "setDefaultMessageAutoDeleteTime", "getBlockedMessageSenders",
@@ -106,11 +108,24 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             val devices = items?.let { list -> (0 until list.length()).mapNotNull { index ->
                 val item = list.optJSONObject(index) ?: return@mapNotNull null
                 val id = item.optString("id").toLongOrNull() ?: return@mapNotNull null
-                Device(id, item.optString("device_model"), item.optString("application_name"),
-                    item.optBoolean("is_current", true), item.optLong("last_active_date"),
+                val kind = (item.optJSONObject("device_type") ?: item.optJSONObject("type"))
+                    ?.type.orEmpty().removePrefix("sessionDeviceType").removePrefix("sessionType")
+                val deviceType = when (kind) {
+                    "Iphone" -> "iPhone"
+                    "Ipad" -> "iPad"
+                    "Unknown", "Device" -> ""
+                    else -> kind
+                }
+                val official = item.optBoolean("is_official_application")
+                val app = item.optString("application_name").ifBlank { if (official) "Telegram" else "" }
+                val model = item.optString("device_model").ifBlank {
+                    deviceType.ifBlank { item.optString("platform").ifBlank { app } }
+                }
+                Device(id, model, app,
+                    item.optBoolean("is_current", id == 0L), item.optLong("last_active_date"),
                     item.optString("platform"), item.optString("system_version"),
                     item.optString("application_version"), item.optString("ip_address"),
-                    item.optString("location"))
+                    item.optString("location"), official, deviceType)
             }.sortedWith(compareByDescending<Device> { it.current }.thenByDescending { it.active }) }
             screen = screen.copy(devices = devices, loadingDevices = false, error = result.errorMessage())
         }
@@ -1593,15 +1608,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit) {
-        val media = screen.playableMedia(key.account, key.chat, key.message)
-        if (screen.activePlayback != key || media?.kind != MediaKind.AUDIO || media.fileId != key.fileId ||
-            screen.audioQueue(key).none { it.id == key.message }) return done(false)
-        val audio = td("inputAudio", "audio" to td("inputFileId", "id" to media.fileId),
-            "duration" to media.duration, "title" to media.name.substringAfter(" — "),
-            "performer" to media.name.substringBefore(" — ", ""))
-        request(td("addProfileAudio", "audio" to audio)) { done(it.type == "ok") }
-    }
+
 
     // Only the current chat or the previously validated queue may supply a track.
     fun playback(key: PlaybackKey?) {

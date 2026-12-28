@@ -166,6 +166,11 @@ class PlaybackActivity : ComponentActivity() {
         readIntent(intent)
         setContent {
             NeroTheme {
+                val lock = (application as NeroApp).appLock
+                if (lock.locked) {
+                    LockPrompt(lock)
+                    return@NeroTheme
+                }
                 BackHandler { leavePlayer() }
                 val target = current
                 if (started && target != null) key(revision) {

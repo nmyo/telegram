@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.nerogram.client.ui.settings.SettingsSection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.nerogram.client.ui.contacts.contactInitial
 
@@ -95,9 +97,9 @@ internal fun Entry(title: String, detail: String = "", icon: Int? = null, enable
                   danger: Boolean = false, trailing: (@Composable () -> Unit)? = null, click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val color = when { !enabled -> colors.onSurface.copy(alpha = 0.38f); danger -> colors.error; else -> colors.onSurface }
-    ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainer), headlineContent = { Text(title, color = color, style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = if (detail.isBlank()) null else {{ Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis) }},
-        leadingContent = icon?.let { { Icon(painterResource(it), null, Modifier.size(24.dp), tint = colors.onSurfaceVariant) } },
+    ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainer), headlineContent = { Text(title, color = color, style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp) },
+        supportingContent = if (detail.isBlank()) null else {{ Text(detail, fontSize = 13.sp, color = colors.onSurfaceVariant) }},
+        leadingContent = icon?.let { { Icon(painterResource(it), null, Modifier.size(36.dp).background(if (danger) colors.errorContainer else colors.surfaceContainerHighest, CircleShape).padding(7.dp), tint = if (danger) colors.onErrorContainer else colors.onSurfaceVariant) } },
         trailingContent = trailing, modifier = Modifier.clickable(enabled = enabled, onClick = click))
 }
 
@@ -116,7 +118,7 @@ internal fun Preference(prefs: SharedPreferences, key: String, title: String, de
 internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, prefs: SharedPreferences,
     accounts: List<AccountInfo>, folderList: List<ChatFolder>, settings: AccountSettings,
     back: () -> Unit, open: (String) -> Unit, photo: () -> Unit, username: () -> Unit,
-    switch: (Int, String) -> Unit, logout: () -> Unit, move: (ChatFolder) -> Unit, terminate: (Device) -> Unit,
+    switch: (Int, String) -> Unit, logout: () -> Unit, move: (List<ChatFolder>) -> Unit, terminate: (Device) -> Unit,
     power: (Boolean) -> Unit, recreate: () -> Unit, chat: @Composable () -> Unit, storage: @Composable () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
@@ -125,7 +127,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
     val holder = rememberSaveableStateHolder()
     val section = page ?: "设置"
     Scaffold(contentWindowInsets = WindowInsets(0,0,0,0), topBar = {
-        if (page != null) CenterAlignedTopAppBar(title = { Text(ctx.ui(section)) }, navigationIcon = {
+        if (page != null) TopAppBar(title = { Text(ctx.ui(section), style = MaterialTheme.typography.titleLarge) }, navigationIcon = {
             IconButton(back) { Icon(painterResource(R.drawable.ic_menu_revert), ctx.ui("返回")) }
         }, windowInsets = WindowInsets(0,0,0,0))
     }) { padding ->
@@ -140,11 +142,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                     "通知" -> NotificationOptions(client, state.account, settings, prefs)
                     "隐私与安全" -> PrivacyOptions(client, state.account, settings, open)
                     "聊天文件夹" -> FolderOptions(client, state.account, settings, folderList, move)
-                    else -> LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        fun heading(label: String) = item {
-                            Text(ctx.ui(label), color = colors.primary, style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(16.dp, 12.dp))
-                        }
+                    else -> LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         when (section) {
                             "账号" -> {
                                 val me = state.profile
@@ -153,8 +151,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                 val title = me?.name?.ifBlank { ctx.ui("未设置姓名") } ?: current?.title ?: ctx.ui("正在获取个人资料…")
                                 val handle = me?.username?.takeIf(String::isNotBlank)?.let { "@" + it.removePrefix("@") }
                                 item { AccountEditor(state, client) }
-                                heading("个人信息")
-                                item {
+                                item { SettingsSection(ctx.ui("个人信息")) {
                                     current?.phone?.takeIf { it.isNotBlank() }?.let { number ->
                                         ProfilePhone(client, state.account, number, editable)
                                     }
@@ -163,8 +160,8 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                     Entry(ctx.ui("添加生日"), icon = R.drawable.ic_menu_day, enabled = editable) { settings.birthday() }
                                     Entry(ctx.ui("生日可见范围")) { settings.privacy("生日") }
                                     Entry(ctx.ui("个人频道"), icon = R.drawable.ic_notifications, enabled = editable) { settings.channels() }
-                                }
-                                item {
+                                } }
+                                item { SettingsSection {
                                     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
                                     Entry(ctx.ui("切换或添加账号"), icon = R.drawable.ic_menu_myplaces,
                                         trailing = { Text(ctx.ui(if (expanded) "收起" else "展开")) }) { expanded = !expanded }
@@ -186,16 +183,15 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                             Entry(ctx.ui("＋ 添加账号")) { switch(slot, ctx.ui("添加账号？")) }
                                         }
                                     }
-                                }
-                                heading("账号")
-                                item { Entry(ctx.ui("注销"), icon = R.drawable.ic_lock_power_off, danger = true, click = logout) }
+                                } }
+                                item { SettingsSection { Entry(ctx.ui("注销"), icon = R.drawable.ic_lock_power_off, danger = true, click = logout) } }
                             }
-                            "语言" -> itemsIndexed(listOf("简体中文", "English", ctx.ui("跟随系统"))) { index, language ->
+                            "语言" -> item { SettingsSection { listOf("简体中文", "English", ctx.ui("跟随系统")).forEachIndexed { index, language ->
                                 val selected = prefs.getInt("language", 0) == index
                                 Entry(language, trailing = { RadioButton(selected, null) }) {
                                     if (!selected) { prefs.edit().putInt("language", index).apply(); recreate() }
                                 }
-                            }
+                            } } }
                             "设备" -> {
                                 item { DeviceIntro(settings, client) }
                                 item {
@@ -205,12 +201,14 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                         state.devices.isNullOrEmpty() -> ctx.ui("暂无设备信息")
                                         else -> ctx.ui("%d 台").format(state.devices.orEmpty().size)
                                     }
-                                    Entry(ctx.ui("刷新"), status, R.drawable.ic_popup_sync, !state.loadingDevices) { client.devices() }
+                                    SettingsSection { Entry(ctx.ui("刷新"), status, R.drawable.ic_popup_sync, !state.loadingDevices) { client.devices() } }
                                 }
                                 items(state.devices.orEmpty()) { d ->
                                     org.nerogram.client.ui.settings.SettingsSection(ctx.ui(if (d.current) "此设备" else "其他登录设备")) {
                                     ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainer), leadingContent = { Icon(painterResource(R.drawable.ic_menu_manage), null, Modifier.size(42.dp).background(colors.surfaceContainerHighest, CircleShape).padding(10.dp), colors.onSurfaceVariant) }, headlineContent = { Text(d.name.ifBlank { ctx.ui("未知设备") }) }, supportingContent = {
                                         Column {
+                                            if (d.official) Text(ctx.ui("Telegram 官方客户端"), color = colors.primary)
+                                            if (d.deviceType.isNotBlank() && d.deviceType != d.name && d.deviceType != d.platform) Text(d.deviceType)
                                             listOf(d.app to d.version, d.platform to d.system, d.ip to d.location).forEach { (a,b) ->
                                                 val line = listOf(a,b).filter(String::isNotBlank).joinToString(" · ")
                                                 if (line.isNotBlank()) Text(line)

@@ -123,6 +123,16 @@ class MainActivity : ComponentActivity() {
             SideEffect { hideKeyboard = { keyboard?.hide() } }
             NeroTheme(darkTheme = dark, palette = appearance.getInt("palette", 0)) {
                 Surface(Modifier.fillMaxSize()) {
+                    val lock = (application as NeroApp).appLock
+                    val secure = lock.enabled || rendered?.selected?.kind == ChatKind.SECRET
+                    SideEffect {
+                        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                    if (lock.locked) {
+                        LockPrompt(lock)
+                        return@Surface
+                    }
                     val current = page
                     val state = rendered
                     val notices = remember { SnackbarHostState() }
@@ -249,8 +259,6 @@ class MainActivity : ComponentActivity() {
             if (key.panel != Panel.SETTINGS) { memory.settingsTitle = null; memory.fromProfile = false }
             settingsPath = memory.settingsTitle
             page = key
-            if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         flushSave(s)
     }
@@ -348,7 +356,7 @@ class MainActivity : ComponentActivity() {
             photo = { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }, username = { editUsername(state) },
             switch = ::switch, logout = {
                 confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
-            }, move = ::moveFolder, terminate = { device ->
+            }, move = { moved -> saveFolders(account, Panel.SETTINGS, folders, moved) }, terminate = { device ->
                 confirm(ui("退出 %s？").format(device.name.ifBlank { ui("未知设备") }),
                     ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
             }, power = { (application as NeroApp).notices.refreshPower() }, recreate = ::recreate,
@@ -358,22 +366,12 @@ class MainActivity : ComponentActivity() {
 
     private fun Screen.orderedFolders() = folders.inLocalOrder(accountPrefs.getString("folderOrder-$account", null))
 
-    private fun moveFolder(item: ChatFolder) {
-        val before = client.state.value
-        val ordered = before.orderedFolders()
-        if (item !in ordered) return
-        val names = ordered.mapIndexed { i, f ->
-            "${i + 1}. " + if (f.id == 0) ui("全部") else f.title
-        }.toTypedArray()
-        actionSheet(ui("移动到位置"), names.toList()) { target ->
-                val now = client.state.value
-                if (now.account == before.account && now.folders == before.folders && now.selected == null) {
-                    val moved = ordered.toMutableList()
-                    moved.remove(item)
-                    moved.add(target, item)
-                    accountPrefs.edit().putString("folderOrder-${now.account}", moved.joinToString(",") { it.id.toString() }).apply()
-                    folderRevision++
-                }
+    private fun saveFolders(account: Int, panel: Panel, original: List<ChatFolder>, moved: List<ChatFolder>) {
+        val now = client.state.value
+        if (now.account == account && now.panel == panel && now.selected == null && now.orderedFolders() == original &&
+            original.size == moved.size && original.toSet() == moved.toSet() && original != moved) {
+            accountPrefs.edit().putString("folderOrder-$account", moved.joinToString(",") { it.id.toString() }).apply()
+            folderRevision++
         }
     }
 
@@ -381,13 +379,7 @@ class MainActivity : ComponentActivity() {
     private fun Chats(state: Screen, searching: Boolean) {
         val folders = remember(state.folders, folderRevision) { state.orderedFolders() }
         ChatListScreen(client, pictures, memory, state.query.takeIf { searching }, compact, folders, motionEnabled(),
-            onFolderOrder = { account, original, moved ->
-                val now = client.state.value
-                if (now.account == account && now.panel == Panel.CHATS && now.selected == null && now.orderedFolders() == original) {
-                    accountPrefs.edit().putString("folderOrder-$account", moved.joinToString(",") { it.id.toString() }).apply()
-                    folderRevision++
-                }
-            }, actions = ::chatActions, report = { bot.reportAdFlow(1, 0, 0, it) })
+            onFolderOrder = { account, original, moved -> saveFolders(account, Panel.CHATS, original, moved) }, actions = ::chatActions, report = { bot.reportAdFlow(1, 0, 0, it) })
     }
 
     private fun chatActions(chat: Chat) {

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class NeroApp : Application() {
+    internal val appLock by lazy { AppLock(this) }
     internal val network by lazy { NetworkMonitor(this) }
     internal val transfers by lazy { Transfers(this) }
     internal fun foreground() {
@@ -36,7 +37,10 @@ class NeroApp : Application() {
                 if (startedActivities++ == 0) client.online(true)
             }
             override fun onActivityStopped(activity: Activity) {
-                if (startedActivities > 0 && --startedActivities == 0) client.online(false)
+                if (startedActivities > 0 && --startedActivities == 0) {
+                    if (!activity.isChangingConfigurations) appLock.background()
+                    client.online(false)
+                }
             }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
             override fun onActivityResumed(activity: Activity) {}
@@ -62,7 +66,7 @@ class NeroApp : Application() {
                 "use_message_database" to true, "use_secret_chats" to true,
                 "api_id" to BuildConfig.API_ID, "api_hash" to BuildConfig.API_HASH,
                 "system_language_code" to Locale.getDefault().language.ifBlank { "en" },
-                "device_model" to Build.MODEL, "system_version" to Build.VERSION.RELEASE,
+                "device_model" to "Nerogram", "system_version" to Build.VERSION.RELEASE,
                 "application_version" to BuildConfig.VERSION_NAME)
         }
     }
@@ -238,7 +242,6 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun sendGif(chatId: Long, gif: SavedGif) { actions.add { sendGif(chatId, gif) } }
     override fun loadStickers() { actions.add { loadStickers() } }
     override fun sendSticker(chatId: Long, sticker: FavoriteSticker) { actions.add { sendSticker(chatId, sticker) } }
-    override fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit) { actions.add { profileAudio(key, done) } }
     override fun playback(key: PlaybackKey?) { actions.add { playback(key) } }
     override suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange? {
         val pending = kotlinx.coroutines.CompletableDeferred<MediaRange?>()

@@ -15,8 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -94,54 +92,55 @@ internal class AccountSettings(private val host: Activity, private val client: C
     fun privacyType(label: String) = td("userPrivacySetting" + privacy.getValue(label))
     var revision by mutableIntStateOf(0)
         private set
-    fun privacy(title: String) {
-        val name = privacy.getValue(title)
-        val setting = td("userPrivacySetting$name")
+    fun privacy(title: String, cached: JSONArray? = null) {
+        val setting = privacyType(title)
+        val options = if (privacy.getValue(title) == "AllowFindingByPhoneNumber") privacyBases.take(2) else privacyBases
+        val labels = listOf("所有人", "我的联系人", "没有人").take(options.size)
         show { dismiss ->
-            var status by remember(setting) { mutableStateOf(host.ui("正在获取设置…")) }
-            SettingsDialog(title, dismiss) { Text(status) }
-            LaunchedEffect(setting) {
-                val reply = CompletableDeferred<JSONObject>()
-                client.setting(account, td("getUserPrivacySettingRules", "setting" to setting)) { reply.complete(it) }
-                val current = withTimeoutOrNull(12000) { reply.await() } ?: run {
-                    status = host.ui("获取超时，请检查网络后重试")
-                    reply.await()
+            var retry by remember { mutableIntStateOf(0) }
+            val response = if (cached == null) key(retry) {
+                client.settingValue(account, td("getUserPrivacySettingRules", "setting" to setting))
+            } else null
+            val rules = cached ?: response?.optJSONArray("rules")
+            val base = rules?.let { list -> (0 until list.length()).map { list.getJSONObject(it).type }.firstOrNull { it in privacyBases } }
+            val initial = options.indexOf(base ?: privacyBases.last())
+            var selected by remember(rules) { mutableIntStateOf(initial) }
+            SettingsDialog(title, dismiss, if (rules != null && selected != initial) "保存" else null, {
+                if (rules != null && selected in options.indices) {
+                    send(td("setUserPrivacySettingRules", "setting" to setting,
+                        "rules" to td("userPrivacySettingRules", "rules" to rules.withPrivacyBase(options[selected]))))
+                    dismiss()
                 }
-                if (host.isFinishing || host.isDestroyed || client.state.value.account != account) return@LaunchedEffect
-                val rules = current.optJSONArray("rules")
-                if (rules == null) {
-                    status = current.optString("message", host.ui("获取失败，请重试"))
-                    return@LaunchedEffect
-                }
-                val options = if (name == "AllowFindingByPhoneNumber") privacyBases.take(2) else privacyBases
-                val labels = listOf("所有人", "我的联系人", "没有人").take(options.size)
-                val types = (0 until rules.length()).map { rules.getJSONObject(it).type }
-                val selected = options.indexOf(types.firstOrNull { it in privacyBases } ?: privacyBases.last())
-                dismiss()
-                pick(title, labels, selected) { index ->
-                    if (index != selected) {
-                        val updated = rules.withPrivacyBase(options[index])
-                        val note = if (updated.length() > 1) "\n" + host.ui("保留已有例外规则") else ""
-                        message(title, host.ui(labels[index]) + note, "保存") {
-                            send(td("setUserPrivacySettingRules", "setting" to setting,
-                                "rules" to td("userPrivacySettingRules", "rules" to updated)))
+            }) {
+                if (rules == null && response != null) TextButton({ retry++ }) { Text(host.ui("请重试")) }
+                else if (rules == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else {
+                    Column(Modifier.selectableGroup()) {
+                        labels.forEachIndexed { i, label ->
+                            Row(Modifier.fillMaxWidth().selectable(i == selected, role = Role.RadioButton,
+                                onClick = { selected = i }).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(i == selected, null, Modifier.padding(end = 16.dp))
+                                Text(host.ui(label))
+                            }
                         }
                     }
+                    if (rules.length() > 1) Text(host.ui("保留已有例外规则"))
                 }
             }
         }
     }
-    fun security() = send(td("getPasswordState")) { state ->
-        message("两步验证", host.ui(if (state.optBoolean("has_password")) "已开启" else "未开启"))
+    fun lockSettings(lock: AppLock) = show { dismiss -> LockPrompt(lock, dismiss) }
+    fun security(enabled: Boolean) = show { dismiss ->
+        PasswordEditor(client, account, enabled, dismiss) { revision++; dismiss() }
     }
-    fun accountTtl() = send(td("getAccountTtl")) { state ->
+    fun passkeys(keys: JSONArray) = show { dismiss ->
+        PasskeyEditor(host, client, account, keys, dismiss) { revision++; dismiss() }
+    }
+    fun accountTtl(currentDays: Int) {
         val days = listOf(30, 90, 180, 365, 730)
         val labels = days.map { "$it " + host.ui("天") }
         val title = "离线多久后自动删除账号"
-        pick(title, labels, days.indexOf(state.optInt("days"))) { index ->
-            message(title, labels[index], "保存") {
-                send(td("setAccountTtl", "ttl" to td("accountTtl", "days" to days[index])))
-            }
+        durationDialog(title, labels, days.indexOf(currentDays)) { index ->
+            send(td("setAccountTtl", "ttl" to td("accountTtl", "days" to days[index])))
         }
     }
     fun notificationDuration(title: String, scope: JSONObject, current: JSONObject) {
@@ -155,13 +154,28 @@ internal class AccountSettings(private val host: Activity, private val client: C
         }
         send(td("setScopeNotificationSettings", "scope" to scope, "notification_settings" to updated))
     }
+    private fun durationDialog(title: String, labels: List<String>, current: Int, note: String? = null, save: (Int) -> Unit) {
+        show { dismiss ->
+            var selected by remember { mutableIntStateOf(current) }
+            SettingsDialog(title, dismiss, if (selected != current) "保存" else null, { save(selected); dismiss() }) {
+                note?.let { Text(host.ui(it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column(Modifier.selectableGroup()) {
+                    labels.forEachIndexed { index, label ->
+                        Row(Modifier.fillMaxWidth().selectable(selected == index, role = Role.RadioButton,
+                            onClick = { selected = index }).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected == index, null, Modifier.padding(end = 16.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            }
+        }
+    }
     fun autoDelete(seconds: Int) {
         val days = listOf(0, 1, 7, 30, 90, 180, 365)
         val labels = days.map { if (it == 0) host.ui("关闭") else "$it " + host.ui("天") }
-        pick("自动删除消息", labels, days.indexOf(seconds / 86400)) { i ->
-            message("自动删除消息", host.ui("仅对新聊天生效") + " · " + labels[i], "保存") {
-                send(td("setDefaultMessageAutoDeleteTime", "message_auto_delete_time" to td("messageAutoDeleteTime", "time" to days[i] * 86400)))
-            }
+        durationDialog("自动删除消息", labels, days.indexOf(seconds / 86400), "仅对新聊天生效") { i ->
+            send(td("setDefaultMessageAutoDeleteTime", "message_auto_delete_time" to td("messageAutoDeleteTime", "time" to days[i] * 86400)))
         }
     }
     fun birthday() {

@@ -1,6 +1,10 @@
 package org.nerogram.client.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -36,11 +41,11 @@ import org.nerogram.client.ui
 
 @Composable
 internal fun SettingsSection(title: String? = null, content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(vertical = 4.dp)) {
-            if (!title.isNullOrEmpty()) Text(title, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            if (!title.isNullOrEmpty()) Text(title, Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.primary)
             content()
         }
@@ -50,7 +55,7 @@ internal fun SettingsSection(title: String? = null, content: @Composable () -> U
 @Composable
 internal fun SettingsDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 52.dp),
+        modifier = Modifier.padding(start = 68.dp),
         thickness = 1.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     )
@@ -81,8 +86,8 @@ internal fun SettingsRow(
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = colors.onSurfaceVariant
+            modifier = Modifier.size(36.dp).background(if (destructive) colors.errorContainer else colors.surfaceContainerHighest, CircleShape).padding(7.dp),
+            tint = if (destructive) colors.onErrorContainer else colors.onSurfaceVariant
         )
         Spacer(Modifier.width(16.dp))
         Text(
@@ -95,6 +100,7 @@ internal fun SettingsRow(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = value,
+                modifier = Modifier.widthIn(max = 136.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
@@ -117,7 +123,7 @@ internal fun ToggleRow(icon: Int, title: String, checked: Boolean, onCheckedChan
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(7.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.width(16.dp))

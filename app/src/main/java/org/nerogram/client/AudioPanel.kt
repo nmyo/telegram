@@ -1,6 +1,5 @@
 package org.nerogram.client
 
-import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,9 +18,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun AudioButton(playing: Boolean, click: () -> Unit) {
@@ -102,7 +98,6 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val index = queue.indexOfFirst { it.id == id.message }
     var menu by remember(id) { mutableStateOf(false) }
     val wrap = playback.loop == Player.REPEAT_MODE_ALL
@@ -167,22 +162,6 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
                             Icon(painterResource(R.drawable.ic_audio_next), ctx.ui("下一曲"), Modifier.size(32.dp))
                         }
                         if (a.kind == MediaKind.AUDIO) TextButton(playback::cycleSpeed) { Text("${playback.speed}×") }
-                    }
-                    if (a.kind == MediaKind.AUDIO && index >= 0) key(id) {
-                        var busy by remember { mutableStateOf(false) }
-                        var added by remember { mutableStateOf(false) }
-                        Button({
-                            busy = true
-                            scope.launch {
-                                val reply = CompletableDeferred<Boolean>()
-                                client.profileAudio(id) { reply.complete(it) }
-                                added = withTimeoutOrNull(15000) { reply.await() } == true
-                                busy = false
-                                if (!added) Toast.makeText(ctx, ctx.ui("请重试"), Toast.LENGTH_SHORT).show()
-                            }
-                        }, Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = !busy && !added) {
-                            Text(ctx.ui(if (added) "已添加到个人资料页" else "添加到个人资料页"))
-                        }
                     }
                 }
             }
