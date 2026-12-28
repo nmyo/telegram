@@ -98,7 +98,7 @@ internal fun DataStorageScreen(
             }
         }
         item {
-            SettingsSection(ui("自动下载媒体")) {
+            SettingsSection(ui("媒体预览")) {
                 ToggleRow(
                     icon = R.drawable.ic_menu_gallery,
                     title = ui("自动加载图片和视频封面"),

@@ -36,7 +36,7 @@ internal class NeroChatSettingsRepository(context: Context, private val client: 
 
     override fun load() = ChatSettingsState(
         theme = appearance.getInt("theme", 0).coerceIn(0, 2),
-        messageSizeIndex = appearance.getInt("size", 1).coerceIn(0, 4),
+        messageSizeIndex = appearance.getInt("size", 0).coerceIn(0, 4),
         palette = appearance.getInt("palette", 0).coerceIn(0, 2),
         dynamicColors = appearance.getBoolean("dynamicColors", true),
         radius = appearance.getInt("radius", 0).coerceIn(0, 2),

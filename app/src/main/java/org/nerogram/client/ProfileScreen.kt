@@ -269,18 +269,8 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
             return@LaunchedEffect
         }
         if (chat.kind == ChatKind.SECRET) return@LaunchedEffect
-        // All tabs share the same per-index requests, including documents sent without compression.
-        for (index in SharedIndex.entries) launch {
-            val seen = mutableSetOf<Long>()
-            var cursor = 0L
-            do {
-                val page = kotlinx.coroutines.CompletableDeferred<Long>()
-                client.sharedPage(account, conversation, chat.id, index, cursor) { rows, next ->
-                    page.complete(if (rows.isEmpty() && next > 0) 0L else next)
-                }
-                cursor = kotlinx.coroutines.withTimeoutOrNull(15000) { page.await() } ?: -1L
-            } while (cursor > 0 && seen.add(cursor))
-            loaded[index] = cursor >= 0
+        for (index in SharedIndex.entries) {
+            client.loadShared(account, conversation, chat.id, index) { ok -> scope.launch { loaded[index] = ok } }
         }
     }
     val loading = if (tag != null) tagRows == null else chat.kind != ChatKind.SECRET && tab.indices.any { it !in loaded }
@@ -316,7 +306,12 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                 if (!search) item(span = full) {
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Identity(pictures, account, peer?.avatar ?: chat.avatar, peer?.name?.ifBlank { chat.title } ?: chat.title,
-                            context.ui(kind) + if (info.count > 0) " · ${info.count} ${context.ui(members)}" else "")
+                            context.ui(kind) + when {
+                                state.memberCount > 0 -> " · ${state.memberCount} ${context.ui(members)}"
+                                info.count > 0 -> " · ${info.count} ${context.ui(members)}"
+                                else -> ""
+                            } + if (chat.kind == ChatKind.GROUP && state.onlineCount > 0)
+                                " · ${state.onlineCount} ${context.ui("在线")}" else "")
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Shortcut("消息", R.drawable.ic_chats, click = close)
                             Shortcut(if (muted) "取消静音" else "静音",

@@ -97,24 +97,35 @@ internal fun DeviceIntro(settings: AccountSettings, client: Client) {
 @Composable
 internal fun StorageOptions(client: Client, settings: AccountSettings) {
     val ctx = LocalContext.current
-    val prefs = ctx.getSharedPreferences("appearance", 0)
-    val entries = client.settingValue(client.state.value.account, td("getNetworkStatistics", "only_current" to false))?.optJSONArray("entries")
-    SettingsSection(ctx.ui("按网络加载封面")) {
-        for ((route, label) in listOf("Mobile" to "移动网络", "WiFi" to "Wi-Fi", "MobileRoaming" to "漫游")) {
-            Preference(prefs, "thumbs-$route", label, true)
+    val stats = client.settingValue(client.state.value.account, td("getNetworkStatistics", "only_current" to false))
+    val entries = stats?.optJSONArray("entries")
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DownloadOptions(client)
+        SettingsSection(ctx.ui("流量用量")) {
+            for ((field, label) in listOf("sent_bytes" to "已发送", "received_bytes" to "已接收")) {
+                val bytes = entries?.let { list -> (0 until list.length()).sumOf { list.getJSONObject(it).optLong(field) } }
+                if (field == "received_bytes") HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ctx.ui(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    val value = if (bytes == null) (if (stats == null) "…" else ctx.ui("加载失败")) else {
+                        var n = bytes.toDouble()
+                        var unit = 0
+                        while (n >= 1000 && unit < 4) { n /= 1000; unit++ }
+                        "%.2f %s".format(n, listOf("B", "KB", "MB", "GB", "TB")[unit])
+                    }
+                    Text(value, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
+                }
+            }
         }
-    }
-    SettingsSection(ctx.ui("流量用量")) {
-        for ((field, label) in listOf("sent_bytes" to "已发送", "received_bytes" to "已接收")) {
-            val bytes = entries?.let { list -> (0 until list.length()).sumOf { list.getJSONObject(it).optLong(field) } }
-            ListItem(headlineContent = { Text(ctx.ui(label)) }, trailingContent = { Text(bytes?.let { android.text.format.Formatter.formatFileSize(ctx, it) } ?: "—") })
-        }
-        Entry(ctx.ui("删除所有云端草稿"), danger = true) {
-            settings.message("删除所有云端草稿", ctx.ui("此操作无法撤销。"), "确认") { settings.send(td("clearAllDraftMessages", "exclude_secret_chats" to true)) }
+        SettingsSection {
+            Entry(ctx.ui("删除所有云端草稿"), danger = true) {
+                settings.message("删除所有云端草稿", ctx.ui("此操作无法撤销。"), "确认") { settings.send(td("clearAllDraftMessages", "exclude_secret_chats" to true)) }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PowerOptions(prefs: SharedPreferences, power: (Boolean) -> Unit) {
     val ctx = LocalContext.current
@@ -131,7 +142,9 @@ internal fun PowerOptions(prefs: SharedPreferences, power: (Boolean) -> Unit) {
                             Modifier.padding(14.dp, 7.dp), style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                Slider(level.toFloat(), { level = it.roundToInt() }, valueRange = 0f..100f, steps = 19, onValueChangeFinished = {
+                Slider(level.toFloat(), { level = it.roundToInt() }, valueRange = 0f..100f, steps = 19,
+                    thumb = { Box(Modifier.size(21.dp).background(colors.primary, CircleShape)) },
+                    onValueChangeFinished = {
                     prefs.edit().putInt("powerThreshold", level).putBoolean("power", level == 100).apply()
                     power(level == 100)
                 })

@@ -16,6 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 
@@ -34,9 +35,9 @@ private fun Track(a: Attachment, modifier: Modifier, selected: Boolean = false) 
     val subtitle = listOf(a.name.substringBefore(" — ", ""), if (a.duration > 0) playbackClock(a.duration * 1000L) else "")
         .filter { it.isNotBlank() }.joinToString(" · ")
     Column(modifier) {
-        Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-        if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+        if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -67,6 +68,7 @@ internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int, on
     var expanded by remember(account) { mutableStateOf(false) }
     if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetGesturesEnabled = false, dragHandle = null,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.78f)) {
             AudioPanel(client, playback, { expanded = false }, onJump)
@@ -77,12 +79,11 @@ internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int, on
         Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }, onClick = {
             if (id.valid(client.state.value)) expanded = true
         }).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Track(a, Modifier.weight(1f).padding(start = 10.dp))
             IconButton(playback::toggle) {
                 Icon(painterResource(if (playback.playing) R.drawable.ic_media_pause else R.drawable.ic_media_play),
                     ctx.ui(if (playback.playing) "暂停" else "播放"), Modifier.size(32.dp), MaterialTheme.colorScheme.primary)
             }
-            Track(a, Modifier.weight(1f))
-            TextButton(playback::cycleSpeed) { Text("${playback.speed}×") }
             IconButton(playback::close) { Icon(painterResource(R.drawable.ic_audio_close), ctx.ui("关闭")) }
         }
     }
@@ -101,13 +102,12 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
     val index = queue.indexOfFirst { it.id == id.message }
     var menu by remember(id) { mutableStateOf(false) }
     val wrap = playback.loop == Player.REPEAT_MODE_ALL
-    LaunchedEffect(index) { if (index >= 0) list.scrollToItem(index) }
+    LaunchedEffect(id) { if (index >= 0) list.scrollToItem(index) }
     Surface(Modifier.fillMaxSize(), color = colors.surfaceContainerLow) {
         Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(back) { Icon(painterResource(R.drawable.ic_arrow_down), ctx.ui("收起")) }
                 Text(ctx.ui(if (a.kind == MediaKind.AUDIO) "音频" else "语音"), Modifier.weight(1f))
-                TextButton(playback::cycleSpeed) { Text("${playback.speed}×") }
                 IconButton(playback::close) { Icon(painterResource(R.drawable.ic_audio_close), ctx.ui("关闭")) }
             }
             BoxWithConstraints(Modifier.weight(1f)) {
@@ -161,7 +161,6 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
                         IconButton({ playback.step(1) }, enabled = index >= 0 && (index < queue.lastIndex || wrap)) {
                             Icon(painterResource(R.drawable.ic_audio_next), ctx.ui("下一曲"), Modifier.size(32.dp))
                         }
-                        if (a.kind == MediaKind.AUDIO) TextButton(playback::cycleSpeed) { Text("${playback.speed}×") }
                     }
                 }
             }

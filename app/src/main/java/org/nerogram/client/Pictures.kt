@@ -14,7 +14,7 @@ internal fun Context.loadThumbnails(): Boolean {
     val app = applicationContext as NeroApp
     val prefs = getSharedPreferences("appearance", Context.MODE_PRIVATE)
     return !app.notices.powerSaving && prefs.getBoolean("thumbnails", true) &&
-        prefs.getBoolean("thumbs-" + app.network.route.kind, true)
+        autoMedia(app.client.state.value.account).enabled
 }
 
 // Avatar previews are interactive reads, not background file transfers.

@@ -86,7 +86,7 @@ internal fun MessageBubble(
     }
     val prefs = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
     val radius = when (prefs.getInt("radius", 0)) { 1 -> 6.dp; 2 -> 24.dp; else -> 17.dp }
-    val size = 14 + prefs.getInt("size", 1).coerceIn(0, 4) * 2
+    val size = 14 + prefs.getInt("size", 0).coerceIn(0, 4) * 2
     val colors = MaterialTheme.colorScheme
     val kind = chat.kind
     val scope = BubbleScope(activity, client, pictures, id, timestamps, highlight, onMention,
@@ -122,8 +122,8 @@ internal fun MessageBubble(
                     Button(onClick = { onButton(message, button) },
                         modifier = Modifier.weight(1f).padding(horizontal = 2.dp).height(40.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp), shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceVariant, contentColor = colors.primary)) {
-                        Text(button.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)) {
+                        Text(button.text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -389,10 +389,12 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
             verticalAlignment = Alignment.CenterVertically) {
             AudioButton(current && playback.playing) { open(m) }
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(title, color = style.color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = style.color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val player = playback.engine
-                if (current && player != null) key(key) { Timeline(player, true) {} }
-                else Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (current && player != null) key(key) { Timeline(player, true, compact = true) {} }
+                    else Text(detail, color = colors.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (status.isNotBlank()) Text(status, Modifier.align(Alignment.End), color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall)
             }

@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -454,7 +455,7 @@ internal fun playbackClock(ms: Long): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
+internal fun Timeline(player: Player, audio: Boolean, compact: Boolean = false, drag: (Boolean) -> Unit) {
     var position by remember { mutableLongStateOf(0) }
     var duration by remember { mutableLongStateOf(0) }
     var buffered by remember { mutableFloatStateOf(0f) }
@@ -471,14 +472,15 @@ internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
     }
     val elapsed = playbackClock(seeking?.let { (duration * it).toLong() } ?: position)
     val total = playbackClock(duration)
-    val style = MaterialTheme.typography.labelMedium
+    val style = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp) else MaterialTheme.typography.labelMedium
     val color = MaterialTheme.colorScheme.onSurface
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!audio) Text(elapsed, style = style)
+        if (compact) Text("$elapsed / $total", Modifier.padding(end = 5.dp), style = style, maxLines = 1)
+        else if (!audio) Text(elapsed, style = style)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             val progress = seeking ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val accent = MaterialTheme.colorScheme.primary
-            Slider(value = progress, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            Slider(value = progress, modifier = Modifier.fillMaxWidth().height(if (compact) 20.dp else 48.dp),
                 onValueChange = { seeking = it; drag(true) }, enabled = enabled,
                 thumb = {
                     Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
@@ -499,7 +501,7 @@ internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
         }
         if (!audio) Text(total, style = style)
     }
-    if (audio) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    if (audio && !compact) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(elapsed, color = color, style = style)
         Text(total, color = color, style = style)
     }

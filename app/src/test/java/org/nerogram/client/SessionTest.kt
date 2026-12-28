@@ -334,6 +334,27 @@ class SessionTest {
         assertEquals(8192L, file.availableRange(0, 512)?.end)
     }
 
+    @Test fun playbackFetchesRemainingMusicEvenAfterLeavingChat() {
+        auth("Ready"); chat(1, "10")
+        client.open(client.screen.chats.first())
+        fun track(i: Int) = msg(i.toLong()).put("can_be_saved", true).put("content", td("messageAudio", "audio" to td("audio", "audio" to td("file", "id" to i))))
+        client.receive(td("updateNewMessage", "message" to track(3)))
+        val key = PlaybackKey(1, 1, 3, 3)
+        client.playback(key)
+        client.back()
+        fun page(cursor: Long, next: Long, i: Int) {
+            val query = wire.last { it.type == "searchChatMessages" && it.optJSONObject("filter")?.type == "searchMessagesFilterAudio" }
+            assertEquals(cursor, query.getLong("from_message_id"))
+            reply(query, td("foundChatMessages", "messages" to JSONArray().put(track(i)), "next_from_message_id" to next))
+        }
+        page(0, 2, 2); page(2, 0, 1)
+        val docs = wire.last { it.optJSONObject("filter")?.type == "searchMessagesFilterDocument" }
+        fun document(id: Long, name: String) = msg(id).put("can_be_saved", true).put("content",
+            td("messageDocument", "document" to td("document", "file_name" to name, "document" to td("file", "id" to id))))
+        reply(docs, td("foundChatMessages", "messages" to JSONArray().put(document(4, "music.mp3")).put(document(5, "text.pdf"))))
+        assertEquals(listOf(1L, 2L, 3L, 4L), client.screen.audioQueue(key).map { it.id })
+    }
+
     @Test fun backgroundQueueStaysBoundToSourceAcrossPagesUntilClosed() {
         auth("Ready"); chat(1, "10"); chat(2, "20")
         client.open(client.screen.chats.first { it.id == 1L })
@@ -1301,8 +1322,8 @@ class SessionTest {
         for (tab in SharedIndex.entries) {
             val filter = tab.filter
             var calls = 0
-            client.sharedPage(original.account, original.conversationId, 1, tab, 0) { rows, next ->
-                assertTrue(rows.isEmpty()); assertEquals(0L, next); calls++
+            client.loadShared(original.account, original.conversationId, 1, tab) { ok ->
+                assertTrue(ok); calls++
             }
             val request = wire.last()
             assertEquals("searchChatMessages", request.type)
@@ -1319,7 +1340,7 @@ class SessionTest {
         chat(1, "2")
         client.open(client.screen.chats.first())
         val original = client.screen
-        client.sharedPage(original.account, original.conversationId, 1, SharedIndex.DOCUMENT, 0) { _, _ -> }
+        client.loadShared(original.account, original.conversationId, 1, SharedIndex.DOCUMENT) {}
         fun doc(id: Long, name: String, mime: String) = msg(id).put("can_be_saved", true).put("media_album_id", 10)
             .put("content", td("messageDocument", "document" to td("document", "file_name" to name,
                 "mime_type" to mime, "document" to td("file", "id" to id.toInt()))))

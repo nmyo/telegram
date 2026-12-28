@@ -85,7 +85,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
                 "getPasswordState", "setPassword", "getPasskeyParameters", "addLoginPasskey", "getAccountTtl", "setAccountTtl",
                 "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder",
-                "getRecommendedChatFolders", "getNetworkStatistics", "clearAllDraftMessages", "getLoginPasskeys",
+                "getRecommendedChatFolders", "getNetworkStatistics", "setAutoDownloadSettings", "clearAllDraftMessages", "getLoginPasskeys",
                 "getDefaultMessageAutoDeleteTime", "setDefaultMessageAutoDeleteTime", "getBlockedMessageSenders",
                 "getSuitablePersonalChats", "setPersonalChat", "setBirthdate", "resetAllNotificationSettings",
                 "getChatNotificationSettingsExceptions", "setInactiveSessionTtl", "getChat", "getUser",
@@ -293,7 +293,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                             "updateMessageContent" -> listOf(event.optLong("message_id"))
                             else -> emptyList()
                         }
-                        if (removed.isNotEmpty()) screen = screen.copy(playbackQueue = screen.playbackQueue.filterNot { it.id in removed })
+                        if (removed.isNotEmpty()) {
+                            removedTracks.addAll(removed)
+                            screen = screen.copy(playbackQueue = screen.playbackQueue.filterNot { it.id in removed })
+                        }
                     }
                 }
             }
@@ -343,6 +346,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 event.optJSONObject("member_id")?.let { it.type == "messageSenderUser" && it.optLong("user_id") == ownId } == true)
                 loadChannelPermissions(chat)
             when (event.type) {
+                "updateChatOnlineMemberCount" -> if (chat.kind == ChatKind.GROUP && event.optLong("chat_id") == chat.id)
+                    screen = screen.copy(onlineCount = event.optInt("online_member_count"))
+                "updateSupergroup", "updateBasicGroup" -> if (chat.kind in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) {
+                    val group = event.optJSONObject(if (chat.supergroup) "supergroup" else "basic_group")
+                    if (group != null && group.optLong("id") == chat.peerId) readMemberCount(group)
+                }
                 "updateUserFullInfo" -> if (chat.kind == ChatKind.PRIVATE && event.optLong("user_id") == privatePeerId(chat))
                     event.optJSONObject("user_full_info")?.let { readCommands(chat, it) }
                 "updateBasicGroupFullInfo" -> if (chat.kind == ChatKind.GROUP && !chat.supergroup && event.optLong("basic_group_id") == chat.peerId)
@@ -569,9 +578,15 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             typing = emptyMap(), sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0, sponsoredAtLatest = true,
             unreadAnchor = if (chat.unread > 0) chat.lastReadInbox else 0,
             unreadCount = if (chat.unread > 0) chat.unread else 0,
-            peer = peer, bot = null, pinnedMessages = emptyList())
+            peer = peer, bot = null, pinnedMessages = emptyList(), memberCount = 0, onlineCount = 0)
         write(td("openChat", "chat_id" to chat.id))
         if (chat.markedUnread) write(td("toggleChatIsMarkedAsUnread", "chat_id" to chat.id, "is_marked_as_unread" to false))
+        if (chat.peerId > 0 && chat.kind in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) {
+            val page = generation
+            val query = if (chat.supergroup) td("getSupergroup", "supergroup_id" to chat.peerId)
+                else td("getBasicGroup", "basic_group_id" to chat.peerId)
+            request(query) { if (page == generation) readMemberCount(it) }
+        }
         loadCommands(chat)
         loadPinned(chat)
         loadAds(chat)
@@ -608,6 +623,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             if (page != generation) return@request
             if (result.type == "ok") {
                 if (screen.activePlayback?.chat == chat.id) playback(null)
+                sharedLoads.clear()
+                loadedIndices.clear()
                 screen = screen.copy(shared = emptyMap(), messages = emptyList(), pinnedMessages = emptyList(),
                     hasOlder = false, jumpTarget = 0)
             } else screen = screen.copy(error = result.errorMessage() ?: "清空失败")
@@ -729,7 +746,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    private fun readMemberCount(group: JSONObject) {
+        val count = group.optInt("member_count", group.optJSONArray("members")?.length() ?: 0)
+        if (count > 0) screen = screen.copy(memberCount = count)
+    }
+
     private fun readCommands(chat: Chat, full: JSONObject) {
+        if (chat.kind == ChatKind.GROUP) readMemberCount(full)
         val revision = ++commandRevision
         val page = generation
         val items = mutableListOf<BotCommand>()
@@ -936,6 +959,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     private fun closeConversation() {
+        sharedLoads.clear()
+        loadedIndices.clear()
         generation++
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
         pinnedRequest++
@@ -1233,27 +1258,51 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun sharedPage(account: Int, conversation: Long, chatId: Long, index: SharedIndex, cursor: Long, done: (List<Message>, Long) -> Unit) {
+    private val sharedLoads = mutableMapOf<SharedIndex, MutableList<(Boolean) -> Unit>>()
+    private val loadedIndices = mutableSetOf<SharedIndex>()
+
+    fun loadShared(account: Int, conversation: Long, chatId: Long, index: SharedIndex, done: (Boolean) -> Unit) {
         if (screen.account != account || screen.conversationId != conversation || screen.selected?.id != chatId ||
-            screen.selected?.kind == ChatKind.SECRET) return done(emptyList(), 0L)
-        searchPage(chatId, "", cursor, index.filter) { batch, next ->
+            screen.selected?.kind == ChatKind.SECRET) return done(false)
+        if (index in loadedIndices) return done(true)
+        sharedLoads[index]?.let { it.add(done); return }
+        val callbacks = mutableListOf(done)
+        sharedLoads[index] = callbacks
+        readIndex(chatId, index, { sharedLoads[index] === callbacks }, { batch ->
             if (batch.isNotEmpty()) screen = screen.copy(shared = screen.shared + batch.associateBy { it.id })
-            done(batch, next)
+        }) { ok ->
+            sharedLoads.remove(index)
+            if (ok) loadedIndices.add(index)
+            callbacks.forEach { it(ok) }
         }
+    }
+
+    // TDLib caps filtered results at 100. Never walk chat history or expose cursors to the UI.
+    private fun readIndex(chatId: Long, index: SharedIndex, active: () -> Boolean,
+                          consume: (List<Message>) -> Unit, done: (Boolean) -> Unit) {
+        fun read(cursor: Long) {
+            searchPage(chatId, "", cursor, index.filter, background = true) { batch, next ->
+                if (!active()) return@searchPage
+                consume(batch)
+                if (next > 0 && (cursor == 0L || next < cursor)) read(next) else done(next == 0L)
+            }
+        }
+        read(0L)
     }
 
     fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit) {
         val chat = screen.selected ?: return
         if (chat.id != chatId || chat.kind == ChatKind.SECRET || query.isBlank()) { done(emptyList(), 0L); return }
-        searchPage(chatId, query, fromMessageId, "searchMessagesFilterEmpty", done)
+        searchPage(chatId, query, fromMessageId, "searchMessagesFilterEmpty", done = done)
     }
 
-    private fun searchPage(chatId: Long, query: String, fromMessageId: Long, filter: String, done: (List<Message>, Long) -> Unit) {
+    private fun searchPage(chatId: Long, query: String, fromMessageId: Long, filter: String,
+                           background: Boolean = false, done: (List<Message>, Long) -> Unit) {
         val page = generation
         request(td("searchChatMessages", "chat_id" to chatId, "topic_id" to JSONObject.NULL, "query" to query,
             "sender_id" to JSONObject.NULL, "from_message_id" to fromMessageId, "offset" to 0, "limit" to 100,
             "filter" to td(filter))) { result ->
-            if (page != generation) { done(emptyList(), 0L); return@request }
+            if (!background && page != generation) { done(emptyList(), 0L); return@request }
             if (result.type != "foundChatMessages") { done(emptyList(), if (query.isEmpty()) -1L else 0L); return@request }
             val arr = result.optJSONArray("messages")
             val list = arr?.let { a -> (0 until a.length()).map { i -> store.message(a.getJSONObject(i), false) } }.orEmpty()
@@ -1610,10 +1659,34 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
 
 
+    private var queueSource: Pair<Long, MediaKind>? = null
+    private var queueRevision = 0L
+    private val removedTracks = mutableSetOf<Long>()
+
     // Only the current chat or the previously validated queue may supply a track.
     fun playback(key: PlaybackKey?) {
         val accepted = key?.takeIf { screen.playableMedia(it.account, it.chat, it.message)?.fileId == it.fileId }
-        screen = screen.copy(activePlayback = accepted, playbackQueue = accepted?.let { screen.audioQueue(it) }.orEmpty())
+        val tracks = accepted?.let { screen.audioQueue(it) }.orEmpty()
+        screen = screen.copy(activePlayback = accepted, playbackQueue = tracks)
+        val kind = tracks.firstOrNull()?.attachment?.kind
+        val source = if (accepted != null && kind != null) accepted.chat to kind else null
+        if (source == queueSource) return
+        queueSource = source
+        val ticket = ++queueRevision
+        removedTracks.clear()
+        if (source == null) return
+        val indices = if (kind == MediaKind.VOICE) listOf(SharedIndex.VOICE)
+            else listOf(SharedIndex.MUSIC, SharedIndex.DOCUMENT)
+        // Playback can continue after leaving the source chat.
+        for (index in indices) {
+            if (screen.selected?.id == source.first && index in loadedIndices) continue
+            readIndex(source.first, index, { ticket == queueRevision && screen.activePlayback?.chat == source.first }, { batch ->
+                val extra = batch.filter { it.shareable && !it.selfDestruct && it.id !in removedTracks &&
+                    it.attachment?.kind == source.second && it.attachment.fileId > 0 }
+                if (extra.isNotEmpty()) screen = screen.copy(playbackQueue =
+                    (screen.playbackQueue + extra).distinctBy { it.id }.sortedBy { it.id })
+            }) { ok -> if (!ok) queueSource = null }
+        }
     }
 
     fun mediaRange(key: PlaybackKey, offset: Long, limit: Int, result: kotlinx.coroutines.CompletableDeferred<MediaRange?>) {

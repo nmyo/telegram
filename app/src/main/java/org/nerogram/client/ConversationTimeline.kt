@@ -26,6 +26,7 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
     val scope = rememberCoroutineScope()
     val rows = remember(state.messages, state.unreadAnchor, state.unreadCount, state.sponsoredMessages,
         state.sponsoredMessagesBetween, state.sponsoredAtLatest, chat.kind) { state.timelineRows().asReversed() }
+    val prefetched = remember(state.conversationId) { mutableSetOf<Int>() }
     val viewed = remember(state.conversationId) { mutableSetOf<Long>() }
     var lastSent by remember(state.conversationId) { mutableLongStateOf(state.sentCount) }
     LaunchedEffect(state.sentCount) {
@@ -57,6 +58,16 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
             if (canRead && readable()) {
                 val ids = messages.filter { it.id > 0 && it.status.isEmpty() }.map { it.id }
                 if (ids.isNotEmpty()) client.viewed(state.account, state.conversationId, id, ids)
+                if (chat.kind != ChatKind.SECRET) {
+                    val policy = ctx.autoMedia(state.account)
+                    for (message in messages) {
+                        val media = message.attachment ?: continue
+                        if (!message.shareable || message.selfDestruct || message.outgoing || !policy.accepts(media)) continue
+                        if (prefetched.add(media.fileId)) scope.launch {
+                            if (ctx.autoMedia(state.account).accepts(media)) client.resolve(state.account, media.fileId, 2)
+                        }
+                    }
+                }
                 messages.mapNotNull { it.sponsored }.forEach { if (viewed.add(it.id)) client.viewSponsored(id, it.id) }
             }
         }

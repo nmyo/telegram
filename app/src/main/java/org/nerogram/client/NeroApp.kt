@@ -109,6 +109,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                     session.cacheLimit(prefs.getInt("appCacheLimitGiB", 0))
                     session.identity = { info ->
                         val key = "identity-$account"
+                        if (session.screen.ownAvatar == null) prefs.edit().remove("portrait-$account").apply()
                         val value = info.encode()
                         if (prefs.getString(key, null) != value) prefs.edit().putString(key, value).apply()
                     }
@@ -138,8 +139,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                                     val key = "identity-$account"
                                     when (session.screen.auth) {
                                         Auth.READY -> if (!prefs.contains(key)) prefs.edit().putString(key, "{}").apply()
-                                        Auth.PHONE -> prefs.edit().remove(key).apply()
-                                        else -> if (session.loggingOut) prefs.edit().remove(key).apply()
+                                        Auth.PHONE -> prefs.edit().remove(key).remove("portrait-$account").apply()
+                                        else -> if (session.loggingOut) prefs.edit().remove(key).remove("portrait-$account").apply()
                                     }
                                 }
                                 if (session.screen.auth == Auth.CLOSED) break
@@ -257,8 +258,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun dismissError() { actions.add { dismissError() } }
     override fun showPanel(panel: Panel) { actions.add { showPanel(panel) } }
     override fun search(query: String) { actions.add { search(query) } }
-    override fun sharedPage(account: Int, conversation: Long, chatId: Long, index: SharedIndex, cursor: Long, done: (List<Message>, Long) -> Unit) {
-        actions.add { sharedPage(account, conversation, chatId, index, cursor, done) }
+    override fun loadShared(account: Int, conversation: Long, chatId: Long, index: SharedIndex, done: (Boolean) -> Unit) {
+        actions.add { loadShared(account, conversation, chatId, index, done) }
     }
     override fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit) {
         actions.add { searchChatMessages(chatId, query, fromMessageId, done) }

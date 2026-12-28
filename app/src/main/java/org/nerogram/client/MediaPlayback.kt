@@ -35,14 +35,21 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         private set
 
     var loop by mutableStateOf(Player.REPEAT_MODE_OFF)
-    var speed by mutableStateOf(1f)
-        private set
     var playing by mutableStateOf(false)
         private set
 
-    fun cycleSpeed() {
-        speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; 2f -> .75f; else -> 1f }
-        engine?.setPlaybackSpeed(speed)
+    private val positions by lazy { app.getSharedPreferences("playback-positions", 0) }
+    private var bookmark: String? = null
+
+    private fun checkpoint() {
+        val name = bookmark ?: return
+        val player = engine ?: return
+        if (player.playbackState == Player.STATE_IDLE || player.playerError != null) return
+        val position = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition.coerceAtLeast(0)
+        if (positions.getLong(name, 0) == position) return
+        val edit = positions.edit()
+        if (position == 0L) edit.remove(name) else edit.putLong(name, position)
+        edit.apply()
     }
 
     fun toggle() {
@@ -96,11 +103,11 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
             }
         }
         val player = engine ?: return
+        checkpoint()
+        bookmark = null
         task?.cancel()
         if (this.item?.kind != item.kind) {
             loop = Player.REPEAT_MODE_OFF
-            speed = 1f
-            player.setPlaybackSpeed(speed)
         }
         this.item = item
         session?.setMetadata(android.media.MediaMetadata.Builder()
@@ -133,8 +140,15 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
                     MediaStream(app, client, id, owner)
                 }
                 val uri = local?.let { Uri.fromFile(it) } ?: Uri.parse("tdmedia://stream/")
-                player.setMediaSource(ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(uri)))
+                val name = id.resumeKey(item)
+                val start = positions.getLong(name, 0).takeIf { it > 0 && (item.duration <= 0 || it < item.duration * 1000L) } ?: 0L
+                player.setMediaSource(ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(uri)), start)
+                bookmark = name
                 player.prepare()
+                while (isActive) {
+                    delay(5000)
+                    if (key == id && player.isPlaying) checkpoint()
+                }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { failed = true; player.pause(); app.transfers.playback(false) }
             awaitCancellation()
@@ -143,6 +157,7 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
 
     override fun onEvents(player: Player, events: Player.Events) {
         if (player !== engine) return
+        if (!player.isPlaying || events.contains(Player.EVENT_POSITION_DISCONTINUITY)) checkpoint()
         val ended = player.playbackState == Player.STATE_ENDED
         val active = this.active
         playing = active
@@ -163,6 +178,8 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
     }
 
     fun close() {
+        checkpoint()
+        bookmark = null
         client.playback(null)
         playing = false
         item = null

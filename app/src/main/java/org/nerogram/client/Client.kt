@@ -189,6 +189,7 @@ data class Screen(
     val results: List<Chat> = emptyList(),
     val profile: Person? = null,
     val ownAvatar: Portrait? = null,
+    val memberCount: Int = 0, val onlineCount: Int = 0,
     val query: String = "",
     val searching: Boolean = false,
     val previews: Boolean = true,
@@ -236,7 +237,7 @@ interface Client {
     fun dismissError()
     fun showPanel(panel: Panel)
     fun search(query: String)
-    fun sharedPage(account: Int, conversation: Long, chatId: Long, index: SharedIndex, cursor: Long, done: (List<Message>, Long) -> Unit)
+    fun loadShared(account: Int, conversation: Long, chatId: Long, index: SharedIndex, done: (Boolean) -> Unit)
     fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit)
     fun openForward(chatId: Long, messageId: Long, userId: Long)
     fun clearHistory(chat: Chat, revoke: Boolean = false)

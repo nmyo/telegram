@@ -90,7 +90,8 @@ internal fun ProfileStories(client: Client, pictures: Pictures, account: Int, he
         items(stories, key = { it.id }) { story ->
             val media = story.media
             val preview = media?.previewId?.takeIf { it > 0 } ?: media?.takeIf { it.kind == MediaKind.PHOTO }?.fileId ?: 0
-            Picture(pictures, account, preview, 320, Modifier.fillMaxWidth().aspectRatio(.75f)
+            val policy = context.autoMedia(account)
+            Picture(pictures, account, if (policy.enabled && policy.stories) preview else 0, 320, Modifier.fillMaxWidth().aspectRatio(.75f)
                 .background(colors.surfaceContainer).clickable { selected = story }) {
                 Icon(painterResource(R.drawable.ic_menu_gallery), context.ui("动态"))
             }

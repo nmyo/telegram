@@ -81,12 +81,17 @@ internal fun ConversationBar(client: Client, id: Long, pictures: Pictures, back:
     val chat = state.selected?.takeIf { it.id == id } ?: return
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val subtitle = state.typing.values.firstOrNull() ?: ctx.ui(when (chat.kind) {
+    val subtitle = state.typing.values.firstOrNull() ?: when {
+        chat.kind == ChatKind.CHANNEL && state.memberCount > 0 -> "${state.memberCount} ${ctx.ui("订阅者")}"
+        chat.kind == ChatKind.GROUP && state.memberCount > 0 -> "${state.memberCount} ${ctx.ui("成员")}" +
+            if (state.onlineCount > 0) " · ${state.onlineCount} ${ctx.ui("在线")}" else ""
+        else -> ctx.ui(when (chat.kind) {
         ChatKind.SECRET -> "秘密聊天"
         ChatKind.GROUP -> "群组"
         ChatKind.CHANNEL -> "频道"
         else -> "私聊"
-    })
+        })
+    }
     TopAppBar(windowInsets = WindowInsets(0,0,0,0), navigationIcon = {
         IconButton(back) { Icon(painterResource(R.drawable.ic_menu_revert), ctx.ui("返回")) }
     }, title = {

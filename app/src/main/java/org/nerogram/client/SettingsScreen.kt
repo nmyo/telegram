@@ -49,7 +49,7 @@ private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box {
-                    Picture(pictures, state.account, me?.avatar?.small ?: 0, 256,
+                    Picture(pictures, state.account, (me?.avatar ?: state.ownAvatar)?.small ?: 0, 256,
                         Modifier.size(76.dp).clip(CircleShape).background(colors.secondaryContainer)
                             .clickable { open("账号") }) {
                         Text(contactInitial(title), color = colors.onSecondaryContainer, style = MaterialTheme.typography.headlineMedium)
@@ -125,6 +125,18 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
     val english = ctx.ui("设置") == "Settings"
     val colors = MaterialTheme.colorScheme
     val holder = rememberSaveableStateHolder()
+    val portrait = state.ownAvatar?.small
+    LaunchedEffect(state.account, portrait) {
+        if (portrait == null || state.auth != Auth.READY) return@LaunchedEffect
+        val image = pictures.load(portrait, 128) ?: return@LaunchedEffect
+        val data = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val out = java.io.ByteArrayOutputStream()
+            image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, out)
+            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+        if (client.state.value.account == state.account && client.state.value.ownAvatar?.small == portrait)
+            ctx.getSharedPreferences("display", 0).edit().putString("portrait-" + state.account, data).apply()
+    }
     val section = page ?: "设置"
     Scaffold(contentWindowInsets = WindowInsets(0,0,0,0), topBar = {
         if (page != null) TopAppBar(title = { Text(ctx.ui(section), style = MaterialTheme.typography.titleLarge) }, navigationIcon = {
@@ -168,14 +180,29 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                     if (expanded) {
                                         accounts.sortedByDescending { it.slot == state.account }.forEach { info ->
                                             val active = info.slot == state.account
-                                            val bitmap = remember(info.avatar) { runCatching {
-                                                val bytes = android.util.Base64.decode(info.avatar, android.util.Base64.DEFAULT)
+                                            val avatar = if (active) me?.avatar ?: state.ownAvatar else null
+                                            val encoded = if (active) info.avatar else info.avatar.ifBlank {
+                                                ctx.getSharedPreferences("display", 0).getString("portrait-" + info.slot, null).orEmpty()
+                                            }
+                                            val bitmap = remember(encoded) { runCatching {
+                                                val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
                                                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                                             }.getOrNull() }
-                                            ListItem(headlineContent = { Text(if (active) title else info.title) },
-                                                supportingContent = { Text(info.phone) }, trailingContent = { if (active) Text(ctx.ui("当前")) },
-                                                leadingContent = { if (bitmap != null) Image(bitmap, null, Modifier.size(44.dp).clip(CircleShape))
-                                                    else Text(contactInitial(info.title)) }, modifier = Modifier.clickable(!active) {
+                                            ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainer),
+                                                headlineContent = { Text(if (active) title else info.title, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+                                                supportingContent = if (info.phone.isBlank()) null else {{ Text(info.phone, fontSize = 13.sp) }},
+                                                trailingContent = { if (active) Text(ctx.ui("当前"), color = colors.onPrimaryContainer,
+                                                    modifier = Modifier.background(colors.primaryContainer, CircleShape).padding(12.dp, 5.dp),
+                                                    style = MaterialTheme.typography.labelMedium) },
+                                                leadingContent = {
+                                                    Picture(pictures, info.slot, avatar?.small ?: 0, 128,
+                                                        Modifier.size(46.dp).clip(CircleShape).background(colors.secondaryContainer)) {
+                                                        if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize())
+                                                        else Text(contactInitial(info.title), color = colors.onSecondaryContainer)
+                                                    }
+                                                }, modifier = Modifier.clickable(!active) {
                                                     switch(info.slot, "切换到 ${info.title}？")
                                                 })
                                         }

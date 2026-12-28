@@ -133,6 +133,10 @@ internal fun Screen.viewableMedia(expectedAccount: Int, chatId: Long, messageId:
         ?.takeIf { it.visual() }
 }
 
+// TDLib file IDs are session-local. Use the stable message and media metadata instead.
+internal fun PlaybackKey.resumeKey(item: Attachment) =
+    "$account:$chat:$message:${item.kind}:${item.duration}:${item.bytes}"
+
 internal fun Screen.audioQueue(key: PlaybackKey): List<Message> {
     val kind = playableMedia(key.account, key.chat, key.message)?.takeIf { it.fileId == key.fileId }?.kind
     if (kind != MediaKind.AUDIO && kind != MediaKind.VOICE) return emptyList()

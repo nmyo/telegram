@@ -172,6 +172,13 @@ class PlaybackActivity : ComponentActivity() {
                     return@NeroTheme
                 }
                 BackHandler { leavePlayer() }
+                LaunchedEffect(current?.chat, photo || video) {
+                    val target = current ?: return@LaunchedEffect
+                    if (!target.validVisual(client.state.value)) return@LaunchedEffect
+                    val conversation = client.state.value.conversationId
+                    for (index in SharedTab.MEDIA.indices)
+                        client.loadShared(target.account, conversation, target.chat, index) {}
+                }
                 val target = current
                 if (started && target != null) key(revision) {
                     if (!photo && !video) AudioPanel(client, playback, ::leavePlayer)
