@@ -3147,7 +3147,32 @@ class MainActivity : ComponentActivity() {
         header.addView(close)
         val pinHeading = label(ui("置顶消息"), 12, blue, true)
         val pinText = label("", 14, ink).line()
+        val pinThumb = FrameLayout(this).apply {
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) }
+            addView(pictures.Picture(this@MainActivity).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }, FrameLayout.LayoutParams(fill, fill))
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_chat_pin)
+                setColorFilter(Color.WHITE)
+                tag = "pinicon"
+                setPadding(dp(7), dp(7), dp(7), dp(7))
+            }, FrameLayout.LayoutParams(fill, fill))
+            addView(label("", 15, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                tag = "symbol"
+            }, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
+        }
         var pinnedIndex = 0
+        fun pinKindColor(kind: MediaKind): Int = when (kind) {
+            MediaKind.PHOTO -> 0xff3d8fd6.toInt()
+            MediaKind.VIDEO -> 0xff5b6b7c.toInt()
+            MediaKind.AUDIO -> 0xffee745e.toInt()
+            MediaKind.VOICE -> 0xff27ae84.toInt()
+            MediaKind.DOCUMENT -> 0xff7467da.toInt()
+            MediaKind.STICKER -> 0xffd05a9a.toInt()
+        }
         fun effectivePinned(state: Screen): List<Message> {
             val selected = state.selected
             if (selected?.id != id || selected.kind == ChatKind.SECRET) return emptyList()
@@ -3180,7 +3205,12 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(NeroStyle.tint(sky))
-            pad(14, 8)
+            pad(12, 8)
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(blue)
+                layoutParams = LinearLayout.LayoutParams(dp(3), dp(32)).apply { marginEnd = dp(8) }
+            })
+            addView(pinThumb)
             addView(column().apply {
                 addView(pinHeading)
                 addView(pinText)
@@ -3203,6 +3233,25 @@ class MainActivity : ComponentActivity() {
             val target = if (pin.pinTargetId != 0L) state.messages.firstOrNull { it.id == pin.pinTargetId } else null
             val source = target ?: pin
             val content = source.bubbleContent()
+            val pa = source.attachment
+            val showThumb = pa != null && !pa.spoiler && pa.previewId > 0
+            val pinPicture = pinThumb.getChildAt(0) as Pictures.Picture
+            val pinIcon = pinThumb.findViewWithTag<ImageView>("pinicon")
+            val pinSymbol = pinThumb.findViewWithTag<TextView>("symbol")
+            pinThumb.background = round(if (pa != null) pinKindColor(pa.kind) else blue, 8)
+            pinPicture.visibility = if (showThumb) View.VISIBLE else View.GONE
+            pinPicture.bind(if (showThumb) pa.previewId else 0, 80)
+            pinIcon.visibility = if (pa == null) View.VISIBLE else View.GONE
+            pinSymbol.visibility = if (pa != null && !showThumb) View.VISIBLE else View.GONE
+            pinSymbol.text = when (pa?.kind) {
+                MediaKind.PHOTO -> "▧"
+                MediaKind.VIDEO -> "▶"
+                MediaKind.AUDIO -> "♫"
+                MediaKind.VOICE -> "≋"
+                MediaKind.DOCUMENT -> "▤"
+                MediaKind.STICKER -> "◈"
+                else -> ""
+            }
             val preview = content.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
                 ?: source.attachment?.let { a ->
                     a.name.ifBlank {
