@@ -96,8 +96,7 @@ internal object AttachmentPicker {
         if (kind == MediaKind.PHOTO) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             file.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
-            require(bounds.outWidth > 0 && bounds.outHeight > 0)
-            return Prepared(path, bounds.outWidth, bounds.outHeight)
+            return Prepared(path, bounds.outWidth.coerceAtLeast(1), bounds.outHeight.coerceAtLeast(1))
         }
         if (kind == MediaKind.VOICE) {
             DataInputStream(file.inputStream()).use { require(it.readInt() == 0x4f676753) } // OggS

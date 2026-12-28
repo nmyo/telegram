@@ -3249,14 +3249,19 @@ class MainActivity : ComponentActivity() {
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
-            minimumHeight = dp(48)
-            cornerRadius = dp(24)
+            minimumHeight = dp(46)
+            cornerRadius = dp(23)
+            strokeWidth = dp(1)
+            strokeColor = android.content.res.ColorStateList.valueOf(sky)
+            insetTop = 0
+            insetBottom = 0
             gravity = Gravity.CENTER
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             iconPadding = dp(8)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(blue)
-            setTextColor(white)
-            iconTint = android.content.res.ColorStateList.valueOf(white)
+            iconSize = dp(22)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setTextColor(blue)
+            iconTint = android.content.res.ColorStateList.valueOf(blue)
             pad(15, 10)
             setOnClickListener {
                 val state = client.state.value
@@ -3264,8 +3269,11 @@ class MainActivity : ComponentActivity() {
                 client.muteChat(chat, !chat.isMuted(state.mutedScopes))
             }
         }
-        root.addView(muteBar, LinearLayout.LayoutParams(fill, dp(48)).apply {
-            marginStart = dp(12); marginEnd = dp(12); topMargin = dp(8); bottomMargin = dp(8)
+        root.addView(muteBar, LinearLayout.LayoutParams(fill, dp(46)).apply {
+            marginStart = dp(12)
+            marginEnd = dp(12)
+            topMargin = dp(4)
+            bottomMargin = dp(4)
         })
         muteBar.visibility = View.GONE
         field.background = null
@@ -3837,6 +3845,24 @@ class MainActivity : ComponentActivity() {
             clipToOutline = true
         }
         private val media = label("", 15, blue, true).apply { pad(0, 10) }
+        private val docThumb = pictures.Picture(this@MainActivity).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            visibility = View.GONE
+        }
+        private val docTitle = label("", 14, ink, true).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        private val docMeta = label("", 12, muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        private val docAction = label("", 14, blue, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        private val docInfo = column().apply {
+            pad(10, 0)
+            addView(docTitle)
+            addView(docMeta)
+            addView(docAction)
+            visibility = View.GONE
+        }
         private val badge = label("", 12, Color.WHITE).apply { pad(6, 2); background = round(0x77000000, 10) }
         private val stampOverlayBg = round(0x66000000, 10)
         private var stampOverlay = true
@@ -3864,8 +3890,10 @@ class MainActivity : ComponentActivity() {
         private val info = LinearLayout(this@MainActivity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(audioPlay, dp(44), dp(44))
+            addView(docThumb, dp(52), dp(52))
             addView(media, flex())
-            setOnClickListener { media.performClick() }
+            addView(docInfo, flex())
+            setOnClickListener { if (docInfo.visibility == View.VISIBLE) docInfo.performClick() else media.performClick() }
         }
         private val audioProgress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
@@ -4026,7 +4054,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val document = a?.kind == MediaKind.DOCUMENT
-            audioPlay.visibility = if (audio || document) View.VISIBLE else View.GONE
+            val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
+            audioPlay.visibility = if (audio || (document && thumb == 0)) View.VISIBLE else View.GONE
             audioPlay.setTextIfChanged(if (!document) "▶" else when {
                 a.path.isNotBlank() -> "↗"
                 a.downloading -> "…"
@@ -4034,12 +4063,21 @@ class MainActivity : ComponentActivity() {
             })
             audioPlay.setOnLongClickListener(menu)
             info.setOnLongClickListener(menu)
+            docInfo.setOnLongClickListener(menu)
+            docThumb.setOnLongClickListener(menu)
+            docThumb.visibility = if (document && thumb > 0) View.VISIBLE else View.GONE
+            docThumb.bind(if (document) thumb else 0, 160)
+            docInfo.visibility = if (document) View.VISIBLE else View.GONE
             badge.visibility = View.GONE
             info.visibility = if (a == null || photo != null || video) View.GONE else View.VISIBLE
-            val infoWidth = if (joinedTop || joinedBottom) fill else if (audio || document) dp(minOf(262, side - 80)) else wrap
+            val infoWidth = if (joinedTop || joinedBottom) fill else when {
+                document -> dp(minOf(320, available))
+                audio -> dp(minOf(262, side - 80))
+                else -> wrap
+            }
             val infoHeight = if (audio) dp(if (a?.kind == MediaKind.VOICE) 56 else 68) else wrap
             info.sizeIfChanged(infoWidth, infoHeight)
-            val minHeight = if (document) dp(54) else 0
+            val minHeight = if (document) dp(58) else 0
             if (info.minimumHeight != minHeight) info.minimumHeight = minHeight
             val mediaLines = if (audio) 2 else 1
             if (media.maxLines != mediaLines) media.maxLines = mediaLines
@@ -4047,9 +4085,8 @@ class MainActivity : ComponentActivity() {
             val mediaPadX = dp(if (audio) 7 else 0)
             val mediaPadY = dp(if (audio) 0 else 5)
             media.paddingIfChanged(mediaPadX, mediaPadY, mediaPadX, mediaPadY)
-            media.visibility = info.visibility
+            media.visibility = if (info.visibility == View.VISIBLE && document != true) View.VISIBLE else View.GONE
             media.setOnClickListener(null)
-            val thumb = m.attachment?.takeUnless { it.spoiler || appearance.getBoolean("power", false) || !appearance.getBoolean("thumbnails", true) }?.previewId ?: 0
             visual.visibility = if (video || photo != null || (!audio && !document && thumb > 0)) View.VISIBLE else View.GONE
             preview.visibility = View.VISIBLE
             val previewDescription = when { video -> ui("播放"); photo != null -> ui("图片"); else -> null }
@@ -4091,6 +4128,21 @@ class MainActivity : ComponentActivity() {
                 val size = if (a.bytes > 0) Formatter.formatFileSize(context, a.bytes) else ""
                 val detail = listOf(duration.trim(), size, progress).filter { it.isNotBlank() }.joinToString(" · ")
                 if (video && detail.isNotEmpty()) { badge.setTextIfChanged(detail); badge.visibility = View.VISIBLE }
+                if (document) {
+                    docTitle.setTextIfChanged(a.name.ifBlank { description })
+                    docMeta.setTextIfChanged(detail.ifBlank { ui("文件") })
+                    docAction.setTextIfChanged(when {
+                        a.path.isNotBlank() -> ui("使用其它应用打开...")
+                        a.downloading -> ui("下载中…")
+                        else -> ui("下载")
+                    })
+                    docAction.setTextColor(if (a.path.isNotBlank()) blue else muted)
+                    docInfo.setOnClickListener {
+                        if (a.path.isNotBlank()) openAttachment(this@MainActivity, a)
+                        else if (!a.downloading) client.download(a.fileId)
+                    }
+                    docThumb.setOnClickListener { docInfo.performClick() }
+                }
                 val mediaText = if (file) {
                     val icon = if (a.path.isNotBlank()) "↗" else if (a.downloading) "…" else "↓"
                     if (media.maxLines != 3) media.maxLines = 3

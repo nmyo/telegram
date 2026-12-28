@@ -289,6 +289,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 }
             }
             if (event.type == "updateMessageIsPinned" && event.optLong("chat_id") == chat.id) loadPinned(chat)
+            if (event.type == "updateChatMember" && event.optLong("chat_id") == chat.id &&
+                event.optJSONObject("member_id")?.let { it.type == "messageSenderUser" && it.optLong("user_id") == ownId } == true)
+                loadChannelPermissions(chat)
             when (event.type) {
                 "updateUserFullInfo" -> if (chat.kind == ChatKind.PRIVATE && event.optLong("user_id") == privatePeerId(chat))
                     event.optJSONObject("user_full_info")?.let { readCommands(chat, it) }
@@ -496,7 +499,28 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         loadCommands(chat)
         loadPinned(chat)
         loadAds(chat)
+        loadChannelPermissions(chat)
         loadOlder()
+    }
+
+    private var permissionRequest = 0L
+    private fun loadChannelPermissions(chat: Chat) {
+        if (chat.kind != ChatKind.CHANNEL || ownId == 0L) return
+        val page = generation
+        val ticket = ++permissionRequest
+        request(td("getChatMember", "chat_id" to chat.id,
+            "member_id" to td("messageSenderUser", "user_id" to ownId))) { result ->
+            if (page != generation || ticket != permissionRequest || screen.selected?.id != chat.id) return@request
+            if (result.type != "chatMember") return@request
+            val status = result.optJSONObject("status") ?: return@request
+            val canPost = status.type == "chatMemberStatusCreator" ||
+                (status.type == "chatMemberStatusAdministrator" &&
+                    status.optJSONObject("rights")?.optBoolean("can_post_messages", false) == true)
+            if (!canPost) return@request
+            val updated = store.setAdminCanPost(chat.id, true) ?: return@request
+            screen = screen.copy(selected = updated,
+                chats = screen.chats.map { if (it.id == updated.id) updated else it })
+        }
     }
 
     private var pinnedRequest = 0L

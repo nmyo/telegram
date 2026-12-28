@@ -20,7 +20,8 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val kind: ChatKind = ChatKind.PRIVATE, val pinned: Boolean = false, val supergroup: Boolean = false,
     val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null,
     val peerId: Long = 0, val markedUnread: Boolean = false, val muteOverride: Boolean? = null,
-    val lastReadInbox: Long = 0, val canSend: Boolean = true, val notificationSettings: JSONObject? = null)
+    val lastReadInbox: Long = 0, val canSend: Boolean = true, val notificationSettings: JSONObject? = null,
+    val adminCanPost: Boolean = false)
 
 internal fun unreadLabel(count: Int): String {
     if (count <= 0) return ""

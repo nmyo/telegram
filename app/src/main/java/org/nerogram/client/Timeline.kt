@@ -70,6 +70,16 @@ internal class Timeline {
             screen.copy(people = sortedContacts()) else screen
     fun person(id: Long) = users[id]
     fun chat(id: Long) = chats[id]
+
+    fun setAdminCanPost(chatId: Long, value: Boolean): Chat? {
+        val chat = chats[chatId] ?: return null
+        if (chat.adminCanPost == value && (!value || chat.canSend)) return chat
+        val updated = chat.copy(adminCanPost = value, canSend = if (chat.kind == ChatKind.CHANNEL && value) true else chat.canSend)
+        chats[chatId] = updated
+        visible.remove(chat)
+        visible.add(updated)
+        return updated
+    }
     fun readUser(user: JSONObject): Person {
         val username = user.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
         val name = (user.optString("first_name") + " " + user.optString("last_name")).trim()
@@ -377,7 +387,7 @@ internal class Timeline {
                     "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"),
                         lastReadInbox = event.optLong("last_read_inbox_message_id", chat.lastReadInbox))
                     "updateChatPermissions" -> chat.copy(canSend = if (chat.kind == ChatKind.CHANNEL)
-                        event.optJSONObject("permissions")?.optBoolean("can_send_basic_messages", false) == true else chat.canSend)
+                        chat.adminCanPost || event.optJSONObject("permissions")?.optBoolean("can_send_basic_messages", false) == true else chat.canSend)
                     "updateChatIsMarkedAsUnread" -> chat.copy(markedUnread = event.optBoolean("is_marked_as_unread"))
                     "updateChatPhoto" -> chat.copy(avatar = event.optJSONObject("photo").portrait())
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
