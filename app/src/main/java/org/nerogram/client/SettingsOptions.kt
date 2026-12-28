@@ -20,6 +20,19 @@ import org.json.JSONObject
 import org.nerogram.client.ui.settings.SettingsSection
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsSlider(value: Float, onValueChange: (Float) -> Unit, steps: Int,
+                            valueRange: ClosedFloatingPointRange<Float>, onValueChangeFinished: (() -> Unit)? = null) {
+    Slider(value, onValueChange, steps = steps, valueRange = valueRange,
+        onValueChangeFinished = onValueChangeFinished,
+        thumb = { Box(Modifier.size(20.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) },
+        track = { state ->
+            SliderDefaults.Track(sliderState = state, modifier = Modifier.height(4.dp),
+                thumbTrackGapSize = 0.dp, trackInsideCornerSize = 0.dp)
+        })
+}
+
 @Composable
 internal fun chatBackdrop(index: Int) = MaterialTheme.colorScheme.run {
     when (index) {
@@ -142,8 +155,7 @@ internal fun PowerOptions(prefs: SharedPreferences, power: (Boolean) -> Unit) {
                             Modifier.padding(14.dp, 7.dp), style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                Slider(level.toFloat(), { level = it.roundToInt() }, valueRange = 0f..100f, steps = 19,
-                    thumb = { Box(Modifier.size(21.dp).background(colors.primary, CircleShape)) },
+                SettingsSlider(level.toFloat(), { level = it.roundToInt() }, valueRange = 0f..100f, steps = 19,
                     onValueChangeFinished = {
                     prefs.edit().putInt("powerThreshold", level).putBoolean("power", level == 100).apply()
                     power(level == 100)

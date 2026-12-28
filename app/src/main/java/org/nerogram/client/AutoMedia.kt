@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,11 +95,10 @@ internal fun DownloadOptions(client: Client) {
                         if (policy.enabled) {
                             SettingsSection(ctx.ui("流量使用情况")) {
                                 Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                                    Slider(policy.level.toFloat(), { value ->
+                                    SettingsSlider(policy.level.toFloat(), { value ->
                                         val level = value.roundToInt()
                                         if (level != policy.level) update(AutoMedia(level))
-                                    }, steps = 1, valueRange = 0f..2f,
-                                        thumb = { Box(Modifier.size(20.dp).background(colors.primary, CircleShape)) })
+                                    }, steps = 1, valueRange = 0f..2f)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         levels.forEachIndexed { i, name -> Text(ctx.ui(name), Modifier.clickable { update(AutoMedia(i)) },
                                             color = if (policy.level == i) colors.primary else colors.onSurfaceVariant) }
