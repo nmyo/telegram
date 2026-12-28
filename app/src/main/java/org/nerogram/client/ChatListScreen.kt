@@ -2,6 +2,7 @@ package org.nerogram.client
 
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -115,7 +116,9 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
         AnimatedContent(page, modifier = Modifier.padding(padding).fillMaxSize().then(swipe), transitionSpec = {
             val forward = folders.indexOfFirst { it.id == targetState.id } > folders.indexOfFirst { it.id == initialState.id }
             val direction = if (forward) 1 else -1
-            slideInHorizontally { direction * it } togetherWith slideOutHorizontally { -direction * it }
+            val duration = if (motionEnabled) 300 else 0
+            slideInHorizontally(tween(duration)) { direction * it } togetherWith
+                slideOutHorizontally(tween(duration)) { -direction * it }
         }) { current ->
             val chats = current.chats
             LazyColumn(Modifier.fillMaxSize(), state = current.scroll,
@@ -190,7 +193,7 @@ private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: 
         .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Picture(pictures, account, chat.avatar?.small ?: 0, 256, Modifier.size(if (compact) 44.dp else 54.dp)
-            .clip(CircleShape).background(colors.secondaryContainer)) {
+            .clip(CircleShape).background(colors.secondaryContainer), alternate = chat.avatar?.big ?: 0) {
             Text(contactInitial(name), style = MaterialTheme.typography.titleLarge, color = colors.onSecondaryContainer)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

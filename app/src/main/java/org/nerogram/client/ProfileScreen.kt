@@ -38,7 +38,7 @@ private fun Identity(pictures: Pictures, account: Int, portrait: Portrait?, name
     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Picture(pictures, account, portrait?.small ?: 0, 320, Modifier.size(104.dp).clip(CircleShape)
-            .background(colors.secondaryContainer).clickable(enabled = portrait != null) { expanded = true }) {
+            .background(colors.secondaryContainer).clickable(enabled = portrait != null) { expanded = true }, alternate = portrait?.big ?: 0) {
             Text(contactInitial(name), style = MaterialTheme.typography.headlineLarge, color = colors.onSecondaryContainer)
         }
         Text(name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -125,7 +125,7 @@ private data class Directory(val title: String, val kind: ProfileList?, val entr
 
 @Composable
 internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initial: Chat, tag: String?, thumbs: Boolean,
-                         close: () -> Unit, onJump: (Long) -> Unit, onMedia: (Message) -> Unit,
+                         close: () -> Unit, onJump: (Long) -> Unit, onMedia: (Message) -> Unit, onWeb: (String) -> Unit,
                          onBot: (BotProfile) -> Unit, onMenu: () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val chat = state.selected?.takeIf { it.id == initial.id && state.account == account } ?: return
@@ -140,6 +140,7 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
     var directory by remember { mutableStateOf<Directory?>(null) }
     var editing by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var pendingUrl by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf(tag != null) }
     var term by remember { mutableStateOf(tag.orEmpty()) }
     var tab by remember { mutableStateOf(if (search) SharedTab.ALL else SharedTab.MEDIA) }
@@ -279,10 +280,35 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                             Modifier.align(Alignment.BottomStart).padding(6.dp).background(colors.surface, CircleShape))
                     }
                 } else items(matches, span = { GridItemSpan(maxLineSpan) }) { message ->
-                    ListItem(headlineContent = { Text(message.bubbleContent().text.ifBlank { message.text },
-                        maxLines = 2, overflow = TextOverflow.Ellipsis) }, supportingContent = {
-                        Text(message.sender + "  " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", message.date * 1000L))
-                    }, modifier = Modifier.clickable { onJump(message.id) })
+                    val audio = message.attachment?.takeIf { tab == SharedTab.AUDIO }
+                    val urls = if (tab == SharedTab.LINKS) message.webLinks() else emptyList()
+                    fun activate(link: MessageLink) {
+                        if (link.hidden) pendingUrl = link.url else onWeb(link.url)
+                    }
+                    val row = Modifier.combinedClickable(onLongClick = { onJump(message.id) }, onClick = {
+                        when {
+                            urls.size == 1 -> activate(urls.first())
+                            audio != null && !message.selfDestruct && !audio.spoiler &&
+                                state.playableMedia(account, chat.id, message.id) != null -> onMedia(message)
+                            else -> onJump(message.id)
+                        }
+                    })
+                    ListItem(headlineContent = {
+                        Text(audio?.name?.takeIf { it.isNotBlank() } ?: message.bubbleContent().text.ifBlank { message.text },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }, leadingContent = if (audio == null) null else ({
+                        Icon(painterResource(if (audio.kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_media_play),
+                            context.ui("播放"), Modifier.size(44.dp).background(colors.primary, CircleShape).padding(9.dp),
+                            tint = colors.onPrimary)
+                    }), supportingContent = {
+                        Column {
+                            urls.forEach { link ->
+                                Text(link.url, Modifier.fillMaxWidth().combinedClickable(onLongClick = { onJump(message.id) },
+                                    onClick = { activate(link) }).heightIn(min = 48.dp).padding(vertical = 12.dp), color = colors.primary)
+                            }
+                            Text(message.sender + "  " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", message.date * 1000L))
+                        }
+                    }, modifier = row)
                 }
                 if (state.hasOlder) item(span = full) {
                     TextButton(client::loadOlder, enabled = !state.loadingHistory) {
@@ -291,6 +317,11 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                 }
             }
         }
+    }
+    pendingUrl?.let { url ->
+        AlertDialog(onDismissRequest = { pendingUrl = null }, text = { Text(url) }, confirmButton = {
+            TextButton({ pendingUrl = null; onWeb(url) }) { Text(context.ui("打开")) }
+        }, dismissButton = { TextButton({ pendingUrl = null }) { Text(context.ui("取消")) } })
     }
     if (editing) {
         var text by remember { mutableStateOf(info.description) }

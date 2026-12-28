@@ -224,7 +224,7 @@ private fun Modifier.galleryInput(
                 val target = g.next?.takeIf { !cancelled && g.x * g.direction > 0 &&
                     (abs(g.x) > width * .28f || velocity * g.direction > 520.dp.toPx()) }
                 val speed = (abs(velocity) / 2400.dp.toPx()).coerceAtMost(1f)
-                val duration = if (target != null) 240 - (110 * speed).toInt() else 220 - (70 * speed).toInt()
+                val duration = if (target != null) 300 - (80 * speed).toInt() else 260 - (60 * speed).toInt()
                 g.settling = true
                 animationScope.launch {
                     val end = if (target != null) width * g.direction else 0f
@@ -331,7 +331,7 @@ internal fun PlaybackScreen(
             small || !chrome -> 0f
             swiping && motion -> .12f
             else -> 1f
-        }, tween(if (motion && !small) 150 else 0), label = "controls")
+        }, tween(if (motion && !small) 220 else 0), label = "controls")
         val insets = if (small) Modifier else Modifier.windowInsetsPadding(
             WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout))
         val visual = photo || video
@@ -356,7 +356,7 @@ internal fun PlaybackScreen(
                         }
                     }
                     val posterAlpha by animateFloatAsState(if (error || ready || bitmap == null) 0f else 1f,
-                        tween(if (motion && !error) 180 else 0), label = "poster")
+                        tween(if (motion && !error) 240 else 0), label = "poster")
                     LaunchedEffect(ready, posterAlpha) { if (ready && posterAlpha == 0f) bitmap = null }
                     bitmap?.let {
                         Photo(it, Modifier.graphicsLayer {

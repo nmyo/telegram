@@ -25,9 +25,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 internal fun Picture(pictures: Pictures, account: Int, file: Int, edge: Int, modifier: Modifier,
-                     crop: Boolean = true, fallback: @Composable () -> Unit) {
-    key(account, file, edge) {
-        val bitmap by produceState<Bitmap?>(null) { value = pictures.load(file, edge) }
+                     crop: Boolean = true, alternate: Int = 0, fallback: @Composable () -> Unit) {
+    key(account, file, edge, alternate) {
+        val bitmap by produceState<Bitmap?>(null) {
+            value = pictures.load(file, edge) ?: if (alternate > 0 && alternate != file) pictures.load(alternate, edge) else null
+        }
         Box(modifier, contentAlignment = Alignment.Center) {
             val loaded = bitmap
             if (loaded == null) fallback() else Image(loaded.asImageBitmap(), null, Modifier.fillMaxSize(),
@@ -93,7 +95,7 @@ internal fun ConversationBar(client: Client, id: Long, pictures: Pictures, back:
             Picture(pictures, state.account, avatar?.small ?: 0, 256,
                 Modifier.size(48.dp).clip(CircleShape).clickable {
                     if (avatar != null) preview(avatar.big, chat.title) else details(chat)
-                }.padding(4.dp).clip(CircleShape).background(colors.secondaryContainer)) {
+                }.padding(4.dp).clip(CircleShape).background(colors.secondaryContainer), alternate = avatar?.big ?: 0) {
                 Text(contactInitial(chat.title), color = colors.onSecondaryContainer)
             }
             Column(Modifier.weight(1f).clickable { details(chat) }.heightIn(min = 48.dp).padding(start = 8.dp),

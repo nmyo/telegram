@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -115,7 +116,7 @@ private data class AttachmentOption(val title: String, val icon: String, val kin
 private val attachmentOptions = listOf(
     AttachmentOption("相册", "▧", MediaKind.PHOTO),
     AttachmentOption("文档", "▤", MediaKind.DOCUMENT),
-    AttachmentOption("音频", "♫", MediaKind.AUDIO),
+    AttachmentOption("音频", "", MediaKind.AUDIO),
     AttachmentOption("语音", "≋", MediaKind.VOICE)
 )
 
@@ -131,7 +132,9 @@ internal fun AttachmentSheet(choose: (MediaKind) -> Unit, close: () -> Unit) {
                     Column(Modifier.weight(1f).clickable(role = Role.Button) { close(); choose(option.kind) }
                         .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(52.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                            Text(option.icon, color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                            if (option.kind == MediaKind.AUDIO) Icon(painterResource(R.drawable.ic_audio), null,
+                                Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            else Text(option.icon, color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                         }
                         Text(context.ui(option.title), Modifier.padding(vertical = 6.dp), fontSize = 13.sp)
                     }

@@ -105,6 +105,7 @@ class PlaybackActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        applyMotionRate()
         leftPip = false
     }
     private fun showPhoto(target: PlaybackKey) {

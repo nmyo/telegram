@@ -20,6 +20,41 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun botAvatarArrivesAfterChatAndCanBeRemoved() {
+        auth("Ready")
+        chat(7, "10")
+        val bot = td("user", "id" to 7, "type" to td("userTypeBot"))
+        fun update() = client.receive(td("updateUser", "user" to bot))
+        bot.put("profile_photo", td("profilePhoto", "big" to td("file", "id" to 22)))
+        update()
+        assertEquals(Portrait(22, 22), client.screen.chats.single().avatar)
+        bot.remove("profile_photo")
+        update()
+        assertNull(client.screen.chats.single().avatar)
+    }
+
+    @Test fun botAvatarAvailableBeforeChatDoesNotOverrideChatPhoto() {
+        val timeline = Timeline()
+        val photo = td("profilePhoto", "small" to td("file", "id" to 17))
+        timeline.readUser(td("user", "id" to 5, "type" to td("userTypeBot"), "profile_photo" to photo))
+        val raw = td("chat", "id" to 5, "title" to "Bot", "type" to td("chatTypePrivate", "user_id" to 5))
+        assertEquals(17, timeline.readChat(raw).avatar?.small)
+        raw.put("photo", td("chatPhotoInfo", "small" to td("file", "id" to 21)))
+        assertEquals(21, timeline.readChat(raw).avatar?.small)
+    }
+
+    @Test fun sharedLinksKeepTargetAndConfirmationAndExcludeCommands() {
+        val hidden = MessageLink(0, 2, "https://example.org", hidden = true)
+        val links = listOf(hidden, MessageLink(3, 4, "/go"), hidden, MessageLink(5, 6, "http://example.net"))
+        assertEquals(listOf(hidden, links.last()), Message(1, "", false, 0, links = links).webLinks())
+    }
+
+    @Test fun preferSupportedRatesUpTo120() {
+        assertEquals(120f, motionRate(listOf(60f, 90f, 120f, 144f)))
+        assertEquals(90f, motionRate(listOf(60f, 90f, 144f)))
+        assertEquals(0f, motionRate(emptyList()))
+    }
+
     @Test fun openingDoesNotForceReadUnseenMessagesButExplicitMarkDoes() {
         auth("Ready"); chat(1, "5")
         client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to 3))

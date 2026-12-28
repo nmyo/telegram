@@ -151,7 +151,7 @@ class MainActivity : ComponentActivity() {
                     Text(ui(state.error) + ui("　·　点此关闭"), Modifier.padding(16.dp, 12.dp))
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath)) {
                 when {
                     current.auth != Auth.READY -> Login(current.auth, current.account)
                     current.chat != null -> Conversation(current.chat, state)
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         }
         profile?.let { content ->
             BackHandler { profile = null }
-            Surface(Modifier.fillMaxSize()) { Box(Modifier.safeDrawingPadding()) { content() } }
+            Surface(Modifier.fillMaxSize().pageEntrance(content)) { Box(Modifier.safeDrawingPadding()) { content() } }
         }
         portrait?.let { (file, title) ->
             BackHandler { portrait = null }
@@ -181,6 +181,11 @@ class MainActivity : ComponentActivity() {
                 popup { if (dialog === popup) dialog = null }
             }
         } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyMotionRate()
     }
 
     override fun onStart() {
@@ -610,7 +615,7 @@ class MainActivity : ComponentActivity() {
         profile = {
             PeerProfile(client, pictures, account, chat, tag, thumbs, ::close,
                 onJump = { close(); jump(it) },
-                onMedia = { viewMedia(this, client, chat.id, it) },
+                onMedia = { viewMedia(this, client, chat.id, it) }, onWeb = bot::openUrl,
                 onBot = { close(); bot.openBotApp(chat.id, it.userId, it.menuUrl, it.name.ifBlank { chat.title }) },
                 onMenu = { close(); actions.chatMenu(chat.id, jump) })
         }

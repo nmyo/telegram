@@ -100,6 +100,12 @@ internal class Timeline {
     private fun JSONObject.muteOverride(): Boolean? = optJSONObject("notification_settings")
         ?.takeUnless { it.optBoolean("use_default_mute_for") }?.let { it.optInt("mute_for") > 0 }
 
+    private fun Chat.withPhoto(photo: Portrait?): Chat {
+        val fallback = if (photo == null && kind == ChatKind.PRIVATE)
+            users[peerId.takeIf { it > 0 } ?: id]?.takeIf { it.isBot }?.avatar else null
+        return copy(avatar = photo ?: fallback, usesBotAvatar = fallback != null)
+    }
+
     fun readChat(c: JSONObject): Chat {
         val key = c.getLong("id")
         val type = c.optJSONObject("type")
@@ -117,7 +123,7 @@ internal class Timeline {
         return Chat(key, c.getString("title"), if (kind == ChatKind.SECRET) "" else c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
             kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup",
             secretId, secrets[secretId] ?: SecretState.PENDING, c.optJSONObject("last_message")?.optInt("date") ?: 0,
-            c.optJSONObject("photo").portrait(), when (type?.type) {
+            null, when (type?.type) {
                 "chatTypePrivate" -> type.optLong("user_id")
                 "chatTypeBasicGroup" -> type.optLong("basic_group_id")
                 "chatTypeSupergroup" -> type.optLong("supergroup_id")
@@ -126,6 +132,7 @@ internal class Timeline {
             c.optJSONObject("notification_settings"), false,
             c.optBoolean("can_be_deleted_only_for_self"), c.optBoolean("can_be_deleted_for_all_users"),
             c.optBoolean("can_be_reported"), c.optJSONObject("last_message")?.optLong("id") ?: 0L)
+            .withPhoto(c.optJSONObject("photo").portrait())
     }
 
     private fun JSONObject.mainPosition(): JSONObject? {
@@ -351,8 +358,12 @@ internal class Timeline {
                 val bot = updated.bot?.let { b ->
                     if (b.userId == person.id) b.copy(name = person.name, username = person.username, hasMainWebApp = person.hasMainWebApp) else b
                 }
-                return if (selected?.kind == ChatKind.PRIVATE && (selected.peerId.takeIf { it > 0 } ?: selected.id) == person.id)
+                val result = if (selected?.kind == ChatKind.PRIVATE && (selected.peerId.takeIf { it > 0 } ?: selected.id) == person.id)
                     updated.copy(peer = person, bot = bot) else updated.copy(bot = bot)
+                // Private chat IDs equal user IDs. A chat-specific photo takes precedence.
+                val chat = chats[person.id] ?: return result
+                if (chat.kind != ChatKind.PRIVATE || (!chat.usesBotAvatar && (chat.avatar != null || !person.isBot))) return result
+                return storeChat(result, chat.withPhoto(null), deferChats)
             }
             "updateUserStatus" -> {
                 val userId = event.getLong("user_id")
@@ -414,7 +425,7 @@ internal class Timeline {
                     "updateChatPermissions" -> chat.copy(canSend = if (chat.kind == ChatKind.CHANNEL)
                         chat.adminCanPost || event.optJSONObject("permissions")?.optBoolean("can_send_basic_messages", false) == true else chat.canSend)
                     "updateChatIsMarkedAsUnread" -> chat.copy(markedUnread = event.optBoolean("is_marked_as_unread"))
-                    "updateChatPhoto" -> chat.copy(avatar = event.optJSONObject("photo").portrait())
+                    "updateChatPhoto" -> chat.withPhoto(event.optJSONObject("photo").portrait())
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview(),
                         lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0,
@@ -430,6 +441,10 @@ internal class Timeline {
                 }
             }
         }
+        return storeChat(screen, changed, deferChats)
+    }
+
+    private fun storeChat(screen: Screen, changed: Chat, deferChats: Boolean): Screen {
         val previous = chats.put(changed.id, changed)
         if (previous == changed) return screen
         if (previous != null && previous.order > 0) visible.remove(previous)

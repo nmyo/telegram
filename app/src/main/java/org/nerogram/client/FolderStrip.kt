@@ -82,7 +82,7 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
         previous = selected
         launch {
             if (animate) {
-                val spec = tween<Float>(190, easing = Easing { t -> t * (2f - t) })
+                val spec = tween<Float>(260, easing = Easing { t -> t * (2f - t) })
                 launch { left.animateTo(a.toFloat(), spec) }
                 right.animateTo(b.toFloat(), spec)
             } else {
@@ -177,7 +177,7 @@ private fun FolderTabs(folders: List<ChatFolder>, selected: Int, motionEnabled: 
                     index in (active.from + 1)..active.target -> -active.width.toFloat()
                     else -> 0f
                 }
-                val shift by animateFloatAsState(offset, tween(195), label = "folderShift")
+                val shift by animateFloatAsState(offset, tween(250), label = "folderShift")
                 val chosen = folder.id == selected
                 Box(Modifier.height(46.dp).onSizeChanged { widths[index] = it.width }
                     .zIndex(if (raised) 1f else 0f)

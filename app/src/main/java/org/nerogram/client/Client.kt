@@ -22,7 +22,8 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val peerId: Long = 0, val markedUnread: Boolean = false, val muteOverride: Boolean? = null,
     val lastReadInbox: Long = 0, val canSend: Boolean = true, val notificationSettings: JSONObject? = null,
     val adminCanPost: Boolean = false, val canDeleteForSelf: Boolean = false,
-    val canDeleteForAll: Boolean = false, val canReport: Boolean = false, val lastMessageId: Long = 0)
+    val canDeleteForAll: Boolean = false, val canReport: Boolean = false, val lastMessageId: Long = 0,
+    val usesBotAvatar: Boolean = false)
 
 internal fun unreadLabel(count: Int): String {
     if (count <= 0) return ""
@@ -85,6 +86,10 @@ internal fun List<ChatFolder>.inLocalOrder(saved: String?): List<ChatFolder> {
     val ids = saved.split(',').mapNotNull { it.toIntOrNull() }
     return sortedBy { ids.indexOf(it.id).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
 }
+internal fun Message.webLinks() = links.filter {
+    it.url.startsWith("https://", true) || it.url.startsWith("http://", true)
+}.distinctBy { it.url }
+
 internal enum class SharedTab(val title: String) {
     MEDIA("媒体"), FILES("文件"), LINKS("链接"), AUDIO("音频"), ALL("全部");
     fun accepts(m: Message, query: String): Boolean {
@@ -93,7 +98,7 @@ internal enum class SharedTab(val title: String) {
             MEDIA -> kind == MediaKind.PHOTO || kind == MediaKind.VIDEO
             FILES -> kind == MediaKind.DOCUMENT || kind == MediaKind.STICKER
             AUDIO -> kind == MediaKind.AUDIO || kind == MediaKind.VOICE
-            LINKS -> m.links.any { it.url.startsWith("http", true) }
+            LINKS -> m.webLinks().isNotEmpty()
             ALL -> true
         }
         return included && when {

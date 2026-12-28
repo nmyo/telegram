@@ -391,7 +391,9 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
         Row(Modifier.heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
             if (doc && thumb > 0) Picture(thumb, 160, false, Modifier.size(52.dp).clip(MaterialTheme.shapes.small))
             else if (doc || audio) Box(Modifier.size(44.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
-                Text(if (doc) action else "▶", color = colors.onPrimary, fontSize = 17.sp)
+                if (doc) Text(action, color = colors.onPrimary, fontSize = 17.sp)
+                else Icon(painterResource(if (a.kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_media_play),
+                    title, Modifier.size(26.dp), tint = colors.onPrimary)
             }
             val pad = if (doc || audio) Modifier.weight(1f).padding(horizontal = 9.dp) else Modifier
             Column(pad) {

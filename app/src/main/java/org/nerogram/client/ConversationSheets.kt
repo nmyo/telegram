@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,17 +60,17 @@ private fun ConversationSheet(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val progress = remember { Animatable(if (context.motionEnabled()) 0f else 1f) }
-    LaunchedEffect(progress) { progress.animateTo(1f, tween(185)) }
+    LaunchedEffect(progress) { progress.animateTo(1f, tween(280)) }
     BackHandler(onBack = close)
     Surface(Modifier.fillMaxSize().graphicsLayer {
         translationX = 24.dp.toPx() * (1f - progress.value)
         alpha = progress.value
     }) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            Row(Modifier.fillMaxWidth().background(colors.primaryContainer).heightIn(min = 56.dp).padding(end = 10.dp),
+            Row(Modifier.fillMaxWidth().background(colors.surfaceContainer).heightIn(min = 56.dp).padding(end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = close) {
-                    Icon(painterResource(R.drawable.ic_menu_revert), context.ui("返回"), tint = colors.onPrimaryContainer)
+                    Icon(painterResource(R.drawable.ic_menu_revert), context.ui("返回"), tint = colors.onSurface)
                 }
                 header()
             }
@@ -183,7 +182,7 @@ internal fun PinnedList(
     val pins = state.pinnedMessages
     ConversationSheet(close, {
         Text(context.ui("置顶消息") + if (pins.isEmpty()) "" else " (${pins.size})",
-            color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium,
             fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }) {
         if (pins.isEmpty()) SheetHint(context.ui("暂无置顶消息"))
@@ -255,14 +254,17 @@ private fun MessageResults(
             Row(Modifier.fillMaxWidth().clickable { onClick(message) }
                 .padding(if (pinned) 12.dp else 14.dp, if (pinned) 8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (pictures != null && message.attachment != null) PinThumbnail(pictures, message.attachment, false)
+                if (pictures != null) PinThumbnail(pictures, message.attachment, false)
                 val preview = context.resultPreview(message, pinned)
                 Column(Modifier.weight(1f).padding(horizontal = if (pinned) 12.dp else 0.dp)) {
                     Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(context.resultMeta(message, pinned, preview), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (unpin != null) TextButton(onClick = { unpin(message) }) {
+                if (unpin != null) FilledTonalButton(onClick = { unpin(message) },
+                    contentPadding = PaddingValues(horizontal = 12.dp), colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
                     Text(context.ui("取消置顶"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -277,8 +279,7 @@ private fun PinThumbnail(pictures: Pictures, media: Attachment?, compact: Boolea
     val symbol = when (kind) {
         MediaKind.PHOTO -> "▧"
         MediaKind.VIDEO -> "▶"
-        MediaKind.AUDIO -> "♫"
-        MediaKind.VOICE -> "≋"
+        MediaKind.AUDIO, MediaKind.VOICE -> ""
         MediaKind.DOCUMENT -> "▤"
         MediaKind.STICKER -> "◈"
         null -> ""
@@ -288,6 +289,11 @@ private fun PinThumbnail(pictures: Pictures, media: Attachment?, compact: Boolea
         if (media == null) {
             Icon(painterResource(R.drawable.ic_chat_pin), null, Modifier.size(18.dp), tint = colors.onPrimaryContainer)
         } else {
+            val icon = Modifier.padding(bottom = if (compact) 0.dp else 12.dp)
+            if (kind == MediaKind.AUDIO || kind == MediaKind.VOICE) {
+                Icon(painterResource(if (kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_media_play),
+                    null, icon.size(if (compact) 22.dp else 28.dp), tint = colors.onPrimaryContainer)
+            } else Text(symbol, icon, color = colors.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = if (compact) 15.sp else 22.sp)
             if (!media.spoiler && media.previewId > 0) {
                 val edge = if (compact) 80 else 160
                 key(pictures, media.previewId, edge) {
@@ -296,10 +302,10 @@ private fun PinThumbnail(pictures: Pictures, media: Attachment?, compact: Boolea
                     }
                     image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 }
-            } else Text(symbol, color = colors.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = if (compact) 15.sp else 22.sp)
+            }
             if (!compact) Text(LocalContext.current.pinKind(media.kind), Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = 3.dp).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(4.dp, 1.dp),
-                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+                .padding(bottom = 3.dp).background(colors.inverseSurface, RoundedCornerShape(8.dp)).padding(4.dp, 1.dp),
+                color = colors.inverseOnSurface, fontWeight = FontWeight.Bold, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
         }
     }
 }
@@ -339,7 +345,7 @@ internal fun PinnedBanner(
         val latest = client.state.value
         return if (latest.account == account) latest.bannerPins(id, hidden) else emptyList()
     }
-    Row(Modifier.fillMaxWidth().background(colors.surfaceVariant).clickable {
+    Row(Modifier.fillMaxWidth().background(colors.surfaceContainerLow).clickable {
         val current = currentPins()
         if (current.isNotEmpty()) {
             val start = index.coerceIn(0, current.lastIndex)
@@ -359,7 +365,7 @@ internal fun PinnedBanner(
         }
         if (multiple) {
             val description = context.ui("全部置顶消息")
-            FilledIconButton(onClick = {
+            FilledTonalIconButton(onClick = {
                 showList { selected ->
                     val match = currentPins().indexOfFirst { it.id == selected.id }
                     if (match >= 0) index = match
@@ -369,11 +375,12 @@ internal fun PinnedBanner(
             }
         } else {
             val description = context.ui("取消置顶")
-            IconButton(onClick = { confirming = true }, modifier = Modifier.size(36.dp).semantics { contentDescription = description }) {
-                Text("×", fontSize = 22.sp, color = colors.onSurfaceVariant)
+            FilledTonalIconButton(onClick = { confirming = true }, modifier = Modifier.semantics { contentDescription = description }) {
+                Text("×", fontSize = 22.sp)
             }
         }
     }
+    HorizontalDivider(color = colors.outlineVariant)
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
         title = { Text(context.ui("取消置顶")) },
