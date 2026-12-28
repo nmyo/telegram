@@ -44,7 +44,7 @@ internal fun LoginScreen(client: Client, account: Int, auth: Auth, title: String
                 if (phone) Image(painterResource(R.drawable.nero_cat), null, Modifier.size(64.dp))
                 Text(ctx.ui(title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                 Text(ctx.ui(prompt), textAlign = TextAlign.Center)
-                Text(ctx.ui("NeroGram 是非官方第三方客户端，与 Telegram 无任何关联。"),
+                Text(ctx.ui("NeroGram 是使用 Telegram API 的非官方客户端，未经 Telegram 官方背书。"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center)
                 val hint = when {

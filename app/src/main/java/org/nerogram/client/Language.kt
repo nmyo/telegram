@@ -11,6 +11,12 @@ internal fun Context.ui(text: String): String {
     }
     if (!english) return text
     return when (text) {
+        "NeroGram 是使用 Telegram API 的非官方客户端，未经 Telegram 官方背书。" ->
+            "NeroGram is an unofficial client using the Telegram API. It is not endorsed by Telegram."
+        "按住查看，松开关闭" -> "Hold to view, release to close"
+        "赞助" -> "Sponsored"
+        "推荐" -> "Recommended"
+        "打开链接" -> "Open link"
         "代理设置" -> "Proxy settings"
         "启用代理" -> "Use proxy"
         "服务器" -> "Server"

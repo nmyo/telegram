@@ -20,6 +20,46 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun sponsoredImpressionsRequireExplicitVisibilityAndUseTypedIds() {
+        auth("Ready"); chat(1, "10"); client.showPanel(Panel.SEARCH); client.search("test")
+        reply(wire.last { it.type == "getSearchSponsoredChats" }, td("sponsoredChats", "chats" to JSONArray().put(
+            td("sponsoredChat", "unique_id" to 91L, "chat_id" to 1))))
+        assertFalse(wire.any { it.type == "viewSponsoredChat" })
+        client.viewSponsoredChat(92)
+        assertFalse(wire.any { it.type == "viewSponsoredChat" })
+        client.viewSponsoredChat(91)
+        client.reportAd(1, 0, 0, 91, "") {}
+        client.openSponsoredChat(91, 1)
+        for (op in listOf("viewSponsoredChat", "reportSponsoredChat", "openSponsoredChat"))
+            assertEquals(91L, wire.single { it.type == op }.getLong("sponsored_chat_unique_id"))
+        client.viewVideoAd(92); client.clickVideoAd(92, ""); client.reportAd(2, 0, 0, 92, "") {}
+        for (op in listOf("view", "click", "report"))
+            assertEquals(92L, wire.single { it.type == op + "VideoMessageAdvertisement" }.getLong("advertisement_unique_id"))
+    }
+
+    @Test fun protectedPhotoHasNoPublicPreviewOrGalleryEntry() {
+        val content = td("messagePhoto", "is_secret" to true, "photo" to td("photo", "sizes" to JSONArray().put(
+            td("photoSize", "width" to 90, "height" to 90, "photo" to td("file", "id" to 7)))))
+        val message = Timeline().message(msg(10).put("content", content).put("can_be_saved", true)
+            .put("self_destruct_type", td("messageSelfDestructTypeImmediately")))
+        assertNull(content.attachment())
+        assertTrue(message.selfDestructImmediately); assertFalse(message.shareable)
+        assertEquals(7, message.attachment?.fileId); assertEquals(0, message.attachment?.previewId)
+        assertTrue(message.attachment!!.spoiler)
+        val state = Screen(auth = Auth.READY, messages = listOf(message), selected = Chat(1, "chat", "", 0, 1))
+        assertNull(state.viewableMedia(state.account, 1, 10))
+    }
+
+    @Test fun typingOmitsAbsentTopicAndContentOpeningIsExplicit() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.single())
+        client.typing(1)
+        assertFalse(wire.last { it.type == "sendChatAction" }.has("topic_id"))
+        client.openContent(2, 10); client.openContent(1, -1)
+        assertFalse(wire.any { it.type == "openMessageContent" })
+        client.openContent(1, 10)
+        assertEquals(10L, wire.single { it.type == "openMessageContent" }.getLong("message_id"))
+    }
+
     @Test fun receiptsFollowOutboxIndependentlyOfUnreadCounts() {
         auth("Ready")
         val last = msg(10).put("is_outgoing", true)

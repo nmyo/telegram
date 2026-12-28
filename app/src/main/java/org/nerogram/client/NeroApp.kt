@@ -191,10 +191,11 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun online(online: Boolean) { actions.add { online(online) } }
     override fun typing(chatId: Long) { actions.add { typing(chatId) } }
     override fun openContent(chatId: Long, messageId: Long) { actions.add { openContent(chatId, messageId) } }
-    override fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean) {
-        actions.add { clickSponsored(chatId, messageId, isMedia) }
+    override fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean, fullscreen: Boolean) {
+        actions.add { clickSponsored(chatId, messageId, isMedia, fullscreen) }
     }
     override fun viewSponsored(chatId: Long, messageId: Long) { actions.add { viewSponsored(chatId, messageId) } }
+    override fun viewSponsoredChat(uniqueId: Long) { actions.add { viewSponsoredChat(uniqueId) } }
     override fun openSponsoredChat(uniqueId: Long, chatId: Long) { actions.add { openSponsoredChat(uniqueId, chatId) } }
     override fun reportAd(kind: Int, chatId: Long, messageId: Long, uniqueId: Long, optionId: String, done: (JSONObject) -> Unit) {
         actions.add { reportAd(kind, chatId, messageId, uniqueId, optionId, done) }

@@ -109,6 +109,7 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         if (this.item?.kind != item.kind) {
             loop = Player.REPEAT_MODE_OFF
         }
+        notified = false
         this.item = item
         session?.setMetadata(android.media.MediaMetadata.Builder()
             .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, item.name.ifBlank { app.ui(if (item.kind == MediaKind.VOICE) "语音" else "音频") })
@@ -155,8 +156,13 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         }
     }
 
+    private var notified = false
     override fun onEvents(player: Player, events: Player.Events) {
         if (player !== engine) return
+        if (!notified && item?.kind != MediaKind.VIDEO && player.isPlaying) {
+            key?.let { client.openContent(it.chat, it.message) }
+            notified = true
+        }
         if (!player.isPlaying || events.contains(Player.EVENT_POSITION_DISCONTINUITY)) checkpoint()
         val ended = player.playbackState == Player.STATE_ENDED
         val active = this.active

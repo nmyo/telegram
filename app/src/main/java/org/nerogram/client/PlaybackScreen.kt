@@ -2,9 +2,7 @@
 
 package org.nerogram.client
 
-import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
@@ -47,7 +45,11 @@ import kotlin.math.roundToInt
 private data class AdOptions(val title: String, val choices: List<Pair<String, String>>)
 
 @Composable
-private fun VideoAds(client: Client, id: PlaybackKey, modifier: Modifier) {
+private fun VideoAds(client: Client, pictures: Pictures, id: PlaybackKey, playing: Boolean, modifier: Modifier) {
+    val active by rememberUpdatedState(playing && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused)
+    var visible by remember { mutableStateOf(false) }
+    var url by remember { mutableStateOf("") }
+    if (url.isNotBlank()) SponsorLink(url) { url = "" }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var current by remember { mutableStateOf<VideoAdvertisement?>(null) }
@@ -85,43 +87,57 @@ private fun VideoAds(client: Client, id: PlaybackKey, modifier: Modifier) {
         client.videoAds(id.chat, id.message) { response.complete(it) }
         val ads = response.await()
         ads.items.forEachIndexed { index, ad ->
-            delay((if (index == 0) ads.startDelay else ads.betweenDelay).coerceAtLeast(0) * 1000L)
+            suspend fun waitActive(ms: Long, displayed: Boolean, closed: CompletableDeferred<Unit>? = null) {
+                var remaining = ms
+                var last = android.os.SystemClock.elapsedRealtime()
+                while (closed?.isCompleted != true) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (active && (!displayed || visible)) {
+                        remaining -= (now - last).coerceAtMost(100)
+                        if (remaining <= 0) return
+                    }
+                    last = now
+                    delay(50)
+                }
+            }
+            waitActive((if (index == 0) ads.startDelay else ads.betweenDelay).coerceAtLeast(0) * 1000L, false)
             val minimum = ad.minDuration.coerceAtLeast(0) * 1000L
             val maximum = (ad.maxDuration.takeIf { it > 0 } ?: 30) * 1000L
             val close = CompletableDeferred<Unit>()
             dismiss = close
             current = ad
             unlocked = false
-            delay(minOf(minimum, maximum))
+            visible = false
+            waitActive(0, true)
             client.viewVideoAd(ad.uniqueId)
+            waitActive(minOf(minimum, maximum), true)
             unlocked = true
-            withTimeoutOrNull(maximum - minimum) { close.await() }
+            waitActive(maximum - minimum, true, close)
             current = null
             dismiss = null
         }
     }
-    current?.let { ad ->
+    current?.let { ad -> key(ad.uniqueId) {
         Surface(onClick = {
             client.clickVideoAd(ad.uniqueId, ad.sponsorUrl)
-            if (ad.sponsorUrl.isNotBlank()) runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ad.sponsorUrl)).addCategory(Intent.CATEGORY_BROWSABLE))
-            }.onFailure { message(context.ui("无法打开链接")) }
-        }, modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+            url = ad.sponsorUrl
+        }, modifier = modifier.fillMaxWidth().adVisibility { visible = it }, shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface.copy(alpha = .94f)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    SponsorImage(pictures, ad.avatar, Modifier.size(32.dp).clip(CircleShape))
                     Text(ad.title.ifBlank { context.ui("赞助") }, Modifier.weight(1f), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                     if (ad.canBeReported) TextButton(onClick = { report(ad, "") }) { Text(context.ui("举报")) }
                     TextButton(enabled = unlocked, onClick = { dismiss?.complete(Unit) }) { Text(context.ui("关闭")) }
                 }
                 Text(listOf(context.ui("赞助"), ad.sponsorName).filter { it.isNotBlank() }.joinToString(" · "),
-                    maxLines = 1, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(listOf(ad.text, ad.additionalInfo).filter { it.isNotBlank() }.joinToString("\n"),
-                    maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall)
             }
         }
-    }
+    } }
     options?.let { menu ->
         BackHandler { options = null }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)).clickable { options = null },
@@ -284,8 +300,14 @@ internal fun PlaybackScreen(
                 val full = pictures.load(id.fileId, 2048)
                 if (client.state.value.account == id.account) {
                     if (full == null) Toast.makeText(context, context.ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
-                    else bitmap = full
+                    else { bitmap = full; ready = true }
                 }
+            }
+        }
+        LaunchedEffect(ready) {
+            if (ready && (photo || video)) {
+                withFrameNanos { }
+                if (client.state.value.account == id.account) client.openContent(id.chat, id.message)
             }
         }
         LaunchedEffect(g, g.next) {
@@ -424,7 +446,7 @@ internal fun PlaybackScreen(
                     }
                 }
             }
-            if (!small && video && !ended) VideoAds(client, id, Modifier.align(Alignment.TopCenter).padding(12.dp))
+            if (!small && video && !ended) VideoAds(client, pictures, id, playing && ready, Modifier.align(Alignment.TopCenter).padding(12.dp))
         }
     }
 }

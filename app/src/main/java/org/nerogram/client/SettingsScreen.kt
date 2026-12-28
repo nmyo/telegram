@@ -86,7 +86,7 @@ private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo
         }
         item { CheckUpdates() }
         item {
-            Text(ctx.ui("NeroGram 是非官方第三方客户端，与 Telegram 无任何关联。"),
+            Text(ctx.ui("NeroGram 是使用 Telegram API 的非官方客户端，未经 Telegram 官方背书。"),
                 Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }

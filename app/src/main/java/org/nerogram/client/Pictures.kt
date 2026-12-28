@@ -54,7 +54,7 @@ internal class Pictures(private val client: Client) {
         return bitmap
     }
 
-    private fun decodeSample(path: String, edge: Int): Bitmap? {
+    internal fun decodeSample(path: String, edge: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
         BitmapFactory.decodeFile(path, options)
         if (options.outWidth <= 0 || options.outHeight <= 0) return null

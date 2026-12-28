@@ -450,6 +450,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun saveAttachment(chatId: Long, message: Message, attachment: Attachment) {
+        if (!message.shareable || message.selfDestruct) return
         val name = attachmentName(attachment)
         val mime = attachmentMime(attachment, name)
         saveCode = if (saveCode >= 65535) 5000 else saveCode + 1
@@ -503,6 +504,11 @@ class MainActivity : ComponentActivity() {
 
     internal fun canSubmitMessage(id: Long, command: Boolean) =
         canSend(id) && pick == null && (!command || copying == null)
+
+    internal fun protectedMedia(id: Long, message: Message) {
+        if (!message.selfDestruct || message.outgoing || message.attachment == null) return
+        dialog = { close -> ProtectedMedia(client, pictures, id, message, close) }
+    }
 
     private fun canSend(id: Long): Boolean {
         val s = client.state.value
@@ -612,7 +618,7 @@ class MainActivity : ComponentActivity() {
                 onMedia = { message ->
                     val file = message.attachment
                     if (file != null && file.kind in setOf(MediaKind.DOCUMENT, MediaKind.STICKER)) {
-                        if (file.path.isNotBlank()) openAttachment(this, file)
+                        if (file.path.isNotBlank()) openAttachment(this, file, chat.id, message.id)
                         else if (!file.downloading) client.download(file.fileId)
                     } else viewMedia(this, client, chat.id, message)
                 }, onWeb = bot::openUrl,
@@ -684,11 +690,8 @@ class MainActivity : ComponentActivity() {
                 dialog = { close -> PinnedList(client, pictures, id, jump, select, close) }
             }
             Box(Modifier.weight(1f)) {
-                ConversationTimeline(client, id, { collection != null && portrait == null && profile == null && dialog == null },
-                    visible = { visible = it }, open = { ad ->
-                        client.clickSponsored(id, ad.id, false)
-                        if (ad.sponsorUrl.isNotBlank()) bot.openUrl(ad.sponsorUrl)
-                    }, report = { bot.reportAdFlow(0, id, it.id, 0) }) { group, timestamps, highlight ->
+                ConversationTimeline(client, pictures, id, { collection != null && portrait == null && profile == null && dialog == null },
+                    visible = { visible = it }, report = { bot.reportAdFlow(0, id, it.id, 0) }) { group, timestamps, highlight ->
                     MessageBubble(client, pictures, id, group, timestamps, chat, highlight,
                         { groupProfile(chat, jump, it) }, { if (canSend(id)) draft.mention(it.senderUsername) },
                         { actions.messageMenu(id, it) }, { msg, button -> bot.pressButton(id, msg, button) },

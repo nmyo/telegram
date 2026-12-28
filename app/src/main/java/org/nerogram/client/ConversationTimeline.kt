@@ -15,8 +15,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Boolean,
-    visible: (Set<Long>) -> Unit, open: (SponsoredMessage) -> Unit, report: (SponsoredMessage) -> Unit,
+internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, readable: () -> Boolean,
+    visible: (Set<Long>) -> Unit, report: (SponsoredMessage) -> Unit,
     bubble: @Composable (List<Message>, Boolean, Long) -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val chat = state.selected?.takeIf { it.id == id } ?: return
@@ -68,9 +68,13 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
                         }
                     }
                 }
-                messages.mapNotNull { it.sponsored }.forEach { if (viewed.add(it.id)) client.viewSponsored(id, it.id) }
             }
         }
+    }
+    val sponsor: @Composable (SponsoredMessage) -> Unit = { ad ->
+        key(ad.id) { Sponsor(client, pictures, id, ad, report, canRead) {
+            if (canRead && readable() && viewed.add(ad.id)) client.viewSponsored(id, ad.id)
+        } }
     }
     val nearStart by remember { derivedStateOf {
         val info = list.layoutInfo
@@ -82,8 +86,7 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
     Column(Modifier.fillMaxSize().background(chatBackdrop(ctx.getSharedPreferences("appearance", 0).getInt("backdrop", 0)))) {
         if (chat.kind == ChatKind.PRIVATE && state.messages.size >= 2) {
             state.sponsoredMessages.firstOrNull { it.id != 0L }?.let { ad ->
-                LaunchedEffect(ad.id) { if (viewed.add(ad.id)) client.viewSponsored(id, ad.id) }
-                Sponsor(ad, open, report)
+                key(ad.id) { sponsor(ad) }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -104,7 +107,7 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
                         first.pinTargetId != 0L -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             TextButton({ client.jumpToMessage(id, first.pinTargetId) }) { Text(pinText(state, first, ctx)) }
                         }
-                        ad != null -> Sponsor(ad, open, report)
+                        ad != null -> sponsor(ad)
                         else -> bubble(group, state.timestamps, highlighted.takeIf { h -> group.any { it.id == h } } ?: 0L)
                     }
                 }
@@ -141,22 +144,4 @@ private fun pinText(state: Screen, message: Message, ctx: android.content.Contex
         else -> if (english) "a message" else "一条消息"
     }
     return if (english) "$actor pinned $label" else "$actor 置顶了$label"
-}
-
-@Composable
-private fun Sponsor(ad: SponsoredMessage, open: (SponsoredMessage) -> Unit, report: (SponsoredMessage) -> Unit) {
-    val ctx = LocalContext.current
-    Card({ open(ad) }, Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Text(listOf(ctx.ui(if (ad.isRecommended) "推荐" else "赞助"), ad.title).filter(String::isNotBlank).joinToString(" · "),
-                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-            Text(ad.text.ifBlank { ad.buttonText }, maxLines = 3)
-            Text(listOf(ad.sponsorName, ad.additionalInfo).filter(String::isNotBlank).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall)
-            Row {
-                TextButton({ open(ad) }, Modifier.weight(1f)) { Text(ad.buttonText.ifBlank { ctx.ui("打开") }) }
-                if (ad.canBeReported) TextButton({ report(ad) }) { Text(ctx.ui("举报")) }
-            }
-        }
-    }
 }

@@ -15,7 +15,8 @@ import java.util.UUID
 // No filesystem path is accepted from the caller. Grants expire on process death.
 class MediaProvider : ContentProvider() {
     companion object {
-        private val files = linkedMapOf<Uri, File>()
+        private class Grant(val file: File, var opened: (() -> Unit)?)
+        private val files = linkedMapOf<Uri, Grant>()
         internal fun localFile(context: Context, path: String, account: Int? = null): File? {
             if (path.isBlank()) return null
             val root = context.filesDir.canonicalFile
@@ -32,22 +33,28 @@ class MediaProvider : ContentProvider() {
             }
         }
 
-        fun grant(context: Context, attachment: Attachment): Uri = synchronized(files) {
+        fun grant(context: Context, attachment: Attachment, opened: (() -> Unit)? = null): Uri = synchronized(files) {
             val file = requireNotNull(localFile(context, attachment.path))
             val uri = Uri.parse("content://${context.packageName}.tdmedia/" + UUID.randomUUID())
             if (files.size >= 32) files.remove(files.keys.first())
-            files[uri] = file
+            files[uri] = Grant(file, opened)
             uri
         }
         internal fun release(uri: Uri) { synchronized(files) { files.remove(uri) } }
         fun clear() = synchronized(files) { files.clear() }
     }
 
-    private fun file(uri: Uri) = synchronized(files) { files[uri] ?: throw FileNotFoundException() }
+    private fun file(uri: Uri) = synchronized(files) { files[uri]?.file ?: throw FileNotFoundException() }
     override fun onCreate() = true
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw FileNotFoundException()
-        return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+        val descriptor = ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+        val opened = synchronized(files) {
+            val grant = files[uri]
+            grant?.opened.also { grant?.opened = null }
+        }
+        opened?.invoke()
+        return descriptor
     }
     override fun getType(uri: Uri) = MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(file(uri).extension.lowercase()) ?: "application/octet-stream"
@@ -63,9 +70,13 @@ class MediaProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 }
 
-fun openAttachment(activity: Activity, attachment: Attachment) {
+fun openAttachment(activity: Activity, attachment: Attachment, chatId: Long, messageId: Long) {
+    val client = (activity.application as NeroApp).client
+    val account = client.state.value.account
     try {
-        openExternally(activity, MediaProvider.grant(activity, attachment))
+        openExternally(activity, MediaProvider.grant(activity, attachment) {
+            if (account == client.state.value.account) client.openContent(chatId, messageId)
+        })
     } catch (_: Exception) {
         Toast.makeText(activity, "无法打开附件，请检查文件和查看器", Toast.LENGTH_SHORT).show()
     }

@@ -40,7 +40,7 @@ private val webLink = Regex(
     RegexOption.IGNORE_CASE
 )
 
-private fun webUrl(raw: String): String? {
+internal fun webUrl(raw: String): String? {
     if (raw.any { it.isWhitespace() || it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
     val explicit = raw.startsWith("https://", true) || raw.startsWith("http://", true)
     if (!explicit && "://" in raw) return null
@@ -240,7 +240,7 @@ internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modi
     }
     var pending by remember(m.id, text, links) { mutableStateOf<MessageLink?>(null) }
     fun open(link: MessageLink) {
-        if (link.isCommand || link.isTag || link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
+        if (m.sponsored != null || link.isCommand || link.isTag || link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE)
         runCatching { context.startActivity(intent) }.onFailure {
             Toast.makeText(context, context.ui("无法打开链接"), Toast.LENGTH_SHORT).show()

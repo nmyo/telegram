@@ -85,13 +85,13 @@ internal class MessageActions(
             actions[ui("跳转到消息")] = { client.jumpToPlayback(key) }
         }
         actions[ui("回复")] = { session.messageInput(message, false) }
-        actions[ui("转发")] = { session.forwardTo(message.id) }
+        if (!message.selfDestruct) actions[ui("转发")] = { session.forwardTo(message.id) }
         if (content.text.isNotBlank()) actions[ui("复制文本")] = {
             host.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
                 ClipData.newPlainText(message.sender.ifBlank { ui("消息") }, content.text))
             notice(ui("已复制文本"))
         }
-        message.attachment?.let { item ->
+        message.attachment?.takeIf { message.shareable && !message.selfDestruct }?.let { item ->
             actions[ui("保存到本地")] = { saveAttachment(id, message, item) }
             if (message.shareable && item.path.isBlank() && !item.downloading) {
                 actions[ui("下载")] = {

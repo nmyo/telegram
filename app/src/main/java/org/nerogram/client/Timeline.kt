@@ -195,7 +195,7 @@ internal class Timeline {
         val origin = forwardOrigin(raw)
         return Message(raw.getLong("id"), text, raw.optBoolean("is_outgoing"),
             raw.optInt("date"), name.orEmpty(), status,
-            if (shareable || selfDestruct) content.attachment() else null, shareable,
+            if (shareable || selfDestruct) content.attachment(selfDestruct) else null, shareable,
             raw.optBoolean("is_outgoing") && content.type == "messageText",
             raw.optJSONObject("reply_to")?.optLong("message_id") ?: 0,
             if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
@@ -205,7 +205,7 @@ internal class Timeline {
             origin?.label.orEmpty(),
             if (content.type == "messagePinMessage") content.optLong("message_id") else 0L,
             selfDestruct, destruct?.optInt("self_destruct_time") ?: 0,
-            destruct?.type == "messageSelfDestructTypeImmediately", false,
+            destruct?.type == "messageSelfDestructTypeImmediately", raw.optDouble("self_destruct_in", 0.0) > 0,
             if (sender?.type == "messageSenderUser") sender.optLong("user_id") else 0L,
             raw.optLong("via_bot_user_id"), null, false,
             origin?.chatId ?: 0L, origin?.messageId ?: 0L, origin?.userId ?: 0L,
@@ -377,7 +377,7 @@ internal class Timeline {
                 val messageId = event.getLong("message_id")
                 fun Message.updated() = if (this.id == messageId) copy(text = bodyText, links = content.messageLinks(bodyText),
                     captionAbove = content.optBoolean("show_caption_above_media"),
-                    attachment = if (shareable || selfDestruct) content.attachment() else null,
+                    attachment = if (shareable || selfDestruct) content.attachment(selfDestruct) else null,
                     styles = content.messageStyles(bodyText), editSource = if (outgoing) content.editSource() else null,
                     pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
                 val changed = screen.shared[messageId]?.updated()

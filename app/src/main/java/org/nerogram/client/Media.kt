@@ -48,8 +48,8 @@ internal fun Attachment.formatLabel(): String {
     return listOfNotNull(ext, mime.takeUnless { it.isBlank() || it == "application/octet-stream" }).joinToString(" · ")
 }
 
-internal fun JSONObject.attachment(): Attachment? {
-    if (optBoolean("is_secret")) return null
+internal fun JSONObject.attachment(protectedView: Boolean = false): Attachment? {
+    if (!protectedView && optBoolean("is_secret")) return null
     val (kind, key) = when (type) {
         "messagePhoto" -> MediaKind.PHOTO to "photo"
         "messageVideo" -> MediaKind.VIDEO to "video"
@@ -90,7 +90,7 @@ internal fun JSONObject.attachment(): Attachment? {
     val mime = media.optString("mime_type").ifBlank { if (key == "photo") "image/jpeg" else "" }
     val name = if (actual == MediaKind.AUDIO) media.audioLabel() else media.optString("file_name", media.optString("emoji"))
     return Attachment(id, actual, name, bytes = maxOf(file.optLong("size"), file.optLong("expected_size")),
-        previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration"),
+        previewId = if (protectedView) 0 else preview, spoiler = protectedView || optBoolean("has_spoiler"), duration = media.optInt("duration"),
         width = dimensions.optInt("width"), height = dimensions.optInt("height"), roundVideo = key == "video_note",
         mime = mime, fileName = media.optString("file_name")).updated(file)
 }

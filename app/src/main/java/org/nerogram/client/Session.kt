@@ -1049,15 +1049,21 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun typing(chatId: Long) {
         val chat = screen.selected ?: return
-        if (screen.auth != Auth.READY || chat.id != chatId || chat.kind == ChatKind.SECRET) return
-        write(td("sendChatAction", "chat_id" to chatId, "topic_id" to 0,
+        if (screen.auth != Auth.READY || chat.id != chatId ||
+            (chat.kind == ChatKind.SECRET && chat.secretState != SecretState.READY)) return
+        write(td("sendChatAction", "chat_id" to chatId,
             "business_connection_id" to "", "action" to td("chatActionTyping")))
     }
 
     fun openContent(chatId: Long, messageId: Long) {
-        if (screen.auth != Auth.READY || screen.selected?.id != chatId) return
+        if (screen.auth != Auth.READY || messageId <= 0 ||
+            (screen.selected?.id != chatId && screen.activePlayback?.chat != chatId)) return
         write(td("openMessageContent", "chat_id" to chatId, "message_id" to messageId))
     }
+
+    private fun JSONObject?.sponsorAvatar(): Int = this?.optJSONObject("photo")?.let {
+        td("messagePhoto", "photo" to it).attachment()?.previewId
+    } ?: 0
 
     private fun loadAds(chat: Chat) {
         val page = generation
@@ -1072,11 +1078,16 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 val ads = (0 until items.length()).mapNotNull { i ->
                     val m = items.optJSONObject(i) ?: return@mapNotNull null
                     val sponsor = m.optJSONObject("sponsor")
-                    SponsoredMessage(m.optLong("message_id"), m.optString("title"),
-                        m.optJSONObject("content")?.let { store.contentText(it) }.orEmpty(),
+                    val body = m.optJSONObject("content")?.let { content ->
+                        val text = store.contentText(content)
+                        Message(m.optLong("message_id"), text, false, 0, attachment = content.attachment(),
+                            links = content.messageLinks(text), styles = content.messageStyles(text)).bubbleContent()
+                    }
+                    SponsoredMessage(m.optLong("message_id"), m.optString("title"), body?.text.orEmpty(),
                         sponsor?.optString("url").orEmpty(), sponsor?.optString("info").orEmpty(),
                         m.optString("button_text"), m.optBoolean("is_recommended"),
-                        m.optBoolean("can_be_reported"), m.optString("additional_info"))
+                        m.optBoolean("can_be_reported"), m.optString("additional_info"),
+                        body, sponsor.sponsorAvatar(), m.optInt("accent_color_id", -1))
                 }
                 screen = screen.copy(sponsoredMessages = ads,
                     sponsoredMessagesBetween = result.optInt("messages_between", 0).coerceAtLeast(0))
@@ -1096,10 +1107,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean) {
+    fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean, fullscreen: Boolean) {
         if (screen.auth != Auth.READY) return
         write(td("clickChatSponsoredMessage", "chat_id" to chatId, "message_id" to messageId,
-            "is_media_click" to isMedia, "from_fullscreen" to false))
+            "is_media_click" to isMedia, "from_fullscreen" to fullscreen))
     }
 
     fun viewSponsored(chatId: Long, messageId: Long) {
@@ -1108,10 +1119,15 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             "source" to td("messageSourceOther"), "force_read" to false))
     }
 
+    fun viewSponsoredChat(uniqueId: Long) {
+        if (screen.auth == Auth.READY && uniqueId != 0L && screen.panel == Panel.SEARCH &&
+            screen.sponsoredChats.any { it.uniqueId == uniqueId })
+            write(td("viewSponsoredChat", "sponsored_chat_unique_id" to uniqueId))
+    }
+
     fun openSponsoredChat(uniqueId: Long, chatId: Long) {
         if (screen.auth != Auth.READY || uniqueId == 0L) return
-        write(td("viewSponsoredChat", "unique_id" to uniqueId))
-        write(td("openSponsoredChat", "unique_id" to uniqueId))
+        write(td("openSponsoredChat", "sponsored_chat_unique_id" to uniqueId))
         val cached = store.chat(chatId)
         if (cached != null) { open(cached); return }
         val page = generation
@@ -1126,8 +1142,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (screen.auth != Auth.READY) return
         val query = when (kind) {
             0 -> td("reportChatSponsoredMessage", "chat_id" to chatId, "message_id" to messageId, "option_id" to optionId)
-            1 -> td("reportSponsoredChat", "unique_id" to uniqueId, "option_id" to optionId)
-            2 -> td("reportVideoMessageAdvertisement", "unique_id" to uniqueId, "option_id" to optionId)
+            1 -> td("reportSponsoredChat", "sponsored_chat_unique_id" to uniqueId, "option_id" to optionId)
+            2 -> td("reportVideoMessageAdvertisement", "advertisement_unique_id" to uniqueId, "option_id" to optionId)
             else -> return
         }
         request(query) { done(it) }
@@ -1149,7 +1165,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     VideoAdvertisement(a.optLong("unique_id"), a.optString("title"), a.optString("text"),
                         sponsor?.optString("url").orEmpty(), sponsor?.optString("info").orEmpty(),
                         a.optString("additional_info"), a.optBoolean("can_be_reported"),
-                        a.optInt("min_display_duration"), a.optInt("max_display_duration"))
+                        a.optInt("min_display_duration"), a.optInt("max_display_duration"), sponsor.sponsorAvatar())
                 }
                 done(VideoAdvertisements(items, result.optInt("start_delay"), result.optInt("between_delay")))
             }
@@ -1158,12 +1174,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun viewVideoAd(uniqueId: Long) {
         if (screen.auth == Auth.READY && uniqueId != 0L)
-            write(td("viewVideoMessageAdvertisement", "unique_id" to uniqueId))
+            write(td("viewVideoMessageAdvertisement", "advertisement_unique_id" to uniqueId))
     }
 
     fun clickVideoAd(uniqueId: Long, url: String) {
         if (screen.auth == Auth.READY && uniqueId != 0L)
-            write(td("clickVideoMessageAdvertisement", "unique_id" to uniqueId))
+            write(td("clickVideoMessageAdvertisement", "advertisement_unique_id" to uniqueId))
     }
 
     fun search(query: String) {
@@ -1175,7 +1191,6 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (term.isEmpty()) return
         // TDLib supplies updateNewChat before referring to a previously unknown chat ID.
         val adsTicket = ++searchAdsRequest
-        val viewedAds = mutableSetOf<Long>()
         request(td("getSearchSponsoredChats", "query" to term)) { response ->
             if (generation != page || adsTicket != searchAdsRequest) return@request
             val items = response.optJSONArray("chats") ?: return@request
@@ -1185,8 +1200,6 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 if (generation == page && adsTicket == searchAdsRequest) {
                     val list = chats.filterNotNull()
                     screen = screen.copy(sponsoredChats = list)
-                    for (ad in list) if (viewedAds.add(ad.uniqueId))
-                        write(td("viewSponsoredChat", "unique_id" to ad.uniqueId))
                 }
             }
             if (left == 0) publish()

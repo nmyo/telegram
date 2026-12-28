@@ -62,9 +62,10 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
-data class SponsoredMessage(val id: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val buttonText: String = "", val isRecommended: Boolean = false, val canBeReported: Boolean = false, val additionalInfo: String = "")
+data class SponsoredMessage(val id: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val buttonText: String = "", val isRecommended: Boolean = false, val canBeReported: Boolean = false, val additionalInfo: String = "",
+    val body: Message? = null, val avatar: Int = 0, val accent: Int = -1)
 data class SponsoredChat(val uniqueId: Long, val chatId: Long, val chat: Chat?, val sponsorInfo: String = "", val additionalInfo: String = "")
-data class VideoAdvertisement(val uniqueId: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val additionalInfo: String = "", val canBeReported: Boolean = false, val minDuration: Int = 0, val maxDuration: Int = 0)
+data class VideoAdvertisement(val uniqueId: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val additionalInfo: String = "", val canBeReported: Boolean = false, val minDuration: Int = 0, val maxDuration: Int = 0, val avatar: Int = 0)
 data class VideoAdvertisements(val items: List<VideoAdvertisement> = emptyList(), val startDelay: Int = 5, val betweenDelay: Int = 15)
 data class MessageLink(val start: Int, val end: Int, val url: String, val hidden: Boolean = false, val userId: Long = 0)
 // TDLib delivers an album as individual messages, including across history pages.
@@ -207,8 +208,9 @@ interface Client {
     fun online(online: Boolean)
     fun typing(chatId: Long)
     fun openContent(chatId: Long, messageId: Long)
-    fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean = false)
+    fun clickSponsored(chatId: Long, messageId: Long, isMedia: Boolean = false, fullscreen: Boolean = false)
     fun viewSponsored(chatId: Long, messageId: Long)
+    fun viewSponsoredChat(uniqueId: Long)
     fun openSponsoredChat(uniqueId: Long, chatId: Long)
     fun reportAd(kind: Int, chatId: Long, messageId: Long, uniqueId: Long, optionId: String, done: (org.json.JSONObject) -> Unit)
     fun videoAds(chatId: Long, messageId: Long, done: (VideoAdvertisements) -> Unit)

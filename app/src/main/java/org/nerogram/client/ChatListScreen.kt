@@ -46,6 +46,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
     val state by client.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val search = query != null
+    val viewedAds = remember(state.account, query) { mutableSetOf<Long>() }
     val data = if (search) state.results else state.chats
     val colors = MaterialTheme.colorScheme
     val folder = state.folder
@@ -122,7 +123,9 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                 if (search) items(state.sponsoredChats, key = { "ad:${it.uniqueId}" }) { ad ->
                     ListItem(headlineContent = { Text(context.ui("赞助") + " · " + (ad.chat?.title ?: context.ui("赞助聊天"))) },
                         supportingContent = { Text(listOf(ad.sponsorInfo, ad.additionalInfo).filter(String::isNotBlank).joinToString(" · ")) },
-                        modifier = Modifier.combinedClickable(onLongClick = { report(ad.uniqueId) },
+                        modifier = Modifier.adVisibility { visible ->
+                            if (visible && viewedAds.add(ad.uniqueId)) client.viewSponsoredChat(ad.uniqueId)
+                        }.combinedClickable(onLongClick = { report(ad.uniqueId) },
                             onClick = { client.openSponsoredChat(ad.uniqueId, ad.chatId) }))
                 }
                 if (chats.isEmpty()) item {

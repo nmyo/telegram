@@ -57,15 +57,14 @@ private class BubbleScope(
         }
     ).filter { it.isNotBlank() }.joinToString("  ")
 
-    fun open(m: Message, album: Boolean = false, preview: Boolean = false) {
+    fun open(m: Message, album: Boolean = false) {
         val a = m.attachment ?: return
-        if (m.selfDestruct && (album || preview || a.kind !in listOf(MediaKind.DOCUMENT, MediaKind.STICKER)))
-            client.openContent(id, m.id)
+        if (m.selfDestruct) return activity.protectedMedia(id, m)
         when {
             album -> viewMedia(activity, client, id, m)
             a.kind == MediaKind.PHOTO -> viewPhoto(activity, client, id, m)
             a.kind == MediaKind.DOCUMENT || a.kind == MediaKind.STICKER -> {
-                if (a.path.isNotBlank()) openAttachment(activity, a)
+                if (a.path.isNotBlank()) openAttachment(activity, a, id, m.id)
                 else if (!a.downloading) client.download(a.fileId)
             }
             else -> playMedia(activity, client, id, m)
@@ -282,7 +281,7 @@ private fun BubbleScope.Preview(m: Message, modifier: Modifier, album: Boolean =
     }
     Box(modifier.combinedClickable(onLongClick = { menu(m) },
         onClickLabel = when { video -> activity.ui("播放"); photo -> activity.ui("图片"); else -> null },
-        onClick = { open(m, album, preview = true) })) {
+        onClick = { open(m, album) })) {
         Box(Modifier.matchParentSize().clip(shape).background(background)) {
             Picture(thumbnail(a), 640, photo, Modifier.fillMaxSize())
         }
