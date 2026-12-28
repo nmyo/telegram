@@ -1462,6 +1462,31 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         else sendRequest(chatId, td("sendMessageAlbum", "chat_id" to chatId, "input_message_contents" to JSONArray(contents)), false)
     }
 
+    fun loadSavedGifs() {
+        val chat = screen.selected ?: return
+        if (chat.kind == ChatKind.SECRET) return
+        val page = generation
+        request(td("getSavedAnimations")) { result ->
+            if (page != generation) return@request
+            val items = result.optJSONArray("animations") ?: JSONArray()
+            val gifs = (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val file = item.optJSONObject("animation")?.optInt("id") ?: return@mapNotNull null
+                if (file <= 0) return@mapNotNull null
+                SavedGif(file, item.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0,
+                    item.optString("file_name"), item.optInt("width"), item.optInt("height"), item.optInt("duration"))
+            }.distinctBy { it.fileId }
+            screen = screen.copy(savedGifs = gifs, error = result.errorMessage())
+        }
+    }
+
+    fun sendGif(chatId: Long, gif: SavedGif) {
+        if (gif !in screen.savedGifs || screen.selected?.kind == ChatKind.SECRET) return
+        val input = td("inputAnimation", "animation" to td("inputFileId", "id" to gif.fileId),
+            "width" to gif.width, "height" to gif.height, "duration" to gif.duration)
+        sendContent(chatId, td("inputMessageAnimation", "animation" to input))
+    }
+
     fun loadStickers() {
         if (screen.selected == null) return
         val page = generation
@@ -1473,8 +1498,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 FavoriteSticker(item.getJSONObject("sticker").getInt("id"), item.optString("emoji"),
                     item.optInt("width"), item.optInt("height"))
             }
-            screen = screen.copy(stickers = stickers, error = result.errorMessage()
-                ?: if (stickers.isEmpty()) "暂无收藏贴纸" else null)
+            screen = screen.copy(stickers = stickers, error = result.errorMessage())
         }
     }
 

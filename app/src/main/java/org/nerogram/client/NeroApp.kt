@@ -223,6 +223,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String) {
         actions.add { sendFiles(account, conversation, chatId, files, caption) }
     }
+    override fun loadSavedGifs() { actions.add { loadSavedGifs() } }
+    override fun sendGif(chatId: Long, gif: SavedGif) { actions.add { sendGif(chatId, gif) } }
     override fun loadStickers() { actions.add { loadStickers() } }
     override fun sendSticker(chatId: Long, sticker: FavoriteSticker) { actions.add { sendSticker(chatId, sticker) } }
     override fun playback(key: PlaybackKey?) { actions.add { playback(key) } }

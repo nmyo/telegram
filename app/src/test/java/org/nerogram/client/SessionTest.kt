@@ -601,6 +601,24 @@ class SessionTest {
         }
     }
 
+    @Test fun savedGifUsesPreviewForDisplayAndOriginalForSending() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        client.loadSavedGifs()
+        assertEquals("getSavedAnimations", wire.last().type)
+        val gif = td("animation", "animation" to td("file", "id" to 31), "duration" to 3,
+            "thumbnail" to td("thumbnail", "file" to td("file", "id" to 32)))
+        reply(wire.last(), td("animations", "animations" to JSONArray().put(gif).put(gif)))
+        val saved = client.screen.savedGifs.single()
+        assertEquals(32, saved.thumbnail)
+        val count = wire.size
+        client.sendGif(1, saved.copy(fileId = 99))
+        assertEquals(count, wire.size)
+        client.sendGif(1, saved)
+        val body = wire.last().getJSONObject("input_message_content")
+        assertEquals("inputMessageAnimation", body.type)
+        assertEquals(31, body.getJSONObject("animation").getJSONObject("animation").getInt("id"))
+    }
+
     @Test fun mediaUsesNestedInputsAndPreservesTextDraft() {
         auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
         for ((kind, key) in listOf(MediaKind.PHOTO to "photo", MediaKind.VIDEO to "video",

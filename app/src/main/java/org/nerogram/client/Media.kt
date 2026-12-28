@@ -16,6 +16,7 @@ internal fun JSONObject?.portrait(): Portrait? {
 data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false,
     val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L, val downloaded: Long = 0L,
     val width: Int = 0, val height: Int = 0, val roundVideo: Boolean = false)
+data class SavedGif(val fileId: Int, val thumbnail: Int, val name: String, val width: Int, val height: Int, val duration: Int)
 data class FavoriteSticker(val fileId: Int, val emoji: String, val width: Int, val height: Int)
 
 internal fun JSONObject.audioLabel(): String {

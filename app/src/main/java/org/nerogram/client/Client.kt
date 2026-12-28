@@ -168,6 +168,7 @@ data class Screen(
     val query: String = "",
     val searching: Boolean = false,
     val previews: Boolean = true,
+    val savedGifs: List<SavedGif> = emptyList(),
     val stickers: List<FavoriteSticker> = emptyList(),
     val timestamps: Boolean = true
 )
@@ -199,6 +200,8 @@ interface Client {
     fun clearJumpTarget()
     fun send(text: String)
     fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String)
+    fun loadSavedGifs()
+    fun sendGif(chatId: Long, gif: SavedGif)
     fun loadStickers()
     fun sendSticker(chatId: Long, sticker: FavoriteSticker)
     fun playback(key: PlaybackKey?)

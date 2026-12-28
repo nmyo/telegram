@@ -177,9 +177,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         dialog?.let { popup -> key(popup) {
-            CompositionLocalProvider(LocalComposerCanSend provides ::canSend) {
-                popup { if (dialog === popup) dialog = null }
-            }
+            popup { if (dialog === popup) dialog = null }
         } }
     }
 
@@ -563,10 +561,15 @@ class MainActivity : ComponentActivity() {
         val limit = if (target.chat == 0L || target.kind == MediaKind.VOICE) 1 else 10
         val uris = if (clip == null) listOfNotNull(data?.data) else
             (0 until minOf(clip.itemCount, limit + 1)).mapNotNull { clip.getItemAt(it).uri }.distinct()
+        handleSelection(target, if (resultCode == RESULT_OK) uris else emptyList())
+    }
+
+    private fun handleSelection(target: Pick, uris: List<Uri>) {
+        val limit = if (target.chat == 0L || target.kind == MediaKind.VOICE) 1 else 10
         fun valid() = pick === target && if (target.chat != 0L) canSend(target.chat) else client.state.value.let {
             it.account == memory.account && it.panel in setOf(Panel.SETTINGS, Panel.PROFILE) && it.profile != null && it.selected == null
         }
-        if (resultCode != RESULT_OK || uris.isEmpty() || !valid() || uris.size > limit || uris.any { it.scheme != "content" }) {
+        if (uris.isEmpty() || !valid() || uris.size > limit || uris.any { it.scheme != "content" }) {
             if (uris.size > limit) Toast.makeText(this, ui("选择数量超过限制"), Toast.LENGTH_SHORT).show()
             cancelPick()
             return
@@ -688,11 +691,45 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
-            else MessageComposer(state, draft, copying != null, {
-                dialog = { close -> EmojiSheet(draft, { dialog = { dismiss -> StickerSheet(client, pictures, id, dismiss) } }, close) }
-            }, {
-                dialog = { close -> AttachmentSheet({ if (canSend(id) && pick == null) chooseFile(id, it) }, close) }
-            }, ::chooseCommand, ::botMenu, ::submitMessage)
+            else key(state.account, id) {
+                var expanded by remember { mutableStateOf(false) }
+                val focus = androidx.compose.ui.platform.LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
+                BackHandler(expanded) { expanded = false }
+                MessageComposer(state, draft, copying != null, expanded, {
+                    if (!expanded) {
+                        focus.clearFocus()
+                        keyboard?.hide()
+                    }
+                    expanded = !expanded
+                }, {
+                    expanded = false
+                    dialog = { close -> AttachmentSheet({ if (canSend(id) && pick == null) chooseFile(id, it) }, { uris ->
+                        if (canSend(id) && pick == null) {
+                            val target = Pick(id, MediaKind.PHOTO, -1)
+                            pick = target
+                            handleSelection(target, uris)
+                        }
+                    }, close) }
+                }, ::chooseCommand, ::botMenu, ::submitMessage)
+                if (expanded) EmojiPanel(state, draft, pictures, client, { gif ->
+                    val current = client.state.value
+                    if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
+                        canSend(id) && pick == null && gif in current.savedGifs) {
+                        expanded = false
+                        client.sendGif(id, gif)
+                    }
+                }, {
+                    canSend(id) && pick == null
+                }) { sticker ->
+                    val current = client.state.value
+                    if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
+                        canSend(id) && pick == null && sticker in current.stickers) {
+                        expanded = false
+                        client.sendSticker(id, sticker)
+                    }
+                }
+            }
         }
     }
 }
