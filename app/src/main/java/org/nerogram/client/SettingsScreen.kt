@@ -42,22 +42,22 @@ private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo
     val me = state.profile
     val title = me?.name?.ifBlank { ctx.ui("未设置姓名") } ?: account?.title ?: ctx.ui("正在获取个人资料…")
     val editable = me != null && !state.searching && !state.savingProfile
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box {
                     Picture(pictures, state.account, me?.avatar?.small ?: 0, 256,
-                        Modifier.size(64.dp).clip(CircleShape).background(colors.secondaryContainer)
+                        Modifier.size(76.dp).clip(CircleShape).background(colors.secondaryContainer)
                             .clickable { open("账号") }) {
                         Text(contactInitial(title), color = colors.onSecondaryContainer, style = MaterialTheme.typography.headlineMedium)
                     }
                     IconButton(photo, enabled = editable, modifier = Modifier.align(Alignment.BottomEnd).offset(8.dp, 8.dp)) {
                         Icon(painterResource(R.drawable.ic_menu_camera), ctx.ui("更换头像"),
-                            Modifier.size(28.dp).background(colors.surfaceContainerHighest, CircleShape).padding(7.dp), colors.onSurfaceVariant)
+                            Modifier.size(32.dp).background(colors.surfaceContainerHighest, CircleShape).padding(7.dp), colors.onSurfaceVariant)
                     }
                 }
-                Text(title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleMedium,
+                Text(title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val subtitle = me?.username?.takeIf(String::isNotBlank)?.let { "@" + it.removePrefix("@") } ?: account?.phone
                 if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -67,16 +67,16 @@ private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo
             Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainer) {
                 Column {
                     categories.forEachIndexed { index, category ->
-                        Row(Modifier.fillMaxWidth().clickable { open(category.title) }.heightIn(min = 48.dp).padding(12.dp, 5.dp),
+                        Row(Modifier.fillMaxWidth().clickable { open(category.title) }.heightIn(min = 60.dp).padding(16.dp, 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(painterResource(category.icon), null, Modifier.size(20.dp), colors.onSurfaceVariant)
+                            Icon(painterResource(category.icon), null, Modifier.size(24.dp), colors.onSurfaceVariant)
                             Column(Modifier.weight(1f)) {
-                                Text(ctx.ui(category.title), style = MaterialTheme.typography.titleSmall)
+                                Text(ctx.ui(category.title), style = MaterialTheme.typography.titleMedium)
                                 Text(if (category.title == "语言") language else ctx.ui(category.summary),
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                             }
                         }
-                        if (index < categories.lastIndex) HorizontalDivider(Modifier.padding(start = 44.dp), color = colors.outlineVariant)
+                        if (index < categories.lastIndex) HorizontalDivider(Modifier.padding(start = 52.dp), color = colors.outlineVariant)
                     }
                 }
             }
@@ -94,9 +94,9 @@ internal fun Entry(title: String, detail: String = "", icon: Int? = null, enable
                   danger: Boolean = false, trailing: (@Composable () -> Unit)? = null, click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val color = when { !enabled -> colors.onSurface.copy(alpha = 0.38f); danger -> colors.error; else -> colors.onSurface }
-    ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainer), headlineContent = { Text(title, color = color, style = MaterialTheme.typography.bodyMedium) },
+    ListItem(colors = ListItemDefaults.colors(containerColor = colors.surfaceContainer), headlineContent = { Text(title, color = color, style = MaterialTheme.typography.bodyLarge) },
         supportingContent = if (detail.isBlank()) null else {{ Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis) }},
-        leadingContent = icon?.let { { Icon(painterResource(it), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant) } },
+        leadingContent = icon?.let { { Icon(painterResource(it), null, Modifier.size(24.dp), tint = colors.onSurfaceVariant) } },
         trailingContent = trailing, modifier = Modifier.clickable(enabled = enabled, onClick = click))
 }
 

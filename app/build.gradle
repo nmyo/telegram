@@ -36,8 +36,8 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        versionCode 200045
-        versionName '2.0.45'
+        versionCode 200046
+        versionName '2.0.46'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'
@@ -60,9 +60,27 @@ android {
     }
 }
 preBuild.dependsOn bindings
+// Check even on native cache hits. A source update alone does not update the packaged library.
+def verifyTdCore = tasks.register('verifyTdCore') {
+    doLast {
+        def pin = providers.exec {
+            workingDir td
+            commandLine 'git', 'rev-parse', 'HEAD'
+        }.standardOutput.asText.get().trim()
+        def latest = providers.exec {
+            commandLine 'git', 'ls-remote', '--exit-code', 'https://github.com/tdlib/td.git', 'HEAD'
+        }.standardOutput.asText.get().tokenize().first()
+        if (pin != latest) throw new GradleException("Update TDLib to $latest before packaging")
+        def library = file('src/main/jniLibs/arm64-v8a/libtdjni.so')
+        if (!library.isFile() || !new String(library.bytes, 'ISO-8859-1').contains(pin)) {
+            throw new GradleException("Rebuild libtdjni.so with native/build.sh for TDLib $pin")
+        }
+    }
+}
 // Allow Kotlin and JVM tests without an NDK, but never package a nonfunctional APK.
 tasks.configureEach { task ->
     if (task.name ==~ /package(Debug|Release)/) {
+        task.dependsOn verifyTdCore
         task.doFirst {
             if (apiId == '0' || !file('src/main/jniLibs/arm64-v8a/libtdjni.so').isFile()) {
                 throw new GradleException('Set Telegram app credentials and run native/build.sh first')

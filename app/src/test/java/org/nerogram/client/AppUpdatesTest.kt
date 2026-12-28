@@ -11,6 +11,11 @@ class AppUpdatesTest {
     private fun release(link: String) = JSONObject().put("tag_name", tag).put("assets",
         JSONArray().put(JSONObject().put("browser_download_url", link)))
 
+    @Test fun readsOnlyTheOfficialProjectVersion() {
+        assertEquals("1.8.73", parseTdVersion("cmake_minimum_required(VERSION 3.10)\nproject(TDLib VERSION 1.8.73 LANGUAGES CXX C)"))
+        assertTrue(runCatching { parseTdVersion("project(Other VERSION 1.8.73 LANGUAGES C)") }.isFailure)
+    }
+
     @Test fun comparesNumericComponents() {
         val update = parseRelease(release(url))
         assertEquals(url, update.download)

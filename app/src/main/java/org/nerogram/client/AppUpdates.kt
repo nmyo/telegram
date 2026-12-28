@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import org.drinkless.tdlib.JsonClient
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -60,6 +61,22 @@ private fun latestFromRedirect(): Release {
     } finally { connection.disconnect() }
 }
 
+internal fun parseTdVersion(cmake: String): String = requireNotNull(
+    Regex("""(?m)^project\(TDLib\s+VERSION\s+(\d+\.\d+\.\d+)\s""").find(cmake)
+).groupValues[1]
+
+private suspend fun upstreamTdVersion() = withContext(Dispatchers.IO) {
+    val connection = URL("https://raw.githubusercontent.com/tdlib/td/master/CMakeLists.txt").openConnection() as HttpURLConnection
+    try {
+        connection.connectTimeout = 8000
+        connection.readTimeout = 10000
+        check(connection.responseCode == 200)
+        connection.inputStream.bufferedReader().use { parseTdVersion(it.readText()) }
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { null }
+    finally { connection.disconnect() }
+}
+
 @Composable
 internal fun CheckUpdates() {
     val ctx = LocalContext.current
@@ -69,22 +86,28 @@ internal fun CheckUpdates() {
     var result by remember { mutableStateOf<Release?>(null) }
     var failed by remember { mutableStateOf(false) }
     var noBrowser by remember { mutableStateOf(false) }
+    val core = remember {
+        val response = JsonClient.execute(td("getOption", "name" to "version").toString())
+        response?.let { JSONObject(it).optString("value") }.orEmpty().ifBlank { "—" }
+    }
+    var upstream by remember { mutableStateOf<String?>(null) }
     val current = BuildConfig.VERSION_NAME
     OutlinedButton({
         busy = true
         scope.launch {
+            val latestCore = async { upstreamTdVersion() }
             try { result = latestRelease() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (BuildConfig.DEBUG) android.util.Log.w("NeroUpdates", e.javaClass.simpleName + " " + e.message?.takeIf { it.startsWith("HTTP ") }.orEmpty())
                 failed = true
             }
-            finally { busy = false }
+            finally { upstream = latestCore.await(); busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) {
-        Text(ctx.ui(if (busy) "正在检查更新…" else "检查更新") + " · v$current")
+        Text(ctx.ui(if (busy) "正在检查更新…" else "检查更新") + " · v$current · TDLib $core")
     }
-    if (failed || result != null) {
+    if (!busy && (failed || result != null)) {
         val update = result?.takeIf { it.newerThan(current) }
         fun dismiss() { result = null; failed = false; noBrowser = false }
         AlertDialog(onDismissRequest = ::dismiss,
@@ -93,7 +116,9 @@ internal fun CheckUpdates() {
                 noBrowser -> ctx.ui("无法打开浏览器") + "\n$RELEASES/latest"
                 failed -> ctx.ui("无法从 GitHub 获取版本信息，请稍后重试或查看发布页。")
                 else -> ctx.ui("当前版本") + "：$current\nGitHub：${result?.version}"
-            }) },
+            } + "\n\nTDLib · " + ctx.ui("当前版本") + "：$core\n" +
+                ctx.ui("官方最新版本") + "：" + (upstream ?: ctx.ui("获取失败")) +
+                "\n" + ctx.ui("核心随应用一起更新")) },
             confirmButton = { TextButton({
                 try { browser.openUri(update?.download ?: "$RELEASES/latest"); dismiss() }
                 catch (_: IllegalArgumentException) { noBrowser = true }

@@ -24,6 +24,8 @@ for dir in "$td" "$ssl"; do
     [[ $(git -C "$dir" rev-parse HEAD) == "$(git rev-parse "HEAD:$dir")" ]] || fail "Wrong submodule revision: $dir"
 done
 
+pin=$(git -C "$td" rev-parse HEAD)
+
 # TDLib generates files inside its source tree. Use isolated, pinned inputs.
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/nerogram-native.XXXXXXXX")
 echo "Build directory: $work"
@@ -39,7 +41,7 @@ cmake -G Ninja -S native -B "$work/$abi" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-21 \
     -DANDROID_STL=c++_static -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
-    -DTD_SOURCE="$work/td" -DZLIB_LIBRARY="$zlib" \
+    -DTD_GIT_COMMIT_HASH="$pin" -DTD_SOURCE="$work/td" -DZLIB_LIBRARY="$zlib" \
     -DOPENSSL_ROOT_DIR="$work/ssl" -DOPENSSL_INCLUDE_DIR="$work/ssl/include" \
     -DOPENSSL_SSL_LIBRARY="$work/ssl/libssl.a" -DOPENSSL_CRYPTO_LIBRARY="$work/ssl/libcrypto.a"
 cmake --build "$work/$abi" --target tdjni --parallel "$jobs"
