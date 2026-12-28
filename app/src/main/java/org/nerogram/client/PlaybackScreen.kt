@@ -13,6 +13,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -450,6 +452,7 @@ internal fun playbackClock(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
     var position by remember { mutableLongStateOf(0) }
@@ -463,7 +466,7 @@ internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
             position = player.currentPosition
             enabled = duration > 0 && player.isCurrentMediaItemSeekable
             buffered = if (duration == 0L) 0f else (player.bufferedPosition.toFloat() / duration).coerceIn(0f, 1f)
-            delay(400)
+            delay(if (player.isPlaying) 200 else 500)
         }
     }
     val elapsed = playbackClock(seeking?.let { (duration * it).toLong() } ?: position)
@@ -473,12 +476,21 @@ internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (!audio) Text(elapsed, style = style)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(4.dp).background(color.copy(alpha = .14f))) {
-                Box(Modifier.fillMaxWidth(buffered).fillMaxHeight().background(color.copy(alpha = .32f)))
-            }
-            Slider(value = seeking ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+            val progress = seeking ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            val accent = MaterialTheme.colorScheme.primary
+            Slider(value = progress, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 onValueChange = { seeking = it; drag(true) }, enabled = enabled,
-                colors = SliderDefaults.colors(inactiveTrackColor = Color.Transparent),
+                thumb = {
+                    Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                        if (enabled) Box(Modifier.size(if (seeking == null) 11.dp else 16.dp).background(accent, CircleShape))
+                    }
+                },
+                track = {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(color.copy(alpha = .18f))) {
+                        Box(Modifier.fillMaxWidth(buffered).fillMaxHeight().background(color.copy(alpha = .32f)))
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(accent, CircleShape))
+                    }
+                },
                 onValueChangeFinished = {
                     seeking?.let { if (duration > 0) { position = (duration * it).toLong(); player.seekTo(position) } }
                     seeking = null

@@ -272,6 +272,14 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                         else -> false
                     }
                     if (revoked) playback(null)
+                    else if (screen.playbackQueue.isNotEmpty()) {
+                        val removed = when (event.type) {
+                            "updateDeleteMessages" -> if (!event.optBoolean("from_cache")) event.ids("message_ids") else emptyList()
+                            "updateMessageContent" -> listOf(event.optLong("message_id"))
+                            else -> emptyList()
+                        }
+                        if (removed.isNotEmpty()) screen = screen.copy(playbackQueue = screen.playbackQueue.filterNot { it.id in removed })
+                    }
                 }
             }
             if (event.type == "updateChatAction") {
@@ -584,7 +592,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             "revoke" to revoke)) { result ->
             if (page != generation) return@request
             if (result.type == "ok") {
-                screen = screen.copy(messages = emptyList(), pinnedMessages = emptyList(),
+                if (screen.activePlayback?.chat == chat.id) playback(null)
+                screen = screen.copy(shared = emptyMap(), messages = emptyList(), pinnedMessages = emptyList(),
                     hasOlder = false, jumpTarget = 0)
             } else screen = screen.copy(error = result.errorMessage() ?: "清空失败")
         }
@@ -915,7 +924,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         generation++
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
         pinnedRequest++
-        screen = screen.copy(selected = null, pinnedMessages = emptyList(), botCommands = emptyList(), bot = null, peer = null,
+        screen = screen.copy(selected = null, shared = emptyMap(), pinnedMessages = emptyList(), botCommands = emptyList(), bot = null, peer = null,
             messages = emptyList(), loadingHistory = false, hasOlder = true, sending = false, error = null,
             typing = emptyMap(), sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0, sponsoredAtLatest = true,
             unreadAnchor = 0, unreadCount = 0)
@@ -1209,15 +1218,28 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    fun sharedPage(account: Int, conversation: Long, chatId: Long, index: SharedIndex, cursor: Long, done: (List<Message>, Long) -> Unit) {
+        if (screen.account != account || screen.conversationId != conversation || screen.selected?.id != chatId ||
+            screen.selected?.kind == ChatKind.SECRET) return done(emptyList(), 0L)
+        searchPage(chatId, "", cursor, index.filter) { batch, next ->
+            if (batch.isNotEmpty()) screen = screen.copy(shared = screen.shared + batch.associateBy { it.id })
+            done(batch, next)
+        }
+    }
+
     fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit) {
         val chat = screen.selected ?: return
         if (chat.id != chatId || chat.kind == ChatKind.SECRET || query.isBlank()) { done(emptyList(), 0L); return }
+        searchPage(chatId, query, fromMessageId, "searchMessagesFilterEmpty", done)
+    }
+
+    private fun searchPage(chatId: Long, query: String, fromMessageId: Long, filter: String, done: (List<Message>, Long) -> Unit) {
         val page = generation
-        request(td("searchChatMessages", "chat_id" to chat.id, "topic_id" to JSONObject.NULL, "query" to query,
+        request(td("searchChatMessages", "chat_id" to chatId, "topic_id" to JSONObject.NULL, "query" to query,
             "sender_id" to JSONObject.NULL, "from_message_id" to fromMessageId, "offset" to 0, "limit" to 100,
-            "filter" to td("searchMessagesFilterEmpty"))) { result ->
+            "filter" to td(filter))) { result ->
             if (page != generation) { done(emptyList(), 0L); return@request }
-            if (result.type != "foundChatMessages") { done(emptyList(), 0L); return@request }
+            if (result.type != "foundChatMessages") { done(emptyList(), if (query.isEmpty()) -1L else 0L); return@request }
             val arr = result.optJSONArray("messages")
             val list = arr?.let { a -> (0 until a.length()).map { i -> store.message(a.getJSONObject(i), false) } }.orEmpty()
             done(list, result.optLong("next_from_message_id"))
@@ -1453,10 +1475,22 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun send(text: String) {
-        val chat = screen.selected ?: return
-        if (text.isBlank()) return
-        sendContent(chat.id, textContent(text), true)
+    fun send(text: String, failed: () -> Unit = {}) {
+        val chat = screen.selected ?: return failed()
+        if (text.isBlank() || chat.kind == ChatKind.CHANNEL && !chat.canSend) return failed()
+        if (chat.kind == ChatKind.SECRET && chat.secretState != SecretState.READY) {
+            screen = screen.copy(error = "秘密聊天尚未就绪或不支持此附件")
+            return failed()
+        }
+        // Text requests are independent: TDLib assigns and reconciles each temporary message ID.
+        val page = generation
+        screen = screen.copy(error = null)
+        request(td("sendMessage", "chat_id" to chat.id, "input_message_content" to textContent(text))) { result ->
+            if (result.type != "message") failed()
+            if (page != generation) return@request
+            screen = if (result.type == "message") store.upsert(screen, result).copy(sentCount = screen.sentCount + 1)
+                else screen.copy(error = result.errorMessage() ?: "发送失败")
+        }
     }
 
     fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String) {
@@ -1467,7 +1501,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         val contents = files.map { it.kind.content(it.path, it.width, it.height, it.duration) }
         if (caption.isNotBlank()) contents.first().put("caption", formatted(caption))
         if (contents.size == 1) sendContent(chatId, contents.single())
-        else sendRequest(chatId, td("sendMessageAlbum", "chat_id" to chatId, "input_message_contents" to JSONArray(contents)), false)
+        else sendRequest(chatId, td("sendMessageAlbum", "chat_id" to chatId, "input_message_contents" to JSONArray(contents)))
     }
 
     fun loadSavedGifs() {
@@ -1551,18 +1585,17 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit) {
         val media = screen.playableMedia(key.account, key.chat, key.message)
         if (screen.activePlayback != key || media?.kind != MediaKind.AUDIO || media.fileId != key.fileId ||
-            screen.messages.none { it.id == key.message && !it.selfDestruct }) return done(false)
+            screen.audioQueue(key).none { it.id == key.message }) return done(false)
         val audio = td("inputAudio", "audio" to td("inputFileId", "id" to media.fileId),
             "duration" to media.duration, "title" to media.name.substringAfter(" — "),
             "performer" to media.name.substringBefore(" — ", ""))
         request(td("addProfileAudio", "audio" to audio)) { done(it.type == "ok") }
     }
 
-    // Pin only a playable message from the open chat, never arbitrary file IDs.
+    // Only the current chat or the previously validated queue may supply a track.
     fun playback(key: PlaybackKey?) {
-        screen = screen.copy(activePlayback = key?.takeIf {
-            screen.playableMedia(it.account, it.chat, it.message)?.fileId == it.fileId
-        })
+        val accepted = key?.takeIf { screen.playableMedia(it.account, it.chat, it.message)?.fileId == it.fileId }
+        screen = screen.copy(activePlayback = accepted, playbackQueue = accepted?.let { screen.audioQueue(it) }.orEmpty())
     }
 
     fun mediaRange(key: PlaybackKey, offset: Long, limit: Int, result: kotlinx.coroutines.CompletableDeferred<MediaRange?>) {
@@ -1581,7 +1614,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun download(fileId: Int) {
-        if (screen.messages.none { it.attachment?.fileId == fileId }) return
+        if (screen.messages.none { it.attachment?.fileId == fileId } && screen.shared.values.none { it.attachment?.fileId == fileId } &&
+            screen.playbackQueue.none { it.attachment?.fileId == fileId }) return
         val page = generation
         transfer(td("downloadFile", "file_id" to fileId, "priority" to 16, "offset" to 0,
             "limit" to 0, "synchronous" to true)) { result ->
@@ -1591,13 +1625,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    private fun sendContent(chatId: Long, content: JSONObject, clearText: Boolean = false) =
-        sendRequest(chatId, td("sendMessage", "chat_id" to chatId, "input_message_content" to content), clearText)
+    private fun sendContent(chatId: Long, content: JSONObject) =
+        sendRequest(chatId, td("sendMessage", "chat_id" to chatId, "input_message_content" to content))
 
-    private fun sendRequest(chatId: Long, query: JSONObject, clearText: Boolean) {
+    private fun sendRequest(chatId: Long, query: JSONObject) {
         if (screen.selected?.id != chatId || screen.sending) return
         val chat = screen.selected ?: return
-        if (chat.kind == ChatKind.SECRET && (chat.secretState != SecretState.READY || !clearText)) {
+        if (chat.kind == ChatKind.SECRET) {
             screen = screen.copy(error = "秘密聊天尚未就绪或不支持此附件")
             return
         }
@@ -1610,7 +1644,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 val sent = result.optJSONArray("messages") ?: return@request
                 for (i in 0 until sent.length()) sent.optJSONObject(i)?.let { screen = store.upsert(screen, it) }
             } else if (result.type == "message") {
-                screen = store.upsert(screen, result).copy(sentCount = screen.sentCount + if (clearText) 1 else 0)
+                screen = store.upsert(screen, result)
             }
         }
     }

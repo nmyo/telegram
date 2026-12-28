@@ -220,7 +220,16 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         password: String?, answer: (String, Boolean, String?) -> Unit) {
         actions.add { callbackQuery(account, conversationId, chatId, messageId, data, password, answer) }
     }
-    override fun send(text: String) { actions.add { send(text) } }
+    override fun send(text: String, failed: () -> Unit) {
+        val source = state.value
+        val account = source.account
+        val conversation = source.conversationId
+        val chat = source.selected?.id
+        actions.add {
+            if (screen.account == account && screen.conversationId == conversation &&
+                screen.selected?.id == chat) send(text, failed) else failed()
+        }
+    }
     override fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String) {
         actions.add { sendFiles(account, conversation, chatId, files, caption) }
     }
@@ -244,6 +253,9 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun dismissError() { actions.add { dismissError() } }
     override fun showPanel(panel: Panel) { actions.add { showPanel(panel) } }
     override fun search(query: String) { actions.add { search(query) } }
+    override fun sharedPage(account: Int, conversation: Long, chatId: Long, index: SharedIndex, cursor: Long, done: (List<Message>, Long) -> Unit) {
+        actions.add { sharedPage(account, conversation, chatId, index, cursor, done) }
+    }
     override fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit) {
         actions.add { searchChatMessages(chatId, query, fromMessageId, done) }
     }

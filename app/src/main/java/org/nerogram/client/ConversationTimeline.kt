@@ -27,6 +27,11 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
     val rows = remember(state.messages, state.unreadAnchor, state.unreadCount, state.sponsoredMessages,
         state.sponsoredMessagesBetween, state.sponsoredAtLatest, chat.kind) { state.timelineRows().asReversed() }
     val viewed = remember(state.conversationId) { mutableSetOf<Long>() }
+    var lastSent by remember(state.conversationId) { mutableLongStateOf(state.sentCount) }
+    LaunchedEffect(state.sentCount) {
+        if (state.sentCount > lastSent && rows.isNotEmpty()) list.scrollToItem(0)
+        lastSent = state.sentCount
+    }
     var highlighted by remember { mutableLongStateOf(0L) }
     LaunchedEffect(state.jumpTarget, rows) {
         val target = state.jumpTarget

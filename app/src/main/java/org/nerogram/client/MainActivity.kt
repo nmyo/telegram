@@ -27,7 +27,6 @@ import androidx.lifecycle.ViewModelProvider
 import org.nerogram.client.ui.MainMemory
 import org.nerogram.client.ui.MainStateViewModel
 import org.nerogram.client.ui.NeroRepository
-import org.nerogram.client.ui.Pending
 import org.nerogram.client.ui.settings.ChatSettingsRoute
 import org.nerogram.client.ui.settings.ChatSettingsViewModel
 import org.nerogram.client.ui.settings.DataStorageRoute
@@ -145,7 +144,6 @@ class MainActivity : ComponentActivity() {
     private fun MainPage(current: Page, state: Screen) {
         BackHandler(current.canGoBack || returnAccount() != null) { goBack() }
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            if (current.auth == Auth.READY) MiniAudio(client, (application as NeroApp).transfers.player, current.account)
             Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath)) {
                 when {
                     current.auth != Auth.READY -> Login(current.auth, current.account)
@@ -246,7 +244,6 @@ class MainActivity : ComponentActivity() {
             cancelPick()
             saveRequest = null
             if (pendingSave != null && pendingSave?.chatId != id) pendingSave = null
-            if (memory.pending?.id != id) memory.pending = null
             if (page != null || key.panel != Panel.SEARCH || id != null) hideKeyboard()
             dialog = null
             if (key.panel != Panel.SETTINGS) { memory.settingsTitle = null; memory.fromProfile = false }
@@ -254,12 +251,6 @@ class MainActivity : ComponentActivity() {
             page = key
             if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        memory.pending?.let { p ->
-            if (s.sentCount > p.count) {
-                if (memory.drafts[p.id] == p.text) memory.drafts.remove(p.id)
-                memory.pending = null
-            } else if (!s.sending && s.error != null) memory.pending = null
         }
         flushSave(s)
     }
@@ -524,7 +515,7 @@ class MainActivity : ComponentActivity() {
     private fun canSend(id: Long): Boolean {
         val s = client.state.value
         return !isFinishing && !isDestroyed && !isChangingConfigurations && page?.chat == id &&
-            s.auth == Auth.READY && s.selected?.id == id && !s.sending && memory.pending == null &&
+            s.auth == Auth.READY && s.selected?.id == id && !s.sending &&
             (s.selected.kind != ChatKind.CHANNEL || s.selected.canSend) &&
             (s.selected.kind != ChatKind.SECRET || s.selected.secretState == SecretState.READY)
     }
@@ -626,7 +617,13 @@ class MainActivity : ComponentActivity() {
         profile = {
             PeerProfile(client, pictures, account, chat, tag, thumbs, ::close,
                 onJump = { close(); jump(it) },
-                onMedia = { viewMedia(this, client, chat.id, it) }, onWeb = bot::openUrl,
+                onMedia = { message ->
+                    val file = message.attachment
+                    if (file != null && file.kind in setOf(MediaKind.DOCUMENT, MediaKind.STICKER)) {
+                        if (file.path.isNotBlank()) openAttachment(this, file)
+                        else if (!file.downloading) client.download(file.fileId)
+                    } else viewMedia(this, client, chat.id, message)
+                }, onWeb = bot::openUrl,
                 onBot = { close(); bot.openBotApp(chat.id, it.userId, it.menuUrl, it.name.ifBlank { chat.title }) },
                 onMenu = { close(); actions.chatMenu(chat.id, jump) })
         }
@@ -646,9 +643,6 @@ class MainActivity : ComponentActivity() {
                     client.typing(id)
                 }
             }
-        }
-        LaunchedEffect(state.sentCount) {
-            if (id !in memory.drafts && draft.value.text.isNotEmpty()) draft.edit(androidx.compose.ui.text.input.TextFieldValue())
         }
         var visible by remember { mutableStateOf(emptySet<Long>()) }
         fun chooseCommand() {
@@ -671,11 +665,21 @@ class MainActivity : ComponentActivity() {
             else chooseCommand()
         }
         fun submitMessage() {
-            val s = client.state.value
+            val conversation = state.conversationId
             val text = draft.value.text
             if (canSend(id) && pick == null && text.isNotBlank()) {
-                memory.pending = Pending(id, s.sentCount, text)
-                client.send(text)
+                val owner = memory
+                draft.edit(androidx.compose.ui.text.input.TextFieldValue())
+                client.send(text) {
+                    runOnUiThread {
+                        if (memory === owner) {
+                            val recovered = listOfNotNull(text, owner.drafts[id]).joinToString("\n")
+                            owner.drafts[id] = recovered
+                            if (client.state.value.conversationId == conversation && page?.chat == id)
+                                draft.edit(androidx.compose.ui.text.input.TextFieldValue(recovered, androidx.compose.ui.text.TextRange(recovered.length)))
+                        }
+                    }
+                }
             }
         }
         Column(Modifier.fillMaxSize()) {
@@ -683,6 +687,7 @@ class MainActivity : ComponentActivity() {
                 { groupProfile(it, jump) }, { actions.chatMenu(id, jump) }) {
                 confirm(ui("结束秘密聊天？"), ui("双方将无法在此会话继续发送消息。"), ui("结束")) { client.closeSecret(id) }
             }
+            MiniAudio(client, (application as NeroApp).transfers.player, state.account)
             PinnedBanner(client, pictures, id, visible, jump) { select ->
                 dialog = { close -> PinnedList(client, pictures, id, jump, select, close) }
             }
@@ -692,7 +697,7 @@ class MainActivity : ComponentActivity() {
                         client.clickSponsored(id, ad.id, false)
                         if (ad.sponsorUrl.isNotBlank()) bot.openUrl(ad.sponsorUrl)
                     }, report = { bot.reportAdFlow(0, id, it.id, 0) }) { group, timestamps, highlight ->
-                    MessageBubble(client, pictures, id, group, timestamps, highlight,
+                    MessageBubble(client, pictures, id, group, timestamps, chat, highlight,
                         { groupProfile(chat, jump, it) }, { if (canSend(id)) draft.mention(it.senderUsername) },
                         { actions.messageMenu(id, it) }, { msg, button -> bot.pressButton(id, msg, button) },
                         { actions.sendCommand(id, state.account, state.conversationId, it) })

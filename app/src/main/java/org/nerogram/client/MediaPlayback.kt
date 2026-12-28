@@ -89,6 +89,8 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
                     override fun onPause() { engine?.pause() }
                     override fun onSeekTo(pos: Long) { engine?.seekTo(pos) }
                     override fun onStop() { close() }
+                    override fun onSkipToNext() { step(1) }
+                    override fun onSkipToPrevious() { step(-1) }
                 })
                 isActive = true
             }
@@ -101,6 +103,9 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
             player.setPlaybackSpeed(speed)
         }
         this.item = item
+        session?.setMetadata(android.media.MediaMetadata.Builder()
+            .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, item.name.ifBlank { app.ui(if (item.kind == MediaKind.VOICE) "语音" else "音频") })
+            .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, item.duration * 1000L).build())
         client.playback(id)
         key = id
         failed = false
@@ -141,14 +146,18 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         val ended = player.playbackState == Player.STATE_ENDED
         val active = this.active
         playing = active
-        app.transfers.playback(active)
+        // Keep the foreground service through the gap between an ended track and its successor.
+        val advancing = ended && player.playWhenReady && item?.kind == MediaKind.AUDIO &&
+            (loop != Player.REPEAT_MODE_OFF || key?.let { client.state.value.audioStep(it, 1, false) } != null)
+        app.transfers.playback(active || advancing)
         val state = when {
             ended -> PlaybackState.STATE_STOPPED
             !active -> PlaybackState.STATE_PAUSED
             player.isPlaying -> PlaybackState.STATE_PLAYING
             else -> PlaybackState.STATE_BUFFERING
         }
-        session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or
+        val skip = if (item?.kind == MediaKind.AUDIO) PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L
+        session?.setPlaybackState(PlaybackState.Builder().setActions(skip or PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
             PlaybackState.ACTION_SEEK_TO).setState(state, player.currentPosition, if (player.isPlaying) player.playbackParameters.speed else 0f).build())
     }

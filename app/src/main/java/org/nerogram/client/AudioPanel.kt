@@ -1,6 +1,5 @@
 package org.nerogram.client
 
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -46,15 +45,24 @@ private fun Track(a: Attachment, modifier: Modifier, selected: Boolean = false) 
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int) {
     val id = playback.key ?: return
     val a = playback.item ?: return
     if (id.account != account || a.kind == MediaKind.VIDEO) return
     val ctx = LocalContext.current
+    var expanded by remember(account) { mutableStateOf(false) }
+    if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(.78f)) {
+            AudioPanel(client, playback) { expanded = false }
+        }
+    }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().clickable {
-            if (id.valid(client.state.value)) ctx.startActivity(Intent(ctx, PlaybackActivity::class.java))
+            if (id.valid(client.state.value)) expanded = true
         }.padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(playback::toggle) {
                 Icon(painterResource(if (playback.playing) R.drawable.ic_media_pause else R.drawable.ic_media_play),
@@ -73,7 +81,7 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
     val player = playback.engine ?: return
     val a = playback.item ?: return
     val state by client.state.collectAsStateWithLifecycle()
-    val queue = remember(state.messages, state.selected?.id, state.account, state.auth, id) { state.audioQueue(id) }
+    val queue = remember(state.messages, state.shared, state.playbackQueue, state.selected?.id, state.account, state.auth, id) { state.audioQueue(id) }
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val list = rememberLazyListState()

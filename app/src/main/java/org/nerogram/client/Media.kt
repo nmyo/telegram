@@ -15,7 +15,7 @@ internal fun JSONObject?.portrait(): Portrait? {
 
 data class Attachment(val fileId: Int, val kind: MediaKind, val name: String, val path: String = "", val downloading: Boolean = false,
     val previewId: Int = 0, val spoiler: Boolean = false, val duration: Int = 0, val bytes: Long = 0L, val downloaded: Long = 0L,
-    val width: Int = 0, val height: Int = 0, val roundVideo: Boolean = false)
+    val width: Int = 0, val height: Int = 0, val roundVideo: Boolean = false, val mime: String = "", val fileName: String = "")
 data class SavedGif(val fileId: Int, val thumbnail: Int, val name: String, val width: Int, val height: Int, val duration: Int)
 data class FavoriteSticker(val fileId: Int, val emoji: String, val width: Int, val height: Int)
 
@@ -25,6 +25,28 @@ internal fun JSONObject.audioLabel(): String {
 }
 internal fun JSONObject.audioDocument() = optString("mime_type").startsWith("audio/", true) ||
     optString("file_name").substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "amr", "aiff", "wma")
+
+internal fun JSONObject.documentKind(): MediaKind {
+    val mime = optString("mime_type").substringBefore(';').lowercase()
+    val ext = optString("file_name").substringAfterLast('.', "").lowercase()
+    return when {
+        mime.startsWith("image/") -> MediaKind.PHOTO
+        mime.startsWith("video/") -> MediaKind.VIDEO
+        mime.startsWith("audio/") -> MediaKind.AUDIO
+        mime !in listOf("", "application/octet-stream", "binary/octet-stream") -> MediaKind.DOCUMENT
+        ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif") -> MediaKind.PHOTO
+        ext in setOf("mp4", "webm", "mkv", "mov", "m4v", "avi", "3gp") -> MediaKind.VIDEO
+        audioDocument() -> MediaKind.AUDIO
+        else -> MediaKind.DOCUMENT
+    }
+}
+
+internal fun Attachment.formatLabel(): String {
+    val ext = fileName.ifBlank { name }.substringAfterLast('.', "").takeIf {
+        it.length in 1..10 && it.all(Char::isLetterOrDigit)
+    }?.uppercase()
+    return listOfNotNull(ext, mime.takeUnless { it.isBlank() || it == "application/octet-stream" }).joinToString(" · ")
+}
 
 internal fun JSONObject.attachment(): Attachment? {
     if (optBoolean("is_secret")) return null
@@ -64,11 +86,13 @@ internal fun JSONObject.attachment(): Attachment? {
         MediaKind.AUDIO -> media.optJSONObject("album_cover_thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
         else -> media.optJSONObject("thumbnail")?.optJSONObject("file")?.optInt("id") ?: 0
     }
-    val actual = if (kind == MediaKind.DOCUMENT && media.audioDocument()) MediaKind.AUDIO else kind
+    val actual = if (kind == MediaKind.DOCUMENT) media.documentKind() else kind
+    val mime = media.optString("mime_type").ifBlank { if (key == "photo") "image/jpeg" else "" }
     val name = if (actual == MediaKind.AUDIO) media.audioLabel() else media.optString("file_name", media.optString("emoji"))
     return Attachment(id, actual, name, bytes = maxOf(file.optLong("size"), file.optLong("expected_size")),
         previewId = preview, spoiler = optBoolean("has_spoiler"), duration = media.optInt("duration"),
-        width = dimensions.optInt("width"), height = dimensions.optInt("height"), roundVideo = key == "video_note").updated(file)
+        width = dimensions.optInt("width"), height = dimensions.optInt("height"), roundVideo = key == "video_note",
+        mime = mime, fileName = media.optString("file_name")).updated(file)
 }
 
 internal fun Attachment.videoSize(shortSide: Int, tablet: Boolean): Pair<Int, Int> {
@@ -89,24 +113,33 @@ private fun Attachment.updated(file: JSONObject): Attachment {
 internal fun Attachment.visual(): Boolean =
     (kind == MediaKind.PHOTO || kind == MediaKind.VIDEO) && fileId > 0
 
+private fun Screen.mediaMessage(id: Long) = (messages.firstOrNull { it.id == id } ?: shared[id])?.takeIf { it.shareable }
+
+private fun Screen.mediaQueue(): List<Message> = if (shared.isEmpty()) messages else
+    (messages + shared.values).distinctBy { it.id }.sortedBy { it.id }
+
 internal fun Screen.playableMedia(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
-    if (auth != Auth.READY || account != expectedAccount || selected?.id != chatId ||
-        selected.kind == ChatKind.SECRET) return null
-    return messages.firstOrNull { it.id == messageId && it.shareable }?.attachment
+    if (auth != Auth.READY || account != expectedAccount) return null
+    val current = if (selected?.id == chatId && selected.kind != ChatKind.SECRET) mediaMessage(messageId) else null
+    val pinned = if (activePlayback?.chat == chatId) playbackQueue.firstOrNull { it.id == messageId } else null
+    return (current ?: pinned)?.attachment
         ?.takeIf { it.kind in setOf(MediaKind.AUDIO, MediaKind.VOICE, MediaKind.VIDEO) && it.fileId > 0 }
 }
 
 internal fun Screen.viewableMedia(expectedAccount: Int, chatId: Long, messageId: Long): Attachment? {
     if (auth != Auth.READY || account != expectedAccount || selected?.id != chatId ||
         selected.kind == ChatKind.SECRET) return null
-    return messages.firstOrNull { it.id == messageId && it.shareable }?.attachment
+    return mediaMessage(messageId)?.attachment
         ?.takeIf { it.visual() }
 }
 
 internal fun Screen.audioQueue(key: PlaybackKey): List<Message> {
     val kind = playableMedia(key.account, key.chat, key.message)?.takeIf { it.fileId == key.fileId }?.kind
     if (kind != MediaKind.AUDIO && kind != MediaKind.VOICE) return emptyList()
-    return messages.filter { it.shareable && !it.selfDestruct && it.attachment?.kind == kind && it.attachment.fileId > 0 }
+    val saved = if (activePlayback?.chat == key.chat) playbackQueue else emptyList()
+    val queue = if (selected?.id != key.chat) saved else if (saved.isEmpty()) mediaQueue()
+        else (mediaQueue() + saved).distinctBy { it.id }.sortedBy { it.id }
+    return queue.filter { it.shareable && !it.selfDestruct && it.attachment?.kind == kind && it.attachment.fileId > 0 }
 }
 
 internal fun Screen.audioStep(key: PlaybackKey, delta: Int, wrap: Boolean): PlaybackKey? {
@@ -119,6 +152,7 @@ internal fun Screen.audioStep(key: PlaybackKey, delta: Int, wrap: Boolean): Play
 
 internal fun Screen.adjacentVisual(key: PlaybackKey, next: Boolean): Message? {
     if (!key.validVisual(this)) return null
+    val messages = mediaQueue()
     val index = messages.indexOfFirst { it.id == key.message }
     val range = if (next) index + 1 until messages.size else index - 1 downTo 0
     return range.asSequence().map { messages[it] }.firstOrNull {
@@ -128,10 +162,12 @@ internal fun Screen.adjacentVisual(key: PlaybackKey, next: Boolean): Message? {
 
 internal fun Screen.updateFile(file: JSONObject): Screen {
     val id = file.optInt("id")
-    if (messages.none { it.attachment?.fileId == id }) return this
-    return copy(messages = messages.map {
-        if (it.attachment?.fileId == id) it.copy(attachment = it.attachment.updated(file)) else it
-    })
+    fun Message.refresh() = if (attachment?.fileId == id) copy(attachment = attachment.updated(file)) else this
+    val history = if (messages.any { it.attachment?.fileId == id }) messages.map { it.refresh() } else messages
+    val indexed = if (shared.values.any { it.attachment?.fileId == id }) shared.mapValues { it.value.refresh() } else shared
+    val queue = if (playbackQueue.any { it.attachment?.fileId == id }) playbackQueue.map { it.refresh() } else playbackQueue
+    return if (history === messages && indexed === shared && queue === playbackQueue) this
+        else copy(messages = history, shared = indexed, playbackQueue = queue)
 }
 
 internal fun MediaKind.content(path: String, width: Int, height: Int, duration: Int): JSONObject {

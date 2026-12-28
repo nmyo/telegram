@@ -204,7 +204,7 @@ private fun SheetHint(text: String) {
         style = MaterialTheme.typography.bodyMedium)
 }
 
-private fun Context.pinKind(kind: MediaKind) = ui(when (kind) {
+internal fun Context.pinKind(kind: MediaKind) = ui(when (kind) {
     MediaKind.PHOTO -> "图片"
     MediaKind.VIDEO -> "视频"
     MediaKind.AUDIO -> "音频"

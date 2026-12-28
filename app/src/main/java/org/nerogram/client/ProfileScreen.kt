@@ -117,7 +117,6 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
                                 }
                             })
                             DropdownMenuItem({ Text(context.ui("编辑姓名")) }, { menu = false; edit(true) }, enabled = enabled)
-                            DropdownMenuItem({ Text(context.ui("编辑简介")) }, { menu = false; edit(false) }, enabled = enabled && state.bioLoaded)
                             DropdownMenuItem({ Text(context.ui("设置公开用户名")) }, { menu = false; username() }, enabled = enabled)
                         }
                     }
@@ -226,7 +225,7 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
     var pendingUrl by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf(tag != null) }
     var term by remember { mutableStateOf(tag.orEmpty()) }
-    var tab by remember { mutableStateOf(if (search) SharedTab.ALL else SharedTab.MEDIA) }
+    var tab by remember { mutableStateOf(SharedTab.ALL) }
     val grid = rememberLazyGridState()
     LaunchedEffect(chat.id) {
         if (tag == null) client.groupInfo(chat.id) { result -> scope.launch { info = result } }
@@ -261,23 +260,33 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
     val channel = chat.kind == ChatKind.CHANNEL
     val members = if (channel) "订阅者" else "成员"
     val kind = when { isBot -> "机器人"; privateChat -> "私聊"; channel -> "频道"; else -> "群组" }
-    val matches = remember(state.messages, tab, term) {
-        state.messages.asReversed().filter { tab.accepts(it, term.trim()) }
-    }
-    val nearEnd by remember(grid) {
-        derivedStateOf {
-            val layout = grid.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-            last >= 0 && last >= layout.totalItemsCount - 4
+    val conversation = state.conversationId
+    val loaded = remember(account, chat.id, conversation) { mutableStateMapOf<SharedIndex, Boolean>() }
+    var tagRows by remember(tag) { mutableStateOf<List<Message>?>(null) }
+    LaunchedEffect(account, chat.id, conversation, tag) {
+        if (tag != null) {
+            client.searchChatMessages(chat.id, tag, 0L) { rows, _ -> scope.launch { tagRows = rows } }
+            return@LaunchedEffect
+        }
+        if (chat.kind == ChatKind.SECRET) return@LaunchedEffect
+        // All tabs share the same per-index requests, including documents sent without compression.
+        for (index in SharedIndex.entries) launch {
+            val seen = mutableSetOf<Long>()
+            var cursor = 0L
+            do {
+                val page = kotlinx.coroutines.CompletableDeferred<Long>()
+                client.sharedPage(account, conversation, chat.id, index, cursor) { rows, next ->
+                    page.complete(if (rows.isEmpty() && next > 0) 0L else next)
+                }
+                cursor = kotlinx.coroutines.withTimeoutOrNull(15000) { page.await() } ?: -1L
+            } while (cursor > 0 && seen.add(cursor))
+            loaded[index] = cursor >= 0
         }
     }
-    val cursor = state.messages.firstOrNull()?.id
-    LaunchedEffect(chat.id, tab, term, nearEnd, cursor, state.hasOlder, state.loadingHistory, state.error) {
-        if (nearEnd && state.hasOlder && !state.loadingHistory && state.error == null) {
-            // A whole page can be filtered out. Continue from the history cursor, not the match count.
-            kotlinx.coroutines.delay(if (search) 350L else 150L)
-            client.loadOlder()
-        }
+    val loading = if (tag != null) tagRows == null else chat.kind != ChatKind.SECRET && tab.indices.any { it !in loaded }
+    val matches = remember(state.shared, tab, term, tagRows) {
+        val query = term.trim()
+        (tagRows ?: state.shared.values).filter { tab.accepts(it, query) }.sortedByDescending { it.id }
     }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val colors = MaterialTheme.colorScheme
@@ -285,17 +294,14 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
         Column(Modifier.navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClick = {
-                    if (search && tag == null) { search = false; term = ""; tab = SharedTab.MEDIA } else close()
+                    if (search && tag == null) { search = false; term = ""; tab = SharedTab.ALL } else close()
                 }) { Icon(painterResource(R.drawable.ic_menu_revert), context.ui("返回")) }
                 if (search) OutlinedTextField(term, { term = it }, Modifier.weight(1f), singleLine = true,
-                    placeholder = { Text(context.ui("搜索已加载消息")) })
+                    placeholder = { Text(context.ui("搜索")) })
                 else {
                     Spacer(Modifier.weight(1f))
                     Surface(shape = CircleShape, color = colors.surfaceContainerHigh) {
                         Row {
-                            if (info.canEdit) IconButton({ editing = true }) {
-                                Icon(painterResource(R.drawable.ic_menu_edit), context.ui("编辑简介"))
-                            }
                             IconButton({ search = true; tab = SharedTab.ALL; scope.launch { grid.scrollToItem(0) } }) {
                                 Icon(painterResource(R.drawable.ic_menu_search), context.ui("搜索"))
                             }
@@ -304,6 +310,7 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                     }
                 }
             }
+            MiniAudio(client, (context.applicationContext as NeroApp).transfers.player, account)
             LazyVerticalGrid(GridCells.Fixed(3), state = grid, horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!search) item(span = full) {
@@ -332,13 +339,13 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                         }
                         Surface(shape = MaterialTheme.shapes.large) {
                             Column {
-                                if (description.isNotBlank()) SelectionContainer { Text(description, Modifier.padding(16.dp)) }
+                                if (info.canEdit) ProfileField("简介", description, true) { editing = true }
+                                else if (description.isNotBlank()) SelectionContainer { Text(description, Modifier.padding(16.dp)) }
                                 if (handle.isNotBlank()) PublicLink(handle, privateChat, ::share)
                                 if (info.canList) {
                                     ActionRow(members, R.drawable.ic_people) { list(members, ProfileList.MEMBERS) }
                                     ActionRow("管理员", R.drawable.ic_menu_accounts) { list("管理员", ProfileList.ADMINS) }
                                 }
-                                if (info.canEdit) ActionRow("编辑简介", R.drawable.ic_menu_edit) { editing = true }
                                 if (peer != null && !isBot) ActionRow("发起秘密聊天", R.drawable.ic_lock_lock) {
                                     confirm = context.ui("发起秘密聊天") to { client.startSecret(peer); close() }
                                 }
@@ -364,8 +371,9 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                         }
                     }
                 }
-                if (matches.isEmpty() && !state.hasOlder) item(span = full) {
-                    Text(context.ui("没有匹配的消息"), Modifier.padding(20.dp), textAlign = TextAlign.Center)
+                if (matches.isEmpty() && loading) item(span = full) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (matches.isEmpty() && !loading) item(span = full) {
+                    Text(context.ui(if (tab.indices.any { loaded[it] == false }) "加载失败" else "没有匹配的消息"), Modifier.padding(20.dp), textAlign = TextAlign.Center)
                 }
                 if (tab == SharedTab.MEDIA) items(matches, key = { it.id }) { message ->
                     val media = message.attachment!!
@@ -381,23 +389,39 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                             Modifier.align(Alignment.BottomStart).padding(6.dp).background(colors.surface, CircleShape))
                     }
                 } else items(matches, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { message ->
-                    val audio = message.attachment?.takeIf { tab == SharedTab.AUDIO }
-                    val urls = if (tab == SharedTab.LINKS) message.webLinks() else emptyList()
+                    val attachment = message.attachment
+                    val audio = attachment?.takeIf { it.kind == MediaKind.AUDIO || it.kind == MediaKind.VOICE }
+                    val urls = if (tab == SharedTab.LINKS || (tab == SharedTab.ALL && attachment == null)) message.webLinks() else emptyList()
                     fun activate(link: MessageLink) {
                         if (link.hidden) pendingUrl = link.url else onWeb(link.url)
                     }
                     val row = Modifier.combinedClickable(onLongClick = { onJump(message.id) }, onClick = {
                         when {
                             urls.size == 1 -> activate(urls.first())
-                            audio != null && !message.selfDestruct && !audio.spoiler &&
-                                state.playableMedia(account, chat.id, message.id) != null -> onMedia(message)
+                            attachment != null && message.shareable && !message.selfDestruct && !attachment.spoiler -> onMedia(message)
                             else -> onJump(message.id)
                         }
                     })
                     ListItem(headlineContent = {
-                        Text(audio?.name?.takeIf { it.isNotBlank() } ?: message.bubbleContent().text.ifBlank { message.text },
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }, leadingContent = if (audio == null) null else ({
+                        Column {
+                            if (attachment != null && tab == SharedTab.ALL) {
+                                val details = listOf(context.pinKind(attachment.kind), attachment.formatLabel(),
+                                    if (attachment.bytes > 0) android.text.format.Formatter.formatShortFileSize(context, attachment.bytes) else "")
+                                Text(details.filter { it.isNotBlank() }.joinToString(" · "), color = colors.primary,
+                                    style = MaterialTheme.typography.labelLarge)
+                            }
+                            val title = message.sharedTitle()
+                            if (title.isNotBlank() || tab != SharedTab.ALL) {
+                                Text(title.ifBlank { attachment?.let { context.pinKind(it.kind) } ?: context.ui("消息") },
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }, leadingContent = if (attachment != null && thumbs && attachment.previewId > 0 &&
+                        !attachment.spoiler && !message.selfDestruct) ({
+                        Picture(pictures, account, attachment.previewId, 160, Modifier.size(60.dp).clip(MaterialTheme.shapes.small)) {
+                            Icon(painterResource(R.drawable.ic_menu_gallery), null)
+                        }
+                    }) else if (audio == null) null else ({
                         Icon(painterResource(if (audio.kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_media_play),
                             context.ui("播放"), Modifier.size(44.dp).background(colors.primary, CircleShape).padding(9.dp),
                             tint = colors.onPrimary)
@@ -410,11 +434,6 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                             Text(message.sender + "  " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", message.date * 1000L))
                         }
                     }, modifier = row)
-                }
-                if (state.hasOlder) item(span = full) {
-                    Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
-                        if (state.loadingHistory) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    }
                 }
             }
         }

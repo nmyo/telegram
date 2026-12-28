@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,6 +94,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         })
                     }
                 }
+                MiniAudio(client, (context.applicationContext as NeroApp).transfers.player, state.account)
             }
         }) { padding ->
         val swipeMode = context.getSharedPreferences("appearance", 0).getInt("chatSwipe", 0)
@@ -203,15 +205,24 @@ private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: 
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val time = chat.lastDate * 1000L
-            if (time > 0) Text(DateFormat.format(if (DateUtils.isToday(time)) "HH:mm" else "MM/dd", time).toString(),
-                style = MaterialTheme.typography.labelMedium, color = if (unread && !muted) colors.primary else colors.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val receipt = chat.receipt()
+                if (receipt.isNotEmpty()) Text(receipt, color = colors.primary, style = MaterialTheme.typography.labelLarge,
+                    letterSpacing = (-3).sp, modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = context.ui(if (receipt.length == 2) "已读" else "未读")
+                    })
+                if (time > 0) Text(DateFormat.format(if (DateUtils.isToday(time)) "HH:mm" else "MM/dd", time).toString(),
+                    style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
             if (unread) {
                 val description = if (chat.unread > 0) context.ui("%d 条未读消息").format(chat.unread) else context.ui("标记为未读")
                 val badge = Modifier.clearAndSetSemantics { contentDescription = description }
-                val tint = if (muted) colors.onSurfaceVariant else colors.primary
-                if (chat.unread > 0) Badge(badge, containerColor = tint,
-                    contentColor = if (muted) colors.surface else colors.onPrimary) { Text(unreadLabel(chat.unread)) }
-                else Badge(badge.size(10.dp), containerColor = tint)
+                val tint = if (muted) colors.surfaceVariant else colors.primary
+                Box(badge.defaultMinSize(22.dp, 22.dp).background(tint, CircleShape).padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center) {
+                    if (chat.unread > 0) Text(unreadLabel(chat.unread), color = if (muted) colors.onSurfaceVariant else colors.onPrimary,
+                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             } else if (chat.pinned) Icon(painterResource(R.drawable.ic_chat_pin), context.ui("已置顶"), Modifier.size(16.dp))
         }
     }

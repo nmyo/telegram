@@ -114,9 +114,14 @@ internal class Timeline {
             }, c.optBoolean("is_marked_as_unread"), c.muteOverride(), c.optLong("last_read_inbox_message_id"), canSend,
             c.optJSONObject("notification_settings"), false,
             c.optBoolean("can_be_deleted_only_for_self"), c.optBoolean("can_be_deleted_for_all_users"),
-            c.optBoolean("can_be_reported"), c.optJSONObject("last_message")?.optLong("id") ?: 0L)
+            c.optBoolean("can_be_reported"), c.optJSONObject("last_message")?.optLong("id") ?: 0L,
+            lastReadOutbox = c.optLong("last_read_outbox_message_id"), lastOutgoing = c.sentOutgoing())
             .withPhoto(c.optJSONObject("photo").portrait())
     }
+
+    private fun JSONObject.sentOutgoing() = optJSONObject("last_message")?.let {
+        it.optBoolean("is_outgoing") && it.optJSONObject("sending_state") == null
+    } == true
 
     private fun JSONObject.mainPosition(): JSONObject? {
         val list = optJSONArray("positions") ?: return null
@@ -133,7 +138,12 @@ internal class Timeline {
     private fun JSONObject.body(): String = when (type) {
         "messageText" -> optJSONObject("text")?.optString("text").orEmpty()
         "messageDocument" -> optJSONObject("document")?.let {
-            (if (it.audioDocument()) "[音频] " else "[文件] ") + it.optString("file_name")
+            when (it.documentKind()) {
+                MediaKind.PHOTO -> "[图片] "
+                MediaKind.VIDEO -> "[视频] "
+                MediaKind.AUDIO -> "[音频] "
+                else -> "[文件] "
+            } + it.optString("file_name")
         } ?: "[文件]"
         "messagePhoto" -> "[图片]"
         "messageVideo" -> "[视频]"
@@ -369,7 +379,9 @@ internal class Timeline {
                     attachment = if (shareable || selfDestruct) content.attachment() else null,
                     styles = content.messageStyles(bodyText),
                     pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
+                val changed = screen.shared[messageId]?.updated()
                 return screen.copy(messages = screen.messages.map { it.updated() },
+                    shared = if (changed == null) screen.shared else screen.shared + (messageId to changed),
                     pinnedMessages = screen.pinnedMessages.map { it.updated() })
             } else return screen
             "updateMessageContentOpened" -> if (screen.selected?.id == id) {
@@ -391,7 +403,7 @@ internal class Timeline {
                 if (screen.selected?.id != id || event.optBoolean("from_cache")) return screen
                 val ids = event.getJSONArray("message_ids")
                 val deleted = (0 until ids.length()).mapTo(hashSetOf()) { ids.getLong(it) }
-                return screen.copy(messages = screen.messages.filterNot { it.id in deleted },
+                return screen.copy(shared = screen.shared - deleted, messages = screen.messages.filterNot { it.id in deleted },
                     pinnedMessages = screen.pinnedMessages.filterNot { it.id in deleted })
             }
             "updateNewChat" -> {
@@ -403,6 +415,7 @@ internal class Timeline {
                 when (event.type) {
                     "updateChatNotificationSettings" -> chat.copy(muteOverride = event.muteOverride(),
                         notificationSettings = event.optJSONObject("notification_settings") ?: chat.notificationSettings)
+                    "updateChatReadOutbox" -> chat.copy(lastReadOutbox = event.getLong("last_read_outbox_message_id"))
                     "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"),
                         lastReadInbox = event.optLong("last_read_inbox_message_id", chat.lastReadInbox))
                     "updateChatPermissions" -> chat.copy(canSend = if (chat.kind == ChatKind.CHANNEL)
@@ -412,7 +425,8 @@ internal class Timeline {
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview(),
                         lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0,
-                        lastMessageId = event.optJSONObject("last_message")?.optLong("id") ?: 0L).replaceRanks(event, screen.folder)
+                        lastMessageId = event.optJSONObject("last_message")?.optLong("id") ?: 0L,
+                        lastOutgoing = event.sentOutgoing()).replaceRanks(event, screen.folder)
                     "updateChatDraftMessage" -> chat.replaceRanks(event, screen.folder)
                     "updateChatPosition" -> {
                         val pos = event.getJSONObject("position")

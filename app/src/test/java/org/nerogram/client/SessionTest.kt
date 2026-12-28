@@ -20,6 +20,42 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun receiptsFollowOutboxIndependentlyOfUnreadCounts() {
+        auth("Ready")
+        val last = msg(10).put("is_outgoing", true)
+        client.receive(td("updateNewChat", "chat" to td("chat", "id" to 1, "title" to "test",
+            "last_message" to last, "last_read_outbox_message_id" to 9, "unread_count" to 12,
+            "positions" to JSONArray().put(position("10")))))
+        val chat = client.screen.chats.single()
+        assertEquals("✓", chat.receipt()); assertEquals("✓✓", chat.receipt(9))
+        client.open(chat)
+        client.receive(td("updateChatReadOutbox", "chat_id" to 1, "last_read_outbox_message_id" to 10))
+        assertEquals("✓✓", client.screen.selected!!.receipt())
+        assertEquals(12, client.screen.chats.single().unread)
+        client.receive(td("updateChatLastMessage", "chat_id" to 1, "last_message" to msg(11),
+            "positions" to JSONArray().put(position("11"))))
+        assertEquals("", client.screen.chats.single().receipt())
+        assertEquals("", chat.copy(kind = ChatKind.CHANNEL).receipt())
+    }
+
+    @Test fun rejectedTextRestoresOnlyThatRequest() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.single())
+        val failed = mutableListOf<String>()
+        client.send("a") { failed.add("a") }; client.send("b") { failed.add("b") }
+        val requests = wire.filter { it.type == "sendMessage" }
+        reply(requests.last(), msg(2)); reply(requests.first(), td("error", "code" to 400))
+        assertEquals(listOf("a"), failed); assertEquals(1L, client.screen.sentCount)
+    }
+
+    @Test fun textBurstDoesNotWaitForPreviousTdlibResponse() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.single())
+        client.send("one"); client.send("two")
+        val requests = wire.filter { it.type == "sendMessage" }
+        assertEquals(2, requests.size)
+        reply(requests.last(), msg(2)); reply(requests.first(), msg(1))
+        assertEquals(listOf(1L, 2L), client.screen.messages.map { it.id })
+    }
+
     @Test fun botAvatarArrivesAfterChatAndCanBeRemoved() {
         auth("Ready")
         chat(7, "10")
@@ -274,6 +310,32 @@ class SessionTest {
         assertEquals(1300L, file.availableRange(1200, 100)?.end)
         local.put("is_downloading_completed", true)
         assertEquals(8192L, file.availableRange(0, 512)?.end)
+    }
+
+    @Test fun backgroundQueueStaysBoundToSourceAcrossPagesUntilClosed() {
+        auth("Ready"); chat(1, "10"); chat(2, "20")
+        client.open(client.screen.chats.first { it.id == 1L })
+        for (i in 1..3) {
+            val audio = td("messageAudio", "audio" to td("audio", "audio" to td("file", "id" to i)))
+            client.receive(td("updateNewMessage", "message" to msg(i.toLong()).put("content", audio).put("can_be_saved", true)))
+        }
+        val first = PlaybackKey(1, 1, 1, 1)
+        client.playback(first)
+        client.back()
+        client.showPanel(Panel.SETTINGS)
+        assertEquals(3, client.screen.audioQueue(first).size)
+        client.showPanel(Panel.CHATS)
+        client.open(client.screen.chats.first { it.id == 2L })
+        val next = first.copy(message = 2, fileId = 2)
+        assertEquals(next, client.screen.audioStep(first, 1, false))
+        assertFalse(next.copy(chat = 2).valid(client.screen))
+        client.playback(next)
+        assertEquals(next, client.screen.activePlayback)
+        client.receive(td("updateDeleteMessages", "chat_id" to 1L, "message_ids" to JSONArray().put(3)))
+        assertNull(client.screen.audioStep(next, 1, false))
+        client.playback(null)
+        assertFalse(next.valid(client.screen))
+        assertTrue(client.screen.playbackQueue.isEmpty())
     }
 
     @Test fun activePlaybackSurvivesLeavingChatButNotDeletion() {
@@ -1166,6 +1228,86 @@ class SessionTest {
         assertEquals(listOf(1L, 2L), client.screen.chats.map { it.id })
         client.receive(td("updateChatPosition", "chat_id" to 1, "position" to position("0")))
         assertEquals(2L, client.screen.chats.single().id)
+    }
+
+    @Test fun sharedRowsIdentifyAllKindsAndKeepCaptions() {
+        assertEquals(SharedTab.ALL, SharedTab.entries.first())
+        for (kind in MediaKind.entries) {
+            val row = Message(3, "[附件]\n说明", false, 1, attachment = Attachment(1, kind, "sample"))
+            assertTrue(SharedTab.ALL.accepts(row, "SAMPLE"))
+            assertEquals("sample · 说明", row.sharedTitle())
+            assertEquals("sample", row.copy(text = "[附件]").sharedTitle())
+            assertFalse(SharedTab.LINKS.accepts(row, ""))
+        }
+        assertEquals("普通消息", Message(4, "普通消息", false, 1).sharedTitle())
+    }
+
+    @Test fun allAttachmentTypesUseIndexedSearchWithoutChangingChatHistory() {
+        auth("Ready")
+        chat(1, "2")
+        client.open(client.screen.chats.first())
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(8))))
+        val original = client.screen
+        assertEquals(SharedIndex.entries.toSet(), SharedTab.ALL.indices.toSet())
+        assertTrue(SharedIndex.MUSIC in SharedTab.AUDIO.indices)
+        assertTrue(SharedIndex.VISUAL in SharedTab.MEDIA.indices)
+        for (tab in SharedIndex.entries) {
+            val filter = tab.filter
+            var calls = 0
+            client.sharedPage(original.account, original.conversationId, 1, tab, 0) { rows, next ->
+                assertTrue(rows.isEmpty()); assertEquals(0L, next); calls++
+            }
+            val request = wire.last()
+            assertEquals("searchChatMessages", request.type)
+            assertEquals(filter, request.getJSONObject("filter").type)
+            assertEquals("", request.getString("query"))
+            reply(request, td("foundChatMessages", "messages" to JSONArray(), "next_from_message_id" to 0))
+            assertEquals(1, calls)
+            assertEquals(original.messages, client.screen.messages)
+        }
+    }
+
+    @Test fun documentAlbumUsesMediaMetadataAndIndexedViewerWithoutHistory() {
+        auth("Ready")
+        chat(1, "2")
+        client.open(client.screen.chats.first())
+        val original = client.screen
+        client.sharedPage(original.account, original.conversationId, 1, SharedIndex.DOCUMENT, 0) { _, _ -> }
+        fun doc(id: Long, name: String, mime: String) = msg(id).put("can_be_saved", true).put("media_album_id", 10)
+            .put("content", td("messageDocument", "document" to td("document", "file_name" to name,
+                "mime_type" to mime, "document" to td("file", "id" to id.toInt()))))
+        val docs = JSONArray().put(doc(3, "a.JPG", "application/octet-stream")).put(doc(4, "b", "image/png"))
+            .put(doc(5, "c.mp4", "video/mp4")).put(doc(6, "d.pdf", "application/pdf"))
+        reply(wire.last(), td("foundChatMessages", "messages" to docs))
+        val s = client.screen
+        assertEquals(original.messages, s.messages)
+        assertEquals(listOf(3L, 4L, 5L), s.shared.values.filter { SharedTab.MEDIA.accepts(it, "") }.map { it.id })
+        assertEquals(listOf(6L), s.shared.values.filter { SharedTab.FILES.accepts(it, "") }.map { it.id })
+        assertEquals("PDF · application/pdf", s.shared.getValue(6L).attachment!!.formatLabel())
+        assertEquals(5L, s.adjacentVisual(PlaybackKey(s.account, 1, 4, 4), true)?.id)
+        client.back()
+        assertTrue(client.screen.shared.isEmpty())
+    }
+
+    @Test fun historyStopsWhenOverlappingPagesStopAdvancing() {
+        auth("Ready")
+        chat(1, "2")
+        client.open(client.screen.chats.first())
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(8)).put(msg(6))))
+        client.loadOlder()
+        val pending = wire.size
+        client.loadOlder()
+        assertEquals(pending, wire.size)
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(6)).put(msg(2))))
+        assertTrue(client.screen.hasOlder)
+        client.loadOlder()
+        assertEquals(2L, wire.last().getLong("from_message_id"))
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(2))))
+        assertFalse(client.screen.hasOlder)
+        val finished = wire.size
+        client.loadOlder()
+        assertEquals(finished, wire.size)
+        assertEquals(listOf(2L, 6L, 8L), client.screen.messages.map { it.id })
     }
 
     @Test fun paginationDoesNotLeakAcrossChatsOrLoseNewMessages() {

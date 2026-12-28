@@ -23,7 +23,13 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val lastReadInbox: Long = 0, val canSend: Boolean = true, val notificationSettings: JSONObject? = null,
     val adminCanPost: Boolean = false, val canDeleteForSelf: Boolean = false,
     val canDeleteForAll: Boolean = false, val canReport: Boolean = false, val lastMessageId: Long = 0,
-    val usesBotAvatar: Boolean = false)
+    val usesBotAvatar: Boolean = false, val lastReadOutbox: Long = 0, val lastOutgoing: Boolean = false)
+
+internal fun Chat.receipt(id: Long = lastMessageId, outgoing: Boolean = lastOutgoing): String = when {
+    !outgoing || id <= 0 || kind == ChatKind.CHANNEL -> ""
+    id <= lastReadOutbox -> "✓✓"
+    else -> "✓"
+}
 
 internal fun unreadLabel(count: Int): String {
     if (count <= 0) return ""
@@ -90,8 +96,24 @@ internal fun Message.webLinks() = links.filter {
     it.url.startsWith("https://", true) || it.url.startsWith("http://", true)
 }.distinctBy { it.url }
 
-internal enum class SharedTab(val title: String) {
-    MEDIA("媒体"), FILES("文件"), LINKS("链接"), AUDIO("音频"), ALL("全部");
+internal fun Message.sharedTitle(): String {
+    val media = attachment ?: return text
+    val caption = bubbleContent().text.trim()
+    return listOf(media.name.trim(), caption).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+}
+
+enum class SharedIndex(val filter: String) {
+    VISUAL("searchMessagesFilterPhotoAndVideo"), DOCUMENT("searchMessagesFilterDocument"),
+    MUSIC("searchMessagesFilterAudio"), VOICE("searchMessagesFilterVoiceNote"),
+    ROUND("searchMessagesFilterVideoNote"), ANIMATION("searchMessagesFilterAnimation"),
+    URL("searchMessagesFilterUrl")
+}
+
+enum class SharedTab(val title: String, vararg val indices: SharedIndex) {
+    ALL("全部", *SharedIndex.entries.toTypedArray()),
+    MEDIA("媒体", SharedIndex.VISUAL, SharedIndex.ROUND, SharedIndex.ANIMATION, SharedIndex.DOCUMENT),
+    FILES("文件", SharedIndex.DOCUMENT), LINKS("链接", SharedIndex.URL),
+    AUDIO("音频", SharedIndex.MUSIC, SharedIndex.VOICE, SharedIndex.DOCUMENT);
     fun accepts(m: Message, query: String): Boolean {
         val kind = m.attachment?.kind
         val included = when (this) {
@@ -104,7 +126,7 @@ internal enum class SharedTab(val title: String) {
         return included && when {
             query.isBlank() -> true
             query.startsWith("#") -> m.links.any { it.isTag && it.url.equals(query, true) }
-            else -> m.text.contains(query, true) || m.sender.contains(query, true) ||
+            else -> m.text.contains(query, true) || m.attachment?.name?.contains(query, true) == true || m.sender.contains(query, true) ||
                 m.links.any { it.url.contains(query, true) }
         }
     }
@@ -120,6 +142,7 @@ enum class Connection(val title: String?) {
 
 data class Screen(
     val activePlayback: PlaybackKey? = null,
+    val playbackQueue: List<Message> = emptyList(),
     val connection: Connection = Connection.CONNECTING,
     val folders: List<ChatFolder> = emptyList(),
     val folder: Int = 0,
@@ -155,6 +178,7 @@ data class Screen(
     val botCommands: List<BotCommand> = emptyList(),
     val bot: BotProfile? = null,
     val peer: Person? = null,
+    val shared: Map<Long, Message> = emptyMap(),
     val messages: List<Message> = emptyList(), // oldest first
     val loadingHistory: Boolean = false,
     val hasOlder: Boolean = true,
@@ -198,7 +222,7 @@ interface Client {
     fun loadOlder()
     fun jumpToMessage(chatId: Long, messageId: Long)
     fun clearJumpTarget()
-    fun send(text: String)
+    fun send(text: String, failed: () -> Unit)
     fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String)
     fun loadSavedGifs()
     fun sendGif(chatId: Long, gif: SavedGif)
@@ -212,6 +236,7 @@ interface Client {
     fun dismissError()
     fun showPanel(panel: Panel)
     fun search(query: String)
+    fun sharedPage(account: Int, conversation: Long, chatId: Long, index: SharedIndex, cursor: Long, done: (List<Message>, Long) -> Unit)
     fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit)
     fun openForward(chatId: Long, messageId: Long, userId: Long)
     fun clearHistory(chat: Chat, revoke: Boolean = false)

@@ -45,14 +45,16 @@ private class BubbleScope(
     val timestamps: Boolean, val highlight: Long, val onMention: (Message) -> Unit,
     val menu: (Message) -> Unit, val link: (MessageLink) -> Unit,
     val radius: Dp, val style: TextStyle, val thumbnails: Boolean,
-    val account: Int, val kind: ChatKind?
+    val account: Int, val kind: ChatKind, val chat: Chat
 ) {
     fun thumbnail(a: Attachment) = if (a.spoiler || !thumbnails) 0 else a.previewId
 
     fun stamp(messages: List<Message>): String = listOf(
         if (messages.any { it.edited }) activity.ui("已编辑") else "",
         if (timestamps) DateFormat.format("HH:mm", Date(messages.last().date * 1000L)).toString() else "",
-        messages.map { it.status }.filter { it.isNotBlank() }.distinct().joinToString(" ")
+        messages.map { it.status }.filter { it.isNotBlank() }.distinct().joinToString(" ").ifEmpty {
+            chat.receipt(messages.maxOf { it.id }, messages.last().outgoing)
+        }
     ).filter { it.isNotBlank() }.joinToString("  ")
 
     fun open(m: Message, album: Boolean = false, preview: Boolean = false) {
@@ -73,7 +75,7 @@ private class BubbleScope(
 
 @Composable
 internal fun MessageBubble(
-    client: Client, pictures: Pictures, id: Long, group: List<Message>, timestamps: Boolean,
+    client: Client, pictures: Pictures, id: Long, group: List<Message>, timestamps: Boolean, chat: Chat,
     highlight: Long, onTag: (String) -> Unit, onMention: (Message) -> Unit,
     onMenu: (Message) -> Unit, onButton: (Message, MessageButton) -> Unit, onCommand: (String) -> Unit
 ) {
@@ -86,8 +88,7 @@ internal fun MessageBubble(
     val radius = when (prefs.getInt("radius", 0)) { 1 -> 6.dp; 2 -> 24.dp; else -> 17.dp }
     val size = 14 + prefs.getInt("size", 1).coerceIn(0, 4) * 2
     val colors = MaterialTheme.colorScheme
-    val state = client.state.value
-    val kind = state.selected?.kind
+    val kind = chat.kind
     val scope = BubbleScope(activity, client, pictures, id, timestamps, highlight, onMention,
         { if (kind != ChatKind.SECRET) onMenu(it) }, { link ->
             when {
@@ -97,7 +98,7 @@ internal fun MessageBubble(
             }
         }, radius, MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = (size + 5).sp,
             color = if (first.outgoing) colors.onSecondaryContainer else colors.onSurface),
-        context.loadThumbnails(), state.account, kind)
+        context.loadThumbnails(), client.state.value.account, kind, chat)
     val clear = group.size == 1 && first.bubbleContent().isBareAttachment() &&
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
     val background = when { clear -> Color.Transparent; first.outgoing -> colors.secondaryContainer; else -> colors.surface }
