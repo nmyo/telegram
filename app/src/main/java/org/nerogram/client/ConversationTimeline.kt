@@ -21,7 +21,6 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
     val state by client.state.collectAsStateWithLifecycle()
     val chat = state.selected?.takeIf { it.id == id } ?: return
     val ctx = LocalContext.current
-    val view = LocalView.current
     val focused = LocalWindowInfo.current.isWindowFocused
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -50,7 +49,7 @@ internal fun ConversationTimeline(client: Client, id: Long, readable: () -> Bool
         snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.key } }.collect { keys ->
             val messages = keys.flatMap { byKey[it as? Long].orEmpty() }
             visible(messages.mapTo(mutableSetOf()) { it.id })
-            if (canRead && view.isShown && readable()) {
+            if (canRead && readable()) {
                 val ids = messages.filter { it.id > 0 && it.status.isEmpty() }.map { it.id }
                 if (ids.isNotEmpty()) client.viewed(state.account, state.conversationId, id, ids)
                 messages.mapNotNull { it.sponsored }.forEach { if (viewed.add(it.id)) client.viewSponsored(id, it.id) }

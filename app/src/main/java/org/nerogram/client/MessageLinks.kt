@@ -1,24 +1,28 @@
 package org.nerogram.client
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
-import android.graphics.Typeface
-import android.text.style.StyleSpan
-import android.text.style.StrikethroughSpan
-import android.text.style.TypefaceSpan
-import android.text.style.UnderlineSpan
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ClickableSpan
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewConfiguration
-import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextDecoration
 import org.json.JSONObject
 import java.net.URI
-import kotlin.math.abs
 
 internal val publicHandle = Regex("@[a-zA-Z][a-zA-Z0-9_]{0,31}")
 internal val botCommand = Regex("/[a-zA-Z0-9_]{1,32}(?:" + publicHandle.pattern + ")?")
@@ -153,39 +157,17 @@ internal fun JSONObject.messageLinks(body: String): List<MessageLink> {
     return links.sortedBy { it.start }
 }
 
-private class WebSpan(private val link: MessageLink, private val mention: (MessageLink) -> Unit) : ClickableSpan() {
-    override fun onClick(widget: View) {
-        val view = widget as TextView
-        val context = view.context
-        fun open() {
-            if ((view.text as? Spanned)?.getSpanStart(this) != link.start) return
-            if (link.isCommand || link.isTag || link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE)
-            runCatching { context.startActivity(intent) }.onFailure {
-                Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
-            }
-        }
-        if (link.hidden) AlertDialog.Builder(context).setMessage(link.url)
-            .setNegativeButton(context.ui("取消"), null)
-            .setPositiveButton(context.ui("打开")) { _, _ -> open() }.show()
-        else open()
+private fun TextLayoutResult.linkAt(point: Offset, links: List<MessageLink>): MessageLink? {
+    if (point.y < 0 || point.y >= size.height) return null
+    val line = getLineForVerticalPosition(point.y)
+    if (point.x < getLineLeft(line) || point.x >= getLineRight(line)) return null
+    val offset = getOffsetForPosition(point)
+    // The closest cursor can be just past the glyph, including in RTL runs.
+    for (i in offset downTo offset - 1) {
+        if (i in layoutInput.text.indices && getBoundingBox(i).contains(point))
+            return links.firstOrNull { i in it.start until it.end }
     }
-}
-
-private fun TextView.linkAt(event: MotionEvent): WebSpan? {
-    val layout = layout ?: return null
-    val x = event.x - totalPaddingLeft + scrollX
-    val y = event.y - totalPaddingTop + scrollY
-    if (y < 0 || y >= layout.height) return null
-    val line = layout.getLineForVertical(y.toInt())
-    if (x < layout.getLineLeft(line) || x >= layout.getLineRight(line)) return null
-    val offset = layout.getOffsetForHorizontal(line, x)
-    val spans = text as? Spanned ?: return null
-    return spans.getSpans(offset, offset, WebSpan::class.java).firstOrNull {
-        val start = spans.getSpanStart(it)
-        val end = spans.getSpanEnd(it)
-        offset in start until end || (offset == end && x < layout.getPrimaryHorizontal(end))
-    }
+    return null
 }
 
 // Apply after bubbleContent strips the synthetic chat-list preview header.
@@ -204,55 +186,77 @@ internal fun Message.bubbleContent(): Message {
     })
 }
 
-internal fun TextView.bindLinks(m: Message, mention: (MessageLink) -> Unit) {
-    setOnTouchListener(null)
-    // Selectable TextViews can dispatch spans themselves on UP, including after a drag.
-    linksClickable = false
-    if (m.links.isEmpty() && m.styles.isEmpty()) {
-        text = m.text
+@Composable
+internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modifier, mention: (MessageLink) -> Unit) {
+    val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.primary
+    val links = remember(m.text, m.links) {
+        m.links.filter { it.start >= 0 && it.end > it.start && it.end <= m.text.length &&
+            (it.isCommand || it.isTag || it.userId > 0 || publicHandle.matches(it.url) || webUrl(it.url) == it.url) }
+    }
+    val text = remember(m.text, m.styles, links, accent) {
+        buildAnnotatedString {
+            append(m.text)
+            for (s in m.styles) {
+                if (s.start < 0 || s.end <= s.start || s.end > length) continue
+                val span = when (s.type) {
+                    "textEntityTypeBold" -> SpanStyle(fontWeight = FontWeight.Bold)
+                    "textEntityTypeItalic" -> SpanStyle(fontStyle = FontStyle.Italic)
+                    "textEntityTypeUnderline" -> SpanStyle(textDecoration = TextDecoration.Underline)
+                    "textEntityTypeStrikethrough" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                    else -> SpanStyle(fontFamily = FontFamily.Monospace)
+                }
+                addStyle(span, s.start, s.end)
+            }
+            for (link in links) addStyle(SpanStyle(color = accent, textDecoration = TextDecoration.Underline), link.start, link.end)
+        }
+    }
+    if (links.isEmpty()) {
+        Text(text, modifier, style = style)
         return
     }
-    val styled = SpannableString(m.text)
-    for (style in m.styles) {
-        if (style.start < 0 || style.end <= style.start || style.end > styled.length) continue
-        val span = when (style.type) {
-            "textEntityTypeBold" -> StyleSpan(Typeface.BOLD)
-            "textEntityTypeItalic" -> StyleSpan(Typeface.ITALIC)
-            "textEntityTypeUnderline" -> UnderlineSpan()
-            "textEntityTypeStrikethrough" -> StrikethroughSpan()
-            else -> TypefaceSpan("monospace")
+    var pending by remember(m.id, text, links) { mutableStateOf<MessageLink?>(null) }
+    fun open(link: MessageLink) {
+        if (link.isCommand || link.isTag || link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        runCatching { context.startActivity(intent) }.onFailure {
+            Toast.makeText(context, context.ui("无法打开链接"), Toast.LENGTH_SHORT).show()
         }
-        styled.setSpan(span, style.start, style.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
-    for (link in m.links) {
-        if (link.start < 0 || link.end <= link.start || link.end > styled.length) continue
-        if (!link.isCommand && !link.isTag && link.userId <= 0 && !publicHandle.matches(link.url) && webUrl(link.url) != link.url) continue
-        styled.setSpan(WebSpan(link, mention), link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-    text = styled
-    if (m.links.isEmpty()) return
-    val slop = ViewConfiguration.get(context).scaledTouchSlop
-    var down: WebSpan? = null
-    var x = 0f
-    var y = 0f
-    setOnTouchListener { _, event ->
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                x = event.x
-                y = event.y
-                down = if (hasSelection()) null else linkAt(event)
-            }
-            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
-                if (abs(event.x - x) > slop || abs(event.y - y) > slop) down = null
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    val hit = down
-                    down = null
-                    if (hit != null && event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout() &&
-                        !hasSelection() && hit === linkAt(event)) hit.onClick(this)
+    val activate by rememberUpdatedState<(MessageLink) -> Unit>({ if (it.hidden) pending = it else open(it) })
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    // Leave down and moves to the bubble's long press and the scrolling parent.
+    Text(text, modifier.semantics {
+        customActions = links.map { link ->
+            CustomAccessibilityAction(m.text.substring(link.start, link.end)) { activate(link); true }
+        }
+    }.pointerInput(m.id, text, links) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val hit = layout?.linkAt(down.position, links) ?: return@awaitEachGesture
+            while (true) {
+                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed ||
+                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop ||
+                    change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) break
+                if (!change.pressed) {
+                    if (layout?.linkAt(change.position, links) === hit) {
+                        change.consume()
+                        activate(hit)
+                    }
+                    break
                 }
+                if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
             }
-            else -> down = null
         }
-        false // Keep TextView's selection, long-press menu and parent scrolling intact.
+    }, style = style, onTextLayout = { layout = it })
+    pending?.let { link ->
+        AlertDialog(onDismissRequest = { pending = null }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) { Text(link.url) }
+        }, dismissButton = {
+            TextButton(onClick = { pending = null }) { Text(context.ui("取消")) }
+        }, confirmButton = {
+            TextButton(onClick = { pending = null; open(link) }) { Text(context.ui("打开")) }
+        })
     }
 }

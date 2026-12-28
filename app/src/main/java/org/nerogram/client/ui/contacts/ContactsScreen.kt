@@ -40,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -57,10 +56,7 @@ import org.nerogram.client.Screen
 import org.nerogram.client.ui
 import org.nerogram.client.ui.theme.NeroDimens
 
-private val AvatarColors = listOf(
-    Color(0xFFC65754), Color(0xFFBF762F), Color(0xFF8768CA), Color(0xFF43966D),
-    Color(0xFF31939E), Color(0xFF4789C4), Color(0xFFC35589)
-)
+
 
 internal fun contactInitial(name: String): String {
     val value = name.ifBlank { "?" }
@@ -277,7 +273,7 @@ private fun ContactAvatar(
     compact: Boolean,
     loadAvatar: suspend (Int, Int) -> Bitmap?
 ) {
-    val background = AvatarColors[Math.floorMod(id, AvatarColors.size.toLong()).toInt()]
+    val colors = MaterialTheme.colorScheme
     val bitmap by produceState<Bitmap?>(initialValue = null, account, file) {
         value = null
         if (file > 0) value = loadAvatar(file, 256)
@@ -286,12 +282,12 @@ private fun ContactAvatar(
         modifier = Modifier
             .size(if (compact) NeroDimens.AvatarCompact else NeroDimens.Avatar)
             .clip(CircleShape)
-            .background(background),
+            .background(colors.secondaryContainer),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = contactInitial(name),
-            color = Color.White,
+            color = colors.onSecondaryContainer,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold
         )

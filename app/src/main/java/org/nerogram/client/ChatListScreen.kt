@@ -2,7 +2,6 @@ package org.nerogram.client
 
 import android.text.format.DateFormat
 import android.text.format.DateUtils
-import android.view.View
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -31,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -41,8 +39,9 @@ import org.nerogram.client.ui.contacts.contactInitial
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemory, query: String?,
-                            compact: Boolean, folders: List<ChatFolder>, strip: View,
-                            registerScroll: (() -> Unit) -> Unit, actions: (Chat) -> Unit, report: (Long) -> Unit) {
+                            compact: Boolean, folders: List<ChatFolder>, motionEnabled: Boolean,
+                            onFolderOrder: (account: Int, original: List<ChatFolder>, moved: List<ChatFolder>) -> Unit,
+                            actions: (Chat) -> Unit, report: (Long) -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val search = query != null
@@ -51,7 +50,6 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
     val folder = state.folder
     val scope = rememberCoroutineScope()
     val list = key(folder) { rememberLazyListState() }
-    SideEffect { registerScroll { scope.launch { list.scrollToItem(0) } } }
     if (!search) {
         LaunchedEffect(list, data.isNotEmpty()) {
             if (data.isNotEmpty()) memory.listAnchor?.let { (id, offset) ->
@@ -81,8 +79,19 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                             Icon(painterResource(R.drawable.ic_menu_search), context.ui("搜索"))
                         }
                     }, windowInsets = WindowInsets(0, 0, 0, 0))
-                    // Keep the existing long-press reorder and edge autoscroll until Compose supports this strip.
-                    AndroidView(factory = { strip }, modifier = Modifier.fillMaxWidth().height(if (folders.size > 1) 48.dp else 0.dp))
+                    val account = state.account
+                    if (folders.size > 1) key(account) {
+                        FolderStrip(folders, folder, motionEnabled, onSelect = { id ->
+                            if (id == folder) scope.launch { list.scrollToItem(0) }
+                            else client.selectFolder(id)
+                        }, onMove = { from, to ->
+                            val now = client.state.value
+                            if (now.account == account && now.panel == Panel.CHATS && now.selected == null) {
+                                val moved = folders.toMutableList().apply { add(to, removeAt(from)) }
+                                onFolderOrder(now.account, folders, moved)
+                            }
+                        })
+                    }
                 }
             }
         }, floatingActionButton = {

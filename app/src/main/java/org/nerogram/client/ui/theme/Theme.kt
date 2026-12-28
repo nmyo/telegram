@@ -47,7 +47,13 @@ private fun brandScheme(dark: Boolean, palette: Int) = run {
         onBackground = Color(ink),
         surface = Color(surface),
         onSurface = Color(ink),
-        surfaceVariant = Color(surface),
+        surfaceTint = Color(accent),
+        surfaceContainerLowest = Color(sky),
+        surfaceContainerLow = Color(surface),
+        surfaceContainer = Color(0xff1e2e3d),
+        surfaceContainerHigh = Color(0xff26394a),
+        surfaceContainerHighest = Color(0xff304558),
+        surfaceVariant = Color(tint),
         onSurfaceVariant = Color(muted),
         outline = Color(muted),
         outlineVariant = Color(0xff33485a),
@@ -68,6 +74,12 @@ private fun brandScheme(dark: Boolean, palette: Int) = run {
         onBackground = Color(ink),
         surface = Color(surface),
         onSurface = Color(ink),
+        surfaceTint = Color(accent),
+        surfaceContainerLowest = Color(surface),
+        surfaceContainerLow = Color(sky),
+        surfaceContainer = Color(0xffebf4fc),
+        surfaceContainerHigh = Color(0xffe3eef8),
+        surfaceContainerHighest = Color(0xffdbe7f2),
         surfaceVariant = Color(tint),
         onSurfaceVariant = Color(muted),
         outline = Color(muted),
@@ -123,19 +135,24 @@ private val NeroShapes = Shapes(
  */
 @Composable
 fun NeroTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    palette: Int = 0,
+    darkTheme: Boolean? = null,
+    palette: Int? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val appearance = remember(context) {
         context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     }
+    val dark = darkTheme ?: when (appearance.getInt("theme", 0)) {
+        1 -> false
+        2 -> true
+        else -> isSystemInDarkTheme()
+    }
     val dynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         appearance.getBoolean("dynamicColors", true)
     val colors = when {
-        dynamicColor -> if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        else -> brandScheme(darkTheme, palette)
+        dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        else -> brandScheme(dark, palette ?: appearance.getInt("palette", 0))
     }
     MaterialTheme(colorScheme = colors, typography = NeroTypography, shapes = NeroShapes, content = content)
 }
