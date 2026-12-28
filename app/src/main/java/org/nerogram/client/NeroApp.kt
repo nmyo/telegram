@@ -236,6 +236,9 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun dismissError() { actions.add { dismissError() } }
     override fun showPanel(panel: Panel) { actions.add { showPanel(panel) } }
     override fun search(query: String) { actions.add { search(query) } }
+    override fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit) {
+        actions.add { searchChatMessages(chatId, query, fromMessageId, done) }
+    }
     override fun startSecret(person: Person) { actions.add { startSecret(person) } }
     override fun closeSecret(chatId: Long) { actions.add { closeSecret(chatId) } }
     override fun openPerson(person: Person) { actions.add { openPerson(person) } }

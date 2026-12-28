@@ -1100,6 +1100,21 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit) {
+        val chat = screen.selected ?: return
+        if (chat.id != chatId || chat.kind == ChatKind.SECRET || query.isBlank()) { done(emptyList(), 0L); return }
+        val page = generation
+        request(td("searchChatMessages", "chat_id" to chat.id, "topic_id" to JSONObject.NULL, "query" to query,
+            "sender_id" to JSONObject.NULL, "from_message_id" to fromMessageId, "offset" to 0, "limit" to 100,
+            "filter" to td("searchMessagesFilterEmpty"))) { result ->
+            if (page != generation) { done(emptyList(), 0L); return@request }
+            if (result.type != "foundChatMessages") { done(emptyList(), 0L); return@request }
+            val arr = result.optJSONArray("messages")
+            val list = arr?.let { a -> (0 until a.length()).map { i -> store.message(a.getJSONObject(i), false) } }.orEmpty()
+            done(list, result.optLong("next_from_message_id"))
+        }
+    }
+
     fun jumpToMessage(chatId: Long, messageId: Long) {
         val chat = screen.selected ?: return
         if (chat.id != chatId || messageId == 0L || screen.loadingHistory) return

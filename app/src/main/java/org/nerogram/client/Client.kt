@@ -197,6 +197,7 @@ interface Client {
     fun dismissError()
     fun showPanel(panel: Panel)
     fun search(query: String)
+    fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit)
     fun openPerson(person: Person)
     fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
     fun closeWebApp(launchId: Long) {}
