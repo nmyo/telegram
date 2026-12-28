@@ -73,7 +73,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun setting(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
-        if (!inSettings() || screen.account != account || query.type !in setOf(
+        val phoneChange = query.type in setOf("sendPhoneNumberCode", "checkPhoneNumberCode")
+        if (screen.account != account || loggingOut || nextAccount != null) return
+        if (phoneChange) {
+            if (screen.auth != Auth.READY || screen.panel !in setOf(Panel.PROFILE, Panel.SETTINGS) ||
+                screen.selected != null || screen.profile?.id != ownId) return
+            if (query.type == "sendPhoneNumberCode" && query.optJSONObject("type")?.type != "phoneNumberCodeTypeChange") return
+        } else if (!inSettings() || query.type !in setOf(
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
                 "getPasswordState", "getAccountTtl", "setAccountTtl",
                 "setScopeNotificationSettings", "getChatFolder", "createChatFolder", "editChatFolder", "deleteChatFolder",
@@ -85,6 +91,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         val page = generation
         request(query) { result ->
             if (page != generation) return@request
+            if (query.type == "checkPhoneNumberCode" && result.type == "ok") showPanel(screen.panel)
             done(result)
         }
     }
@@ -1539,6 +1546,16 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 ?.optString("path")?.takeIf { it.isNotBlank() }
             resolving.remove(fileId)?.forEach { it.complete(path) }
         }
+    }
+
+    fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit) {
+        val media = screen.playableMedia(key.account, key.chat, key.message)
+        if (screen.activePlayback != key || media?.kind != MediaKind.AUDIO || media.fileId != key.fileId ||
+            screen.messages.none { it.id == key.message && !it.selfDestruct }) return done(false)
+        val audio = td("inputAudio", "audio" to td("inputFileId", "id" to media.fileId),
+            "duration" to media.duration, "title" to media.name.substringAfter(" — "),
+            "performer" to media.name.substringBefore(" — ", ""))
+        request(td("addProfileAudio", "audio" to audio)) { done(it.type == "ok") }
     }
 
     // Pin only a playable message from the open chat, never arbitrary file IDs.

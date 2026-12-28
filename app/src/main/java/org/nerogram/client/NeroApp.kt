@@ -228,6 +228,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun sendGif(chatId: Long, gif: SavedGif) { actions.add { sendGif(chatId, gif) } }
     override fun loadStickers() { actions.add { loadStickers() } }
     override fun sendSticker(chatId: Long, sticker: FavoriteSticker) { actions.add { sendSticker(chatId, sticker) } }
+    override fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit) { actions.add { profileAudio(key, done) } }
     override fun playback(key: PlaybackKey?) { actions.add { playback(key) } }
     override suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange? {
         val pending = kotlinx.coroutines.CompletableDeferred<MediaRange?>()

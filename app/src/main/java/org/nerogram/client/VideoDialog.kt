@@ -23,6 +23,10 @@ internal fun playMedia(activity: Activity, client: Client, chatId: Long, message
     if (!key.valid(client.state.value)) return
     val playback = (activity.application as NeroApp).transfers.player
     try {
+        if (message.attachment.kind != MediaKind.VIDEO) {
+            if (playback.key == key) playback.toggle() else playback.start(key)
+            return
+        }
         playback.start(key)
         activity.startActivity(Intent(activity, PlaybackActivity::class.java))
     } catch (_: Exception) {
@@ -151,7 +155,7 @@ class PlaybackActivity : ComponentActivity() {
                 playback.close()
                 return
             }
-            if (playback.active) playback.closed = null
+            playback.closed = null
         }
         finish()
     }
@@ -165,7 +169,8 @@ class PlaybackActivity : ComponentActivity() {
                 BackHandler { leavePlayer() }
                 val target = current
                 if (started && target != null) key(revision) {
-                    PlaybackScreen(client, pictures, target, photo, video, if (photo) null else playback.engine,
+                    if (!photo && !video) AudioPanel(client, playback, ::leavePlayer)
+                    else PlaybackScreen(client, pictures, target, photo, video, if (photo) null else playback.engine,
                         playback.item?.name.orEmpty(), { !photo && playback.failed }, small, supportsPip,
                         chrome, { chrome = it }, ::leavePlayer, ::pip, ::updatePip, ::openAdjacent)
                 }

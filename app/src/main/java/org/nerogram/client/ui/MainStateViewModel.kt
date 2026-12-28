@@ -8,6 +8,7 @@ internal class MainMemory(val account: Int) {
     val drafts = mutableMapOf<Long, String>()
     var pending: Pending? = null
     var settingsTitle: String? = null
+    var fromProfile = false
     var listAnchor: Pair<Long, Int>? = null
 }
 

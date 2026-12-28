@@ -445,13 +445,13 @@ private fun Skip(player: Player, delta: Long, show: () -> Unit) {
     }, modifier = Modifier.semantics { contentDescription = label }) { Text(if (delta < 0) "-10s" else "+10s") }
 }
 
-private fun playbackClock(ms: Long): String {
+internal fun playbackClock(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
 @Composable
-private fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
+internal fun Timeline(player: Player, audio: Boolean, drag: (Boolean) -> Unit) {
     var position by remember { mutableLongStateOf(0) }
     var duration by remember { mutableLongStateOf(0) }
     var buffered by remember { mutableFloatStateOf(0f) }

@@ -1,5 +1,8 @@
 package org.nerogram.client
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
@@ -21,15 +24,50 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         private set
     var session: MediaSession? = null
         private set
-    var key: PlaybackKey? = null
+    var key by mutableStateOf<PlaybackKey?>(null)
         private set
     var item: Attachment? = null
         private set
     val active get() = engine?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playerError == null && !failed } == true
     private var task: Job? = null
     var closed: (() -> Unit)? = null
-    var failed = false
+    var failed by mutableStateOf(false)
         private set
+
+    var loop by mutableStateOf(Player.REPEAT_MODE_OFF)
+    var speed by mutableStateOf(1f)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+
+    fun cycleSpeed() {
+        speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; 2f -> .75f; else -> 1f }
+        engine?.setPlaybackSpeed(speed)
+    }
+
+    fun toggle() {
+        val player = engine ?: return
+        if (failed || player.playerError != null) key?.let { start(it) }
+        else if (active) player.pause() else {
+            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+            player.play()
+        }
+    }
+
+    fun step(delta: Int) {
+        val id = key ?: return
+        client.state.value.audioStep(id, delta, loop == Player.REPEAT_MODE_ALL)?.let { start(it) }
+    }
+
+    override fun onPlaybackStateChanged(state: Int) {
+        val id = key ?: return
+        if (state != Player.STATE_ENDED || item?.kind != MediaKind.AUDIO) return
+        main.post {
+            val player = engine ?: return@post
+            if (key != id || player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return@post
+            if (loop == Player.REPEAT_MODE_ONE) { player.seekTo(0); player.play() } else step(1)
+        }
+    }
 
     fun start(id: PlaybackKey) {
         val screen = client.state.value
@@ -57,6 +95,11 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         }
         val player = engine ?: return
         task?.cancel()
+        if (this.item?.kind != item.kind) {
+            loop = Player.REPEAT_MODE_OFF
+            speed = 1f
+            player.setPlaybackSpeed(speed)
+        }
         this.item = item
         client.playback(id)
         key = id
@@ -97,6 +140,7 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         if (player !== engine) return
         val ended = player.playbackState == Player.STATE_ENDED
         val active = this.active
+        playing = active
         app.transfers.playback(active)
         val state = when {
             ended -> PlaybackState.STATE_STOPPED
@@ -106,11 +150,12 @@ internal class MediaPlayback(private val app: NeroApp) : Player.Listener {
         }
         session?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
-            PlaybackState.ACTION_SEEK_TO).setState(state, player.currentPosition, if (player.isPlaying) 1f else 0f).build())
+            PlaybackState.ACTION_SEEK_TO).setState(state, player.currentPosition, if (player.isPlaying) player.playbackParameters.speed else 0f).build())
     }
 
     fun close() {
         client.playback(null)
+        playing = false
         item = null
         key = null
         task?.cancel()

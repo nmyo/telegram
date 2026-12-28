@@ -395,6 +395,22 @@ class SessionTest {
         assertNull(screen.copy(messages = listOf(voice.copy(shareable = false))).playableMedia(1, 7, 3))
     }
 
+    @Test fun audioQueueChecksSourceAndSkipsOtherMedia() {
+        fun song(id: Long, kind: MediaKind = MediaKind.AUDIO) = Message(id, "", false, 1,
+            shareable = true, attachment = Attachment(id.toInt(), kind, ""))
+        val screen = Screen(auth = Auth.READY, selected = Chat(7, "", "", 0, 0), messages = listOf(
+            song(1), song(2, MediaKind.VOICE), song(3, MediaKind.VIDEO), song(4).copy(shareable = false),
+            song(5).copy(selfDestruct = true), song(6)))
+        val key = PlaybackKey(1, 7, 1, 1)
+        val last = PlaybackKey(1, 7, 6, 6)
+        assertEquals(last, screen.audioStep(key, 1, false))
+        assertEquals(key, screen.audioStep(last, -1, false))
+        assertNull(screen.audioStep(last, 1, false))
+        assertEquals(key, screen.audioStep(last, 1, true))
+        assertNull(screen.audioStep(key.copy(account = 2), 1, true))
+        assertNull(screen.audioStep(key.copy(fileId = 2), 1, true))
+    }
+
     @Test fun swipeVisuals() {
         fun clip(id: Long, kind: MediaKind = MediaKind.VIDEO) =
             Message(id, "", false, 1, shareable = true, attachment = Attachment(id.toInt(), kind, ""))

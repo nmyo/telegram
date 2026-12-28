@@ -30,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.delay
 import java.util.Date
 
 private val shade = Color(0x77000000)
@@ -381,6 +380,25 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
         MediaKind.VOICE -> "语音"
         else -> "附件"
     }) }
+    if (audio && a.fileId > 0) {
+        val playback = (activity.application as NeroApp).transfers.player
+        val key = PlaybackKey(account, id, m.id, a.fileId)
+        val current = playback.key == key
+        Row(modifier.combinedClickable(onLongClick = { menu(m) }, onClick = { open(m) }),
+            verticalAlignment = Alignment.CenterVertically) {
+            AudioButton(current && playback.playing) { open(m) }
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(title, color = style.color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val player = playback.engine
+                if (current && player != null) key(key) { Timeline(player, true) {} }
+                else Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                if (status.isNotBlank()) Text(status, Modifier.align(Alignment.End), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            IconButton({ menu(m) }) { Icon(painterResource(R.drawable.ic_chat_menu), activity.ui("更多")) }
+        }
+        return
+    }
     Column(modifier.combinedClickable(onLongClick = { menu(m) }, onClick = { open(m) })) {
         val height = when {
             doc -> 58.dp
@@ -417,27 +435,5 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
                 }
             }
         }
-        if (audio && a.fileId > 0) AudioProgress(PlaybackKey(account, id, m.id, a.fileId), a.duration * 1000L)
     }
-}
-
-@Composable
-private fun BubbleScope.AudioProgress(playback: PlaybackKey, fallback: Long) {
-    val player = (activity.application as NeroApp).transfers.player
-    val progress by produceState<Float?>(null, playback, fallback, player) {
-        while (true) {
-            val engine = player.engine
-            value = when {
-                player.key != playback -> null
-                engine == null -> 0f
-                else -> {
-                    val duration = engine.duration.takeIf { it > 0 }?.toLong() ?: fallback
-                    if (duration > 0) (engine.currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                }
-            }
-            delay(400)
-        }
-    }
-    progress?.let { fraction -> LinearProgressIndicator(progress = { fraction },
-        modifier = Modifier.fillMaxWidth().padding(top = 2.dp).height(3.dp)) }
 }

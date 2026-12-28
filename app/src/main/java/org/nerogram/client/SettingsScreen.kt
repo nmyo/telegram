@@ -63,20 +63,21 @@ private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo
                 if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        item {
+        items(listOf(categories.take(3), categories.slice(3..5), categories.drop(6))) { group ->
             Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainer) {
                 Column {
-                    categories.forEachIndexed { index, category ->
+                    group.forEachIndexed { index, category ->
                         Row(Modifier.fillMaxWidth().clickable { open(category.title) }.heightIn(min = 60.dp).padding(16.dp, 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(painterResource(category.icon), null, Modifier.size(24.dp), colors.onSurfaceVariant)
+                            Icon(painterResource(category.icon), null, Modifier.size(36.dp).background(colors.surfaceContainerHighest, CircleShape).padding(7.dp), colors.onSurfaceVariant)
                             Column(Modifier.weight(1f)) {
                                 Text(ctx.ui(category.title), style = MaterialTheme.typography.titleMedium)
                                 Text(if (category.title == "语言") language else ctx.ui(category.summary),
-                                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
+                            Icon(painterResource(R.drawable.ic_settings_next), null, Modifier.size(18.dp), colors.onSurfaceVariant)
                         }
-                        if (index < categories.lastIndex) HorizontalDivider(Modifier.padding(start = 52.dp), color = colors.outlineVariant)
+                        if (index < group.lastIndex) HorizontalDivider(Modifier.padding(start = 64.dp), color = colors.outlineVariant.copy(alpha = .55f))
                     }
                 }
             }
@@ -155,10 +156,10 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                 heading("个人信息")
                                 item {
                                     current?.phone?.takeIf { it.isNotBlank() }?.let { number ->
-                                        androidx.compose.foundation.text.selection.SelectionContainer { ListItem(headlineContent = { Text(number) }, supportingContent = { Text(ctx.ui("手机号码")) }) }
+                                        ProfilePhone(client, state.account, number, editable)
                                     }
                                     Entry(ctx.ui("更换头像"), icon = R.drawable.ic_menu_camera, enabled = editable, click = photo)
-                                    Entry(ctx.ui("用户名"), handle ?: ctx.ui("未设置"), R.drawable.ic_menu_myplaces, editable, click = username)
+                                    ProfileField("用户名", handle.orEmpty(), editable, username)
                                     Entry(ctx.ui("添加生日"), icon = R.drawable.ic_menu_day, enabled = editable) { settings.birthday() }
                                     Entry(ctx.ui("生日可见范围")) { settings.privacy("生日") }
                                     Entry(ctx.ui("个人频道"), icon = R.drawable.ic_notifications, enabled = editable) { settings.channels() }

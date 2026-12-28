@@ -103,6 +103,20 @@ internal fun Screen.viewableMedia(expectedAccount: Int, chatId: Long, messageId:
         ?.takeIf { it.visual() }
 }
 
+internal fun Screen.audioQueue(key: PlaybackKey): List<Message> {
+    val kind = playableMedia(key.account, key.chat, key.message)?.takeIf { it.fileId == key.fileId }?.kind
+    if (kind != MediaKind.AUDIO && kind != MediaKind.VOICE) return emptyList()
+    return messages.filter { it.shareable && !it.selfDestruct && it.attachment?.kind == kind && it.attachment.fileId > 0 }
+}
+
+internal fun Screen.audioStep(key: PlaybackKey, delta: Int, wrap: Boolean): PlaybackKey? {
+    val queue = audioQueue(key)
+    val index = queue.indexOfFirst { it.id == key.message }
+    if (index < 0) return null
+    val target = queue.getOrNull(if (wrap) Math.floorMod(index + delta, queue.size) else index + delta) ?: return null
+    return key.copy(message = target.id, fileId = target.attachment!!.fileId)
+}
+
 internal fun Screen.adjacentVisual(key: PlaybackKey, next: Boolean): Message? {
     if (!key.validVisual(this)) return null
     val index = messages.indexOfFirst { it.id == key.message }

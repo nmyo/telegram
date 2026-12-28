@@ -204,6 +204,7 @@ interface Client {
     fun sendGif(chatId: Long, gif: SavedGif)
     fun loadStickers()
     fun sendSticker(chatId: Long, sticker: FavoriteSticker)
+    fun profileAudio(key: PlaybackKey, done: (Boolean) -> Unit)
     fun playback(key: PlaybackKey?)
     suspend fun mediaRange(key: PlaybackKey, offset: Long, limit: Int): MediaRange?
     suspend fun resolve(account: Int, fileId: Int, priority: Int): String?

@@ -61,7 +61,7 @@ private fun ActionRow(text: String, icon: Int, enabled: Boolean = true, click: (
 
 @Composable
 internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit: (Boolean) -> Unit,
-                        username: () -> Unit, photo: () -> Unit) {
+                        username: () -> Unit, accountSettings: () -> Unit, photo: () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -76,6 +76,7 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
             return@Surface
         }
         val handle = me.username.removePrefix("@")
+        val scope = rememberCoroutineScope()
         var menu by remember(state.account) { mutableStateOf(false) }
         var qr by remember(state.account, handle) { mutableStateOf(false) }
         val url = "https://t.me/$handle"
@@ -100,6 +101,21 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
                         }
                         DropdownMenu(menu, { menu = false }) {
                             if (handle.isNotEmpty()) DropdownMenuItem({ Text(context.ui("分享")) }, { menu = false; share() })
+                            val avatar = me.avatar ?: state.ownAvatar
+                            if (avatar != null) DropdownMenuItem({ Text(context.ui("复制头像")) }, {
+                                menu = false
+                                scope.launch {
+                                    try {
+                                        val file = avatar.big.takeIf { it > 0 } ?: avatar.small
+                                        val path = requireNotNull(client.resolve(state.account, file, 6))
+                                        if (client.state.value.account != state.account) return@launch
+                                        val uri = MediaProvider.grant(context, Attachment(file, MediaKind.PHOTO, "avatar.jpg", path))
+                                        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(context.contentResolver, "avatar", uri))
+                                        Toast.makeText(context, context.ui("已复制"), Toast.LENGTH_SHORT).show()
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                    catch (_: Exception) { Toast.makeText(context, context.ui("复制失败"), Toast.LENGTH_SHORT).show() }
+                                }
+                            })
                             DropdownMenuItem({ Text(context.ui("编辑姓名")) }, { menu = false; edit(true) }, enabled = enabled)
                             DropdownMenuItem({ Text(context.ui("编辑简介")) }, { menu = false; edit(false) }, enabled = enabled && state.bioLoaded)
                             DropdownMenuItem({ Text(context.ui("设置公开用户名")) }, { menu = false; username() }, enabled = enabled)
@@ -109,24 +125,17 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
                 if (!enabled) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Shortcut("设置照片", R.drawable.ic_menu_camera, enabled = enabled, click = photo)
-                    Shortcut("编辑信息", R.drawable.ic_menu_edit, enabled = enabled) { menu = true }
+                    Shortcut("编辑信息", R.drawable.ic_menu_edit, click = accountSettings)
                     Shortcut("设置", R.drawable.ic_settings) { client.showPanel(Panel.SETTINGS) }
                 }
                 Spacer(Modifier.height(14.dp))
                 Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainer) {
                     Column {
-                        if (phone.isNotBlank()) {
-                            SelectionContainer { ProfileField("手机", phone) }
-                            HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.outlineVariant)
-                        }
-                        ProfileField("个人简介", me.bio.ifBlank { context.ui("暂无简介") },
-                            Modifier.clickable(enabled = enabled && state.bioLoaded) { edit(false) })
-                        HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.outlineVariant)
-                        ProfileField("用户名", if (handle.isEmpty()) context.ui("未设置") else "@$handle",
-                            Modifier.clickable(enabled = enabled) {
-                                if (handle.isEmpty()) username() else context.getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(ClipData.newPlainText("username", "@$handle"))
-                            }, true)
+                        ProfileField("姓名", me.name, enabled) { edit(true) }
+                        if (phone.isNotBlank()) ProfilePhone(client, state.account, phone, enabled)
+                        ProfileField("个人简介", me.bio, enabled && state.bioLoaded) { edit(false) }
+                        ProfileField("用户名", if (handle.isEmpty()) "" else "@$handle", enabled, username)
+                        if (handle.isNotEmpty()) ProfileField("个人链接", url, enabled, username)
                     }
                 }
             }
@@ -135,11 +144,19 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
 }
 
 @Composable
-private fun ProfileField(label: String, value: String, modifier: Modifier = Modifier, accent: Boolean = false) {
+internal fun ProfileField(label: String, value: String, enabled: Boolean, edit: () -> Unit) {
+    val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = if (accent) colors.primary else colors.onSurface)
-        Text(LocalContext.current.ui(label), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = edit).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(ctx.ui(label), style = MaterialTheme.typography.labelMedium, color = colors.primary)
+            Text(value.ifBlank { ctx.ui("未设置") }, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (value.isNotBlank()) IconButton({
+            ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(ctx.ui(label), value))
+            Toast.makeText(ctx, ctx.ui("已复制"), Toast.LENGTH_SHORT).show()
+        }) { Icon(painterResource(R.drawable.ic_profile_copy), ctx.ui("复制") + " · " + ctx.ui(label), tint = colors.onSurfaceVariant) }
     }
 }
 
@@ -247,6 +264,21 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
     val matches = remember(state.messages, tab, term) {
         state.messages.asReversed().filter { tab.accepts(it, term.trim()) }
     }
+    val nearEnd by remember(grid) {
+        derivedStateOf {
+            val layout = grid.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= 0 && last >= layout.totalItemsCount - 4
+        }
+    }
+    val cursor = state.messages.firstOrNull()?.id
+    LaunchedEffect(chat.id, tab, term, nearEnd, cursor, state.hasOlder, state.loadingHistory, state.error) {
+        if (nearEnd && state.hasOlder && !state.loadingHistory && state.error == null) {
+            // A whole page can be filtered out. Continue from the history cursor, not the match count.
+            kotlinx.coroutines.delay(if (search) 350L else 150L)
+            client.loadOlder()
+        }
+    }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.surfaceContainerLow) {
@@ -332,10 +364,10 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                         }
                     }
                 }
-                if (matches.isEmpty()) item(span = full) {
+                if (matches.isEmpty() && !state.hasOlder) item(span = full) {
                     Text(context.ui("没有匹配的消息"), Modifier.padding(20.dp), textAlign = TextAlign.Center)
                 }
-                if (tab == SharedTab.MEDIA) items(matches) { message ->
+                if (tab == SharedTab.MEDIA) items(matches, key = { it.id }) { message ->
                     val media = message.attachment!!
                     val file = if (thumbs && !media.spoiler && !message.selfDestruct) media.previewId else 0
                     Box(Modifier.aspectRatio(1f).background(colors.surfaceContainerHigh).combinedClickable(
@@ -348,7 +380,7 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                         if (media.kind == MediaKind.VIDEO) Icon(painterResource(R.drawable.ic_media_play), context.ui("视频"),
                             Modifier.align(Alignment.BottomStart).padding(6.dp).background(colors.surface, CircleShape))
                     }
-                } else items(matches, span = { GridItemSpan(maxLineSpan) }) { message ->
+                } else items(matches, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { message ->
                     val audio = message.attachment?.takeIf { tab == SharedTab.AUDIO }
                     val urls = if (tab == SharedTab.LINKS) message.webLinks() else emptyList()
                     fun activate(link: MessageLink) {
@@ -380,8 +412,8 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                     }, modifier = row)
                 }
                 if (state.hasOlder) item(span = full) {
-                    TextButton(client::loadOlder, enabled = !state.loadingHistory) {
-                        Text(context.ui(if (state.loadingHistory) "正在读取消息…" else "加载更早的消息"))
+                    Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
+                        if (state.loadingHistory) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     }
                 }
             }

@@ -145,13 +145,18 @@ class MainActivity : ComponentActivity() {
     private fun MainPage(current: Page, state: Screen) {
         BackHandler(current.canGoBack || returnAccount() != null) { goBack() }
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (current.auth == Auth.READY) MiniAudio(client, (application as NeroApp).transfers.player, current.account)
             Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath)) {
                 when {
                     current.auth != Auth.READY -> Login(current.auth, current.account)
                     current.chat != null -> Conversation(current.chat, state)
                     current.panel == Panel.PROFILE -> OwnProfile(client, pictures,
                         accountPrefs.accounts().find { it.slot == state.account }?.phone.orEmpty(),
-                        ::editProfile, { editUsername(state) }) { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }
+                        ::editProfile, { editUsername(state) }, {
+                            memory.fromProfile = true
+                            memory.settingsTitle = "账号"
+                            client.showPanel(Panel.SETTINGS)
+                        }) { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }
                     current.panel == Panel.SETTINGS -> Settings(current.account, state)
                     else -> Chats(state, current.panel == Panel.SEARCH)
                 }
@@ -207,6 +212,11 @@ class MainActivity : ComponentActivity() {
 
     private fun goBack() {
         if (profile != null) { profile = null; return }
+        if (settingsPath == "账号" && memory.fromProfile) {
+            memory.fromProfile = false
+            client.showPanel(Panel.PROFILE)
+            return
+        }
         if (settingsPath != null) { navigate(settingsPath?.substringBeforeLast('/', "")?.ifEmpty { null }); return }
         cancelPick()
         hideKeyboard()
@@ -239,7 +249,7 @@ class MainActivity : ComponentActivity() {
             if (memory.pending?.id != id) memory.pending = null
             if (page != null || key.panel != Panel.SEARCH || id != null) hideKeyboard()
             dialog = null
-            if (key.panel != Panel.SETTINGS) memory.settingsTitle = null
+            if (key.panel != Panel.SETTINGS) { memory.settingsTitle = null; memory.fromProfile = false }
             settingsPath = memory.settingsTitle
             page = key
             if (s.selected?.kind == ChatKind.SECRET) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
