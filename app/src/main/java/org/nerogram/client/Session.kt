@@ -465,12 +465,33 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun privatePeerId(chat: Chat) = chat.peerId.takeIf { it > 0 } ?: chat.id
 
+    fun muteChat(chat: Chat, muted: Boolean) {
+        val settings = chat.notificationSettings?.let { JSONObject(it.toString()) } ?: td("chatNotificationSettings",
+            "use_default_mute_for" to false, "mute_for" to 0,
+            "use_default_sound" to true, "sound" to "",
+            "use_default_show_preview" to true, "show_preview" to true,
+            "use_default_disable_pinned_message_notifications" to false,
+            "disable_pinned_message_notifications" to false,
+            "use_default_disable_mention_notifications" to false,
+            "disable_mention_notifications" to false)
+        settings.remove("@extra")
+        settings.remove("@client_id")
+        settings.put("use_default_mute_for", false)
+        settings.put("mute_for", if (muted) Int.MAX_VALUE else 0)
+        request(td("setChatNotificationSettings", "chat_id" to chat.id, "notification_settings" to settings)) { result ->
+            if (result.type != "ok") screen = screen.copy(error = result.errorMessage() ?: "操作失败")
+        }
+    }
+
     fun open(chat: Chat) {
         if (screen.auth != Auth.READY) return
         closeConversation()
         val peer = if (chat.kind == ChatKind.PRIVATE) store.person(privatePeerId(chat)) else null
         screen = screen.copy(selected = chat, searching = false, conversationId = generation, jumpTarget = 0,
-            typing = emptyMap(), sponsoredMessages = emptyList(), peer = peer, bot = null, pinnedMessages = emptyList())
+            typing = emptyMap(), sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0, sponsoredAtLatest = true,
+            unreadAnchor = if (chat.unread > 0) chat.lastReadInbox else 0,
+            unreadCount = if (chat.unread > 0) chat.unread else 0,
+            peer = peer, bot = null, pinnedMessages = emptyList())
         write(td("openChat", "chat_id" to chat.id))
         loadCommands(chat)
         loadPinned(chat)
@@ -749,7 +770,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         pinnedRequest++
         screen = screen.copy(selected = null, pinnedMessages = emptyList(), botCommands = emptyList(), bot = null, peer = null,
             messages = emptyList(), loadingHistory = false, hasOlder = true, sending = false, error = null,
-            typing = emptyMap(), sponsoredMessages = emptyList())
+            typing = emptyMap(), sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0, sponsoredAtLatest = true,
+            unreadAnchor = 0, unreadCount = 0)
     }
 
     fun preferences(previews: Boolean, timestamps: Boolean) {
@@ -861,7 +883,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         fun fetch() {
             request(td("getChatSponsoredMessages", "chat_id" to chat.id)) { result ->
                 if (page != generation || ticket != sponsoredRequest || screen.selected?.id != chat.id) return@request
-                val items = result.optJSONArray("messages") ?: run { screen = screen.copy(sponsoredMessages = emptyList()); return@request }
+                val items = result.optJSONArray("messages") ?: run {
+                    screen = screen.copy(sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0)
+                    return@request
+                }
                 val ads = (0 until items.length()).mapNotNull { i ->
                     val m = items.optJSONObject(i) ?: return@mapNotNull null
                     val sponsor = m.optJSONObject("sponsor")
@@ -871,7 +896,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                         m.optString("button_text"), m.optBoolean("is_recommended"),
                         m.optBoolean("can_be_reported"), m.optString("additional_info"))
                 }
-                screen = screen.copy(sponsoredMessages = ads)
+                screen = screen.copy(sponsoredMessages = ads,
+                    sponsoredMessagesBetween = result.optInt("messages_between", 0).coerceAtLeast(0))
             }
         }
         when (chat.kind) {
@@ -1069,7 +1095,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             val around = (0 until batch.length()).map {
                 store.message(batch.getJSONObject(it), chat.kind == ChatKind.SECRET)
             }
-            screen = screen.copy(messages = around.sortedBy { it.id }, hasOlder = true, jumpTarget = messageId)
+            screen = screen.copy(messages = around.sortedBy { it.id }, hasOlder = true, jumpTarget = messageId,
+                sponsoredAtLatest = false)
         }
     }
 

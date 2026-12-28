@@ -1,6 +1,7 @@
 package org.nerogram.client
 
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
 
 enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS }
 data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false, val hasMainWebApp: Boolean = false)
@@ -18,7 +19,8 @@ enum class SecretState { PENDING, READY, CLOSED }
 data class Chat(val id: Long, val title: String, val preview: String, val unread: Int, val order: Long,
     val kind: ChatKind = ChatKind.PRIVATE, val pinned: Boolean = false, val supergroup: Boolean = false,
     val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null,
-    val peerId: Long = 0, val markedUnread: Boolean = false, val muteOverride: Boolean? = null)
+    val peerId: Long = 0, val markedUnread: Boolean = false, val muteOverride: Boolean? = null,
+    val lastReadInbox: Long = 0, val canSend: Boolean = true, val notificationSettings: JSONObject? = null)
 
 internal fun unreadLabel(count: Int): String {
     if (count <= 0) return ""
@@ -44,7 +46,8 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val links: List<MessageLink> = emptyList(), val albumId: Long = 0, val captionAbove: Boolean = false,
     val buttons: List<List<MessageButton>> = emptyList(), val forwardFrom: String = "", val pinTargetId: Long = 0,
     val selfDestruct: Boolean = false, val selfDestructTime: Int = 0, val selfDestructImmediately: Boolean = false,
-    val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0)
+    val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0, val sponsored: SponsoredMessage? = null,
+    val unreadDivider: Boolean = false)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
@@ -131,6 +134,10 @@ data class Screen(
     val conversationId: Long = 0,
     val typing: Map<Long, String> = emptyMap(),
     val sponsoredMessages: List<SponsoredMessage> = emptyList(),
+    val sponsoredMessagesBetween: Int = 0,
+    val sponsoredAtLatest: Boolean = true,
+    val unreadAnchor: Long = 0,
+    val unreadCount: Int = 0,
     val sponsoredChats: List<SponsoredChat> = emptyList(),
     val pinnedMessages: List<Message> = emptyList(),
     val jumpTarget: Long = 0,
@@ -192,6 +199,7 @@ interface Client {
     fun openPerson(person: Person)
     fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
     fun closeWebApp(launchId: Long) {}
+    fun muteChat(chat: Chat, muted: Boolean) {}
     fun startSecret(person: Person)
     fun closeSecret(chatId: Long)
     fun preferences(previews: Boolean, timestamps: Boolean)

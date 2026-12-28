@@ -2112,6 +2112,7 @@ class MainActivity : ComponentActivity() {
         val s = client.state.value
         return !isFinishing && !isDestroyed && !isChangingConfigurations && page?.chat == id &&
             s.auth == Auth.READY && s.selected?.id == id && !s.sending && memory.pending == null &&
+            (s.selected.kind != ChatKind.CHANNEL || s.selected.canSend) &&
             (s.selected.kind != ChatKind.SECRET || s.selected.secretState == SecretState.READY)
     }
 
@@ -3051,18 +3052,45 @@ class MainActivity : ComponentActivity() {
         val field = input("写消息…")
         var timestamps = false
         var messages = emptyList<Message>()
+        var ads = emptyList<SponsoredMessage>()
+        var adsBetween = 0
+        var adsAtLatest = true
+        val viewedAds = mutableSetOf<Long>()
         val rows = Rows<List<Message>>({ it.first().id }) { group, recycled ->
-            val row = recycled as? MessageRow ?: MessageRow()
-            row.bind(id, group, timestamps, { tag ->
-                client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage, tag) }
-            }) { msg ->
-                if (canSend(id)) {
-                    field.append(mentionSuffix(field.text, msg.senderUsername))
-                    field.requestFocus()
-                    getSystemService(InputMethodManager::class.java)?.showSoftInput(field, 0)
+            val first = group.first()
+            if (first.unreadDivider) {
+                recycled as? UnreadRow ?: UnreadRow()
+            } else if (first.pinTargetId != 0L) {
+                val row = recycled as? ServiceRow ?: ServiceRow()
+                row.bind(id, first) { client.jumpToMessage(id, first.pinTargetId) }
+                row
+            } else {
+                val ad = first.sponsored
+                if (ad != null) {
+                    val row = recycled as? AdRow ?: AdRow()
+                    row.bind(ad, {
+                        if (viewedAds.add(ad.id)) client.viewSponsored(id, ad.id)
+                    }, {
+                        client.clickSponsored(id, ad.id, false)
+                        if (ad.sponsorUrl.isNotBlank()) openUrl(ad.sponsorUrl)
+                    }, {
+                        reportAdFlow(0, id, ad.id, 0)
+                    })
+                    row
+                } else {
+                    val row = recycled as? MessageRow ?: MessageRow()
+                    row.bind(id, group, timestamps, { tag ->
+                        client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage, tag) }
+                    }) { msg ->
+                        if (canSend(id)) {
+                            field.append(mentionSuffix(field.text, msg.senderUsername))
+                            field.requestFocus()
+                            getSystemService(InputMethodManager::class.java)?.showSoftInput(field, 0)
+                        }
+                    }
+                    row
                 }
             }
-            row
         }
         val day = label("", 13, if (dark) Color.WHITE else blue, true).apply {
             background = round(if (dark) 0x99000000.toInt() else Color.WHITE, 16)
@@ -3179,7 +3207,6 @@ class MainActivity : ComponentActivity() {
                 else list.setSelection(rows.count - 1)
             }
         }
-        root.addView(layer, weight())
         list.emptyView = empty
         val adTitle = label("", 12, blue, true)
         val adText = label("", 13, ink).line()
@@ -3215,7 +3242,32 @@ class MainActivity : ComponentActivity() {
         root.addView(adBanner, LinearLayout.LayoutParams(fill, wrap).apply {
             marginStart = dp(8); marginEnd = dp(8); bottomMargin = dp(4)
         })
+        root.addView(layer, weight())
         val composer = bar().apply { setBackgroundColor(chrome); pad(4, 3) }
+        val muteBar = MaterialButton(this).apply {
+            textSize = 15f
+            isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            minimumHeight = dp(48)
+            cornerRadius = dp(24)
+            gravity = Gravity.CENTER
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            iconPadding = dp(8)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(blue)
+            setTextColor(white)
+            iconTint = android.content.res.ColorStateList.valueOf(white)
+            pad(15, 10)
+            setOnClickListener {
+                val state = client.state.value
+                val chat = state.selected?.takeIf { it.id == id } ?: return@setOnClickListener
+                client.muteChat(chat, !chat.isMuted(state.mutedScopes))
+            }
+        }
+        root.addView(muteBar, LinearLayout.LayoutParams(fill, dp(48)).apply {
+            marginStart = dp(12); marginEnd = dp(12); topMargin = dp(8); bottomMargin = dp(8)
+        })
+        muteBar.visibility = View.GONE
         field.background = null
         field.pad(4, 8)
         field.apply {
@@ -3290,6 +3342,14 @@ class MainActivity : ComponentActivity() {
             }
             if (secret) field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             val chat = s.selected
+            val readOnlyChannel = chat?.kind == ChatKind.CHANNEL && !chat.canSend
+            composer.visibility = if (readOnlyChannel) View.GONE else View.VISIBLE
+            muteBar.visibility = if (readOnlyChannel) View.VISIBLE else View.GONE
+            if (readOnlyChannel && chat != null) {
+                val muted = chat.isMuted(s.mutedScopes) || chat.muteOverride == true
+                muteBar.text = ui(if (muted) "取消静音" else "静音")
+                muteBar.setIconResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications)
+            }
             title.text = chat?.title.orEmpty()
             icon.bind(id, title.text.toString(), chat?.avatar)
             renderPinned(s)
@@ -3302,7 +3362,8 @@ class MainActivity : ComponentActivity() {
             }
             val ad = s.sponsoredMessages.firstOrNull { it.id != 0L }
             currentAd = ad
-            adBanner.visibility = if (ad == null) View.GONE else View.VISIBLE
+            val botAd = chat?.kind == ChatKind.PRIVATE && s.messages.size >= 2
+            adBanner.visibility = if (botAd && ad != null) View.VISIBLE else View.GONE
             if (ad != null) {
                 if (ad.id != viewedAd) { viewedAd = ad.id; client.viewSponsored(id, ad.id) }
                 adTitle.text = (if (ad.isRecommended) ui("推荐") else ui("赞助")) +
@@ -3330,19 +3391,27 @@ class MainActivity : ComponentActivity() {
             attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("附件")
             send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
             send.contentDescription = if (s.sending) ui("发送中") else ui("发送")
-            if (messages != s.messages || timestamps != s.timestamps) {
+            val adsChanged = ads != s.sponsoredMessages || adsBetween != s.sponsoredMessagesBetween || adsAtLatest != s.sponsoredAtLatest
+            if (messages != s.messages || timestamps != s.timestamps || adsChanged) {
                 timestamps = s.timestamps
                 val index = list.firstVisiblePosition
                 val anchor = rows.items.getOrNull(index)?.first()?.id
                 val top = list.getChildAt(0)?.top ?: 0
                 val first = messages.isEmpty()
-                val prepend = !first && messages.first().id != s.messages.firstOrNull()?.id
+                val messagesChanged = messages != s.messages
+                val prepend = messagesChanged && !first && messages.first().id != s.messages.firstOrNull()?.id
                 val previousCount = rows.count
                 val atBottom = list.lastVisiblePosition == previousCount - 1
                 messages = s.messages
-                val grouped = messages.conversationRows()
+                ads = s.sponsoredMessages
+                adsBetween = s.sponsoredMessagesBetween
+                adsAtLatest = s.sponsoredAtLatest
+                val base = messages.conversationRows()
+                val withAds = if (chat?.kind == ChatKind.CHANNEL && adsAtLatest && ads.isNotEmpty())
+                    insertSponsored(base, ads, adsBetween) else base
+                val grouped = insertUnreadDivider(withAds, s.unreadAnchor, s.unreadCount)
                 rows.replace(grouped)
-                val appended = !first && !prepend && atBottom && grouped.size == previousCount + 1
+                val appended = messagesChanged && !first && !prepend && atBottom && grouped.size == previousCount + 1
                 if (appended && motionEnabled() && list.isAttachedToWindow && !scrolling) {
                     val observer = list.viewTreeObserver
                     observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
@@ -3354,10 +3423,12 @@ class MainActivity : ComponentActivity() {
                         }
                     })
                 }
-                if (first) list.setSelection(rows.count - 1)
+                if (first && rows.count > 0) list.setSelection(rows.count - 1)
                 else if (prepend && anchor != null) {
                     val pos = grouped.indexOfFirst { group -> group.any { it.id == anchor } }
                     if (pos >= 0) list.setSelectionFromTop(pos, top - list.paddingTop)
+                } else if (adsChanged && !messagesChanged && atBottom && rows.count > 0) {
+                    list.setSelection(rows.count - 1)
                 }
             }
             val jump = s.jumpTarget
@@ -3368,6 +3439,137 @@ class MainActivity : ComponentActivity() {
                     client.clearJumpTarget()
                 }
             }
+        }
+    }
+
+    private fun insertUnreadDivider(rows: List<List<Message>>, anchor: Long, unreadCount: Int): List<List<Message>> {
+        if (rows.isEmpty()) return rows
+        var index = -1
+        if (anchor > 0) {
+            index = rows.indexOfFirst { group -> group.any { !it.outgoing && !it.unreadDivider && it.id > anchor } }
+        } else if (unreadCount > 0) {
+            var remaining = unreadCount
+            for (i in rows.indices.reversed()) {
+                if (rows[i].any { !it.outgoing && !it.unreadDivider }) {
+                    remaining--
+                    if (remaining <= 0) { index = i; break }
+                }
+            }
+        }
+        if (index < 0) return rows
+        val divider = Message(id = -2_000_000_000_000L, text = "未读消息", outgoing = false, date = 0, unreadDivider = true)
+        return rows.toMutableList().also { it.add(index, listOf(divider)) }
+    }
+
+    private fun insertSponsored(rows: List<List<Message>>, ads: List<SponsoredMessage>, between: Int): List<List<Message>> {
+        if (rows.isEmpty()) return rows
+        val usable = ads.filter { it.id != 0L }
+        if (usable.isEmpty()) return rows
+        val selected = if (between <= 0) usable.take(1) else usable
+        val at = sortedMapOf<Int, MutableList<Message>>()
+        selected.forEachIndexed { index, ad ->
+            val pos = if (between <= 0) rows.size else rows.size - index * between
+            if (pos < 0) return@forEachIndexed
+            at.getOrPut(pos) { mutableListOf() } += Message(
+                id = -1_000_000_000_000L - index,
+                text = ad.text,
+                outgoing = false,
+                date = 0,
+                sender = ad.title,
+                sponsored = ad
+            )
+        }
+        val out = ArrayList<List<Message>>(rows.size + at.size)
+        for (i in 0..rows.size) {
+            at[i]?.forEach { out.add(listOf(it)) }
+            if (i < rows.size) out.add(rows[i])
+        }
+        return out
+    }
+
+    private inner class UnreadRow : LinearLayout(this@MainActivity) {
+        init {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            val line = if (dark) 0x33ffffff else 0x22000000
+            addView(View(this@MainActivity).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(0, dp(1), 1f))
+            addView(label(ui("未读消息"), 13, if (dark) 0xff63d6c8.toInt() else 0xff3aa69b.toInt(), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(10), 0, dp(10), 0)
+            }, wrap, wrap)
+            addView(View(this@MainActivity).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(0, dp(1), 1f))
+        }
+    }
+
+    private inner class ServiceRow : LinearLayout(this@MainActivity) {
+        private val pill = label("", 13, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+        }
+        init {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            addView(pill, LinearLayout.LayoutParams(wrap, wrap))
+        }
+        fun bind(chatId: Long, message: Message, onJump: () -> Unit) {
+            val state = client.state.value
+            val actor = message.sender.takeIf { it.isNotBlank() } ?: ui("有人")
+            val target = state.messages.firstOrNull { it.id == message.pinTargetId }
+            val kind = target?.attachment?.kind
+            val english = ui("设置") == "Settings"
+            val label = when (kind) {
+                MediaKind.VIDEO -> if (english) "a video" else "一段视频"
+                MediaKind.PHOTO -> if (english) "a photo" else "一张照片"
+                MediaKind.AUDIO -> if (english) "an audio" else "一段音频"
+                MediaKind.VOICE -> if (english) "a voice message" else "一条语音"
+                MediaKind.DOCUMENT -> if (english) "a file" else "一个文件"
+                MediaKind.STICKER -> if (english) "a sticker" else "一个贴纸"
+                else -> if (english) "a message" else "一条消息"
+            }
+            pill.text = if (english) "$actor pinned $label" else "$actor 置顶了$label"
+            pill.background = round(if (dark) 0xff2b3945.toInt() else 0xcc5a6a78.toInt(), 16)
+            pill.setOnClickListener { if (state.selected?.id == chatId) onJump() }
+            contentDescription = pill.text
+        }
+    }
+
+    private inner class AdRow : LinearLayout(this@MainActivity) {
+        private val heading = label("", 12, blue, true)
+        private val body = label("", 14, ink).apply { maxLines = 3 }
+        private val info = label("", 11, subtle).line()
+        private val open = action("") { }
+        private val report = action(ui("举报")) { }
+        init {
+            orientation = LinearLayout.VERTICAL
+            background = round(if (dark) 0xff1b2b3a.toInt() else white, 12)
+            pad(12, 8)
+            addView(heading)
+            addView(body)
+            addView(info)
+            val bar = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            bar.addView(open, flex())
+            bar.addView(report)
+            addView(bar)
+            contentDescription = ui("赞助消息")
+        }
+        fun bind(ad: SponsoredMessage, onView: () -> Unit, onOpen: () -> Unit, onReport: () -> Unit) {
+            heading.setTextIfChanged((if (ad.isRecommended) ui("推荐") else ui("赞助")) +
+                if (ad.title.isNotBlank()) " · " + ad.title else "")
+            body.setTextIfChanged(ad.text.ifBlank { ad.buttonText })
+            val text = listOf(ad.sponsorName, ad.additionalInfo).filter { it.isNotBlank() }.joinToString(" · ")
+            info.setTextIfChanged(text)
+            info.visibility = if (text.isBlank()) GONE else VISIBLE
+            open.text = ad.buttonText.ifBlank { ui("打开") }
+            report.visibility = if (ad.canBeReported) VISIBLE else GONE
+            setOnClickListener { onOpen() }
+            open.setOnClickListener { onOpen() }
+            report.setOnClickListener { onReport() }
+            onView()
         }
     }
 

@@ -96,6 +96,9 @@ internal class Timeline {
         }
         val position = c.mainPosition()
         val secretId = type?.optInt("secret_chat_id") ?: 0
+        val permissions = c.optJSONObject("permissions")
+        val canSend = if (kind == ChatKind.CHANNEL)
+            permissions?.optBoolean("can_send_basic_messages", false) == true else true
         return Chat(key, c.getString("title"), if (kind == ChatKind.SECRET) "" else c.preview(), c.optInt("unread_count"), position?.order() ?: 0,
             kind, position?.optBoolean("is_pinned") == true, type?.type == "chatTypeSupergroup",
             secretId, secrets[secretId] ?: SecretState.PENDING, c.optJSONObject("last_message")?.optInt("date") ?: 0,
@@ -104,7 +107,8 @@ internal class Timeline {
                 "chatTypeBasicGroup" -> type.optLong("basic_group_id")
                 "chatTypeSupergroup" -> type.optLong("supergroup_id")
                 else -> 0L
-            }, c.optBoolean("is_marked_as_unread"), c.muteOverride())
+            }, c.optBoolean("is_marked_as_unread"), c.muteOverride(), c.optLong("last_read_inbox_message_id"), canSend,
+            c.optJSONObject("notification_settings"))
     }
 
     private fun JSONObject.mainPosition(): JSONObject? {
@@ -368,11 +372,15 @@ internal class Timeline {
             else -> {
                 val chat = chats[id] ?: return screen
                 when (event.type) {
-                    "updateChatNotificationSettings" -> chat.copy(muteOverride = event.muteOverride())
+                    "updateChatNotificationSettings" -> chat.copy(muteOverride = event.muteOverride(),
+                        notificationSettings = event.optJSONObject("notification_settings") ?: chat.notificationSettings)
+                    "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"),
+                        lastReadInbox = event.optLong("last_read_inbox_message_id", chat.lastReadInbox))
+                    "updateChatPermissions" -> chat.copy(canSend = if (chat.kind == ChatKind.CHANNEL)
+                        event.optJSONObject("permissions")?.optBoolean("can_send_basic_messages", false) == true else chat.canSend)
                     "updateChatIsMarkedAsUnread" -> chat.copy(markedUnread = event.optBoolean("is_marked_as_unread"))
                     "updateChatPhoto" -> chat.copy(avatar = event.optJSONObject("photo").portrait())
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
-                    "updateChatReadInbox" -> chat.copy(unread = event.getInt("unread_count"))
                     "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview(),
                         lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0).replaceRanks(event, screen.folder)
                     "updateChatDraftMessage" -> chat.replaceRanks(event, screen.folder)
