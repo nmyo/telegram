@@ -261,7 +261,13 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         prefs.edit().putBoolean("previews", previews).putBoolean("timestamps", timestamps).apply()
         actions.add { preferences(previews, timestamps) }
     }
-    override fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit) { actions.add { groupInfo(chatId, done) } }
+    override fun groupInfo(chatId: Long, done: (ProfileInfo) -> Unit) { actions.add { groupInfo(chatId, done) } }
+    override fun profileList(chatId: Long, kind: ProfileList, done: (List<ProfileEntry>, String?) -> Unit) {
+        actions.add { profileList(chatId, kind, done) }
+    }
+    override fun profileChange(chatId: Long, change: ProfileChange, done: (String?) -> Unit) {
+        actions.add { profileChange(chatId, change, done) }
+    }
     override fun membership(chatId: Long, join: Boolean) { actions.add { membership(chatId, join) } }
     override fun pin(chatId: Long, pinned: Boolean) { actions.add { pin(chatId, pinned) } }
     override fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean) { actions.add { pinMessage(chatId, messageId, pinned) } }

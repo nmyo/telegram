@@ -1,0 +1,207 @@
+package org.nerogram.client
+
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import android.view.View
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.nerogram.client.ui.MainMemory
+import org.nerogram.client.ui.contacts.contactInitial
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemory, query: String?,
+                            compact: Boolean, folders: List<ChatFolder>, strip: View,
+                            registerScroll: (() -> Unit) -> Unit, actions: (Chat) -> Unit, report: (Long) -> Unit) {
+    val state by client.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val search = query != null
+    val data = if (search) state.results else state.chats
+    val colors = MaterialTheme.colorScheme
+    val folder = state.folder
+    val scope = rememberCoroutineScope()
+    val list = key(folder) { rememberLazyListState() }
+    SideEffect { registerScroll { scope.launch { list.scrollToItem(0) } } }
+    if (!search) {
+        LaunchedEffect(list, data.isNotEmpty()) {
+            if (data.isNotEmpty()) memory.listAnchor?.let { (id, offset) ->
+                val index = data.indexOfFirst { it.id == id }
+                if (index >= 0) list.scrollToItem(index, offset)
+                memory.listAnchor = null
+            }
+        }
+        val nearEnd by remember(list) { derivedStateOf {
+            val layout = list.layoutInfo
+            (layout.visibleItemsInfo.lastOrNull()?.index ?: -10) >= layout.totalItemsCount - 6
+        } }
+        LaunchedEffect(folder, nearEnd, data.size, state.busy, state.hasMoreChats, state.error) {
+            if (nearEnd && state.hasMoreChats && !state.busy && state.error == null) client.loadChats()
+        }
+    }
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), containerColor = colors.surface,
+        topBar = {
+            Column {
+                if (search) ChatSearchField(client, query.orEmpty()) else {
+                    TopAppBar(title = {
+                        val title = state.connection.title?.let { context.ui(it) }
+                            ?: context.applicationInfo.loadLabel(context.packageManager).toString()
+                        AnimatedContent(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(it) }
+                    }, actions = {
+                        IconButton({ client.showPanel(Panel.SEARCH) }) {
+                            Icon(painterResource(R.drawable.ic_menu_search), context.ui("搜索"))
+                        }
+                    }, windowInsets = WindowInsets(0, 0, 0, 0))
+                    // Keep the existing long-press reorder and edge autoscroll until Compose supports this strip.
+                    AndroidView(factory = { strip }, modifier = Modifier.fillMaxWidth().height(if (folders.size > 1) 48.dp else 0.dp))
+                }
+            }
+        }, floatingActionButton = {
+            if (!search) AnimatedVisibility(!list.lastScrolledForward || !list.canScrollBackward) {
+                FloatingActionButton({ client.showPanel(Panel.CONTACTS) }) {
+                    Icon(painterResource(R.drawable.ic_menu_edit), context.ui("发起聊天"))
+                }
+            }
+        }) { padding ->
+        val swipe = if (search || folders.size < 2) Modifier else Modifier.pointerInput(folders, folder) {
+            var distance = 0f
+            detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                val index = folders.indexOfFirst { it.id == folder }
+                if (index >= 0 && kotlin.math.abs(distance) >= minOf(72.dp.toPx(), size.width * 0.17f)) {
+                    folders.getOrNull(index + if (distance < 0) 1 else -1)?.let { client.selectFolder(it.id) }
+                }
+            }) { change, dx -> change.consume(); distance += dx }
+        }
+        val page = remember(folder) { FolderPage(folder, list, data) }
+        SideEffect { page.chats = data }
+        AnimatedContent(page, modifier = Modifier.padding(padding).fillMaxSize().then(swipe), transitionSpec = {
+            val forward = folders.indexOfFirst { it.id == targetState.id } > folders.indexOfFirst { it.id == initialState.id }
+            val direction = if (forward) 1 else -1
+            slideInHorizontally { direction * it } togetherWith slideOutHorizontally { -direction * it }
+        }) { current ->
+            val chats = current.chats
+            LazyColumn(Modifier.fillMaxSize(), state = current.scroll,
+                contentPadding = PaddingValues(bottom = if (search) 12.dp else 88.dp)) {
+                if (search) items(state.sponsoredChats, key = { "ad:${it.uniqueId}" }) { ad ->
+                    ListItem(headlineContent = { Text(context.ui("赞助") + " · " + (ad.chat?.title ?: context.ui("赞助聊天"))) },
+                        supportingContent = { Text(listOf(ad.sponsorInfo, ad.additionalInfo).filter(String::isNotBlank).joinToString(" · ")) },
+                        modifier = Modifier.combinedClickable(onLongClick = { report(ad.uniqueId) },
+                            onClick = { client.openSponsoredChat(ad.uniqueId, ad.chatId) }))
+                }
+                if (chats.isEmpty()) item {
+                    val label = when {
+                        search && state.query.isBlank() -> "输入名称或用户名，搜索本地和公开聊天"
+                        search && state.searching -> "正在搜索…"
+                        search -> "没有找到相关聊天"
+                        state.busy -> "正在获取会话…"
+                        else -> "暂无消息，点右下角开始聊天"
+                    }
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(context.ui(label), color = colors.onSurfaceVariant)
+                    }
+                }
+                items(chats, key = { it.id }) { chat ->
+                    ChatListItem(chat, pictures, state.account, compact, state.previews, chat.isMuted(state.mutedScopes),
+                        onLongPress = { actions(chat) }, onOpen = {
+                            if (!search) chats.getOrNull(current.scroll.firstVisibleItemIndex)?.let {
+                                memory.listAnchor = it.id to current.scroll.firstVisibleItemScrollOffset
+                            }
+                            client.open(chat)
+                        })
+                }
+            }
+        }
+    }
+}
+
+private class FolderPage(val id: Int, val scroll: LazyListState, initial: List<Chat>) {
+    var chats by mutableStateOf(initial)
+}
+
+@Composable
+private fun ChatSearchField(client: Client, initial: String) {
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = remember { FocusRequester() }
+    var term by remember { mutableStateOf(initial) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(term) {
+        if (term.isNotBlank()) delay(300)
+        if (client.state.value.query != term) client.search(term)
+    }
+    Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(client::back) { Icon(painterResource(R.drawable.ic_menu_revert), context.ui("返回")) }
+        OutlinedTextField(term, { term = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
+            shape = CircleShape, placeholder = { Text(context.ui("搜索本地和公开聊天")) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
+    }
+}
+
+@Composable
+private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: Boolean, previews: Boolean,
+                         muted: Boolean, onLongPress: () -> Unit, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val unread = chat.unread > 0 || chat.markedUnread
+    val name = chat.title.ifBlank { context.ui("未命名会话") }
+    val kind = when (chat.kind) { ChatKind.GROUP -> context.ui("群组"); ChatKind.CHANNEL -> context.ui("频道"); else -> "" }
+    val preview = if (previews) chat.preview.ifBlank { context.ui("暂无消息") } else ""
+    val detail = listOf(kind, preview).filter(String::isNotBlank).joinToString(" · ")
+    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+        .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Picture(pictures, account, chat.avatar?.small ?: 0, 256, Modifier.size(if (compact) 44.dp else 54.dp)
+            .clip(CircleShape).background(colors.secondaryContainer)) {
+            Text(contactInitial(name), style = MaterialTheme.typography.titleLarge, color = colors.onSecondaryContainer)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (chat.kind == ChatKind.SECRET) "🔒 $name" else name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal)
+            if (detail.isNotBlank()) Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val time = chat.lastDate * 1000L
+            if (time > 0) Text(DateFormat.format(if (DateUtils.isToday(time)) "HH:mm" else "MM/dd", time).toString(),
+                style = MaterialTheme.typography.labelMedium, color = if (unread && !muted) colors.primary else colors.onSurfaceVariant)
+            if (unread) {
+                val description = if (chat.unread > 0) context.ui("%d 条未读消息").format(chat.unread) else context.ui("标记为未读")
+                val badge = Modifier.clearAndSetSemantics { contentDescription = description }
+                val tint = if (muted) colors.onSurfaceVariant else colors.primary
+                if (chat.unread > 0) Badge(badge, containerColor = tint,
+                    contentColor = if (muted) colors.surface else colors.onPrimary) { Text(unreadLabel(chat.unread)) }
+                else Badge(badge.size(10.dp), containerColor = tint)
+            } else if (chat.pinned) Icon(painterResource(R.drawable.ic_chat_pin), context.ui("已置顶"), Modifier.size(16.dp))
+        }
+    }
+}

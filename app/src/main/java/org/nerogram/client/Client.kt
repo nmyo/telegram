@@ -3,8 +3,8 @@ package org.nerogram.client
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
-enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS }
-data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false, val hasMainWebApp: Boolean = false)
+enum class Panel { CHATS, CONTACTS, SEARCH, SETTINGS, PROFILE }
+data class Person(val id: Long, val name: String, val username: String, val bio: String = "", val rank: Int = 0, val avatar: Portrait? = null, val isBot: Boolean = false, val hasMainWebApp: Boolean = false, val canJoinGroups: Boolean = false)
 enum class Auth { STARTING, PHONE, CODE, EMAIL, EMAIL_CODE, PASSWORD, READY, UNSUPPORTED, CLOSED }
 internal val Auth.canEditPhone get() = this == Auth.CODE || this == Auth.EMAIL_CODE || this == Auth.EMAIL || this == Auth.PASSWORD
 internal val Screen.loginPage get() = if (editingPhone) Auth.PHONE else auth
@@ -86,7 +86,7 @@ internal fun List<ChatFolder>.inLocalOrder(saved: String?): List<ChatFolder> {
     return sortedBy { ids.indexOf(it.id).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
 }
 internal enum class SharedTab(val title: String) {
-    MEDIA("共享媒体"), FILES("文件"), LINKS("链接"), AUDIO("音频"), ALL("全部");
+    MEDIA("媒体"), FILES("文件"), LINKS("链接"), AUDIO("音频"), ALL("全部");
     fun accepts(m: Message, query: String): Boolean {
         val kind = m.attachment?.kind
         val included = when (this) {
@@ -159,6 +159,7 @@ data class Screen(
     val people: List<Person> = emptyList(),
     val results: List<Chat> = emptyList(),
     val profile: Person? = null,
+    val ownAvatar: Portrait? = null,
     val query: String = "",
     val searching: Boolean = false,
     val previews: Boolean = true,
@@ -216,7 +217,9 @@ interface Client {
     fun startSecret(person: Person)
     fun closeSecret(chatId: Long)
     fun preferences(previews: Boolean, timestamps: Boolean)
-    fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit)
+    fun groupInfo(chatId: Long, done: (ProfileInfo) -> Unit)
+    fun profileList(chatId: Long, kind: ProfileList, done: (List<ProfileEntry>, String?) -> Unit)
+    fun profileChange(chatId: Long, change: ProfileChange, done: (String?) -> Unit)
     fun membership(chatId: Long, join: Boolean)
     fun pin(chatId: Long, pinned: Boolean)
     fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean)

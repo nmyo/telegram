@@ -36,8 +36,8 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        versionCode 200039
-        versionName '2.0.39'
+        versionCode 200040
+        versionName '2.0.40'
         ndk { abiFilters 'arm64-v8a' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'
@@ -84,6 +84,7 @@ dependencies {
     implementation libs.androidx.media3.ui
     implementation libs.jellyfin.media3.ffmpeg
     implementation libs.material
+    implementation 'com.google.zxing:core:3.5.3'
     implementation libs.kotlinx.coroutines.core
     debugImplementation libs.androidx.compose.ui.tooling
     testImplementation libs.junit

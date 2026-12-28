@@ -29,6 +29,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun remember(user: JSONObject) {
         if (user.type != "user" || user.optLong("id") == 0L) return
         ownId = user.getLong("id")
+        screen = screen.copy(ownAvatar = user.optJSONObject("profile_photo").portrait())
         identity(AccountInfo.fromUser(screen.account, user))
     }
 
@@ -149,7 +150,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     private fun saveProfile(query: JSONObject, apply: (Screen) -> Screen) {
-        if (!inSettings() || screen.profile == null || screen.searching || screen.savingProfile) return
+        if ((!inSettings() && screen.panel != Panel.PROFILE) || screen.auth != Auth.READY || screen.selected != null ||
+            screen.profile == null || screen.searching || screen.savingProfile) return
         val page = generation
         screen = screen.copy(savingProfile = true, error = null)
         request(query) { result ->
@@ -541,7 +543,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             }
             return
         }
-        if (chatId <= 0) return
+        if (chatId == 0L) return
         val cached = store.chat(chatId)
         if (cached != null) {
             open(cached, messageId)
@@ -908,14 +910,14 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         screen = screen.copy(panel = panel, query = "", results = emptyList(), people = emptyList(),
             devices = null, loadingDevices = false, savingProfile = false, profile = null,
             firstName = "", lastName = "", bioLoaded = false,
-            searching = panel == Panel.CONTACTS || panel == Panel.SETTINGS)
+            searching = panel == Panel.CONTACTS || panel == Panel.SETTINGS || panel == Panel.PROFILE)
         when (panel) {
             Panel.CONTACTS -> request(td("getContacts")) { response ->
                 if (generation != page) return@request
                 val people = store.contacts(response.ids("user_ids"))
                 screen = screen.copy(people = people, searching = false, error = response.errorMessage())
             }
-            Panel.SETTINGS -> request(td("getMe")) { user ->
+            Panel.SETTINGS, Panel.PROFILE -> request(td("getMe")) { user ->
                 if (generation != page) return@request
                 if (user.type != "user") {
                     screen = screen.copy(searching = false, error = user.errorMessage())
@@ -1262,12 +1264,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit) {
+    fun groupInfo(chatId: Long, done: (ProfileInfo) -> Unit) {
         val chat = screen.selected ?: return
         if (chat.id != chatId) return
         val page = generation
         if (chat.kind == ChatKind.PRIVATE) {
             val userId = privatePeerId(chat)
+            var blocked: Boolean? = null
             fun finish(person: Person?, handle: String, description: String) {
                 if (page != generation) return
                 val updatedPerson = person?.copy(bio = description)
@@ -1279,7 +1282,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     peer = if (updatedPerson != null && (screen.peer == null || screen.peer?.id == userId))
                         updatedPerson else screen.peer,
                     bot = botUpdated ?: screen.bot)
-                done(handle, description, 0)
+                done(ProfileInfo(handle, description, blocked = blocked))
             }
             val cached = store.person(userId) ?: screen.peer?.takeIf { it.id == userId }
             request(td("getUserFullInfo", "user_id" to userId)) { full ->
@@ -1291,6 +1294,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     return@request
                 }
                 val bio = full.optJSONObject("bio")?.optString("text").orEmpty()
+                blocked = full.optJSONObject("block_list")?.type == "blockListMain"
                 val botInfo = full.optJSONObject("bot_info")
                 val botDescription = botInfo?.optString("description").orEmpty()
                     .ifBlank { botInfo?.optString("short_description").orEmpty() }
@@ -1311,16 +1315,64 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             if (page != generation) return@request
             val key = if (chat.supergroup) "supergroup_id" else "basic_group_id"
             val id = result.optJSONObject("type")?.optLong(key) ?: 0L
-            if (id <= 0) { done("", "", 0); return@request }
+            if (id <= 0) { done(ProfileInfo()); return@request }
             val method = if (chat.supergroup) "getSupergroup" else "getBasicGroup"
             request(td(method, key to id)) summary@{ group ->
                 if (page != generation) return@summary
-                val handle = group.optJSONObject("usernames")?.optJSONArray("active_usernames")?.optString(0).orEmpty()
                 request(td(method + "FullInfo", key to id)) { full ->
-                    if (page == generation) done(handle, full.optString("description"),
-                        full.optInt("member_count", group.optInt("member_count")))
+                    if (page == generation) done(groupProfileInfo(group, full))
                 }
             }
+        }
+    }
+
+    fun profileList(chatId: Long, kind: ProfileList, done: (List<ProfileEntry>, String?) -> Unit) {
+        val chat = screen.selected?.takeIf { it.id == chatId } ?: return
+        val page = generation
+        val query = if (kind == ProfileList.COMMON) {
+            if (chat.kind != ChatKind.PRIVATE) return
+            td("getGroupsInCommon", "user_id" to privatePeerId(chat), "offset_chat_id" to 0, "limit" to 100)
+        } else td("searchChatMembers", "chat_id" to chatId, "query" to "", "limit" to 100,
+            "filter" to td(if (kind == ProfileList.ADMINS) "chatMembersFilterAdministrators" else "chatMembersFilterMembers"))
+        request(query) { result ->
+            if (generation != page) return@request
+            val entries = if (kind == ProfileList.COMMON) result.ids("chat_ids").mapNotNull { id ->
+                store.chat(id)?.let { ProfileEntry(id, it.title) }
+            } else {
+                val members = result.optJSONArray("members") ?: JSONArray()
+                (0 until members.length()).mapNotNull { index ->
+                    val id = members.getJSONObject(index).optJSONObject("member_id")?.optLong("user_id") ?: 0L
+                    if (id == 0L) null else ProfileEntry(id, store.person(id)?.name ?: id.toString())
+                }
+            }
+            done(entries, result.errorMessage())
+        }
+    }
+
+    fun profileChange(chatId: Long, change: ProfileChange, done: (String?) -> Unit) {
+        val chat = screen.selected?.takeIf { it.id == chatId } ?: return
+        val page = generation
+        val query = when (change) {
+            is ProfileChange.Description -> {
+                if (chat.kind != ChatKind.CHANNEL && chat.kind != ChatKind.GROUP) return
+                td("setChatDescription", "chat_id" to chatId, "description" to change.text)
+            }
+            else -> {
+                val id = privatePeerId(chat)
+                if (chat.kind != ChatKind.PRIVATE || (store.person(id)?.isBot != true && screen.bot?.userId != id)) return
+                when (change) {
+                    is ProfileChange.BlockBot -> td("setMessageSenderBlockList", "sender_id" to td("messageSenderUser", "user_id" to id)).apply {
+                        if (change.blocked) put("block_list", td("blockListMain"))
+                    }
+                    is ProfileChange.InviteBot -> td("addChatMember", "chat_id" to change.target, "user_id" to id, "forward_limit" to 0)
+                    else -> return
+                }
+            }
+        }
+        request(query) { result ->
+            if (page != generation) return@request
+            val failed = (result.optJSONArray("failed_to_add_members")?.length() ?: 0) > 0
+            done(if (failed) "添加失败" else result.errorMessage())
         }
     }
 

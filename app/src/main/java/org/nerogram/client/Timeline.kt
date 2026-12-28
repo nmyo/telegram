@@ -89,7 +89,8 @@ internal class Timeline {
         val name = (user.optString("first_name") + " " + user.optString("last_name")).trim()
         val person = Person(user.getLong("id"), name.ifBlank { username.ifBlank { "未知用户" } }, username, rank = user.optJSONObject("status").rank(),
             avatar = user.optJSONObject("profile_photo").portrait(), isBot = user.optJSONObject("type")?.type == "userTypeBot",
-            hasMainWebApp = user.optJSONObject("type")?.optBoolean("has_main_web_app") == true)
+            hasMainWebApp = user.optJSONObject("type")?.optBoolean("has_main_web_app") == true,
+            canJoinGroups = user.optJSONObject("type")?.optBoolean("can_join_groups") == true)
         users[person.id] = person
         return person
     }

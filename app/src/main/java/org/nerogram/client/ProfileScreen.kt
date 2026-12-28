@@ -1,0 +1,324 @@
+package org.nerogram.client
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.nerogram.client.ui.contacts.contactInitial
+
+@Composable
+private fun Identity(pictures: Pictures, account: Int, portrait: Portrait?, name: String, subtitle: String) {
+    val colors = MaterialTheme.colorScheme
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Picture(pictures, account, portrait?.small ?: 0, 320, Modifier.size(104.dp).clip(CircleShape)
+            .background(colors.secondaryContainer).clickable(enabled = portrait != null) { expanded = true }) {
+            Text(contactInitial(name), style = MaterialTheme.typography.headlineLarge, color = colors.onSecondaryContainer)
+        }
+        Text(name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        if (subtitle.isNotBlank()) Text(subtitle, color = colors.onSurfaceVariant)
+    }
+    if (expanded && portrait != null) Dialog({ expanded = false }) {
+        Picture(pictures, account, portrait.big, AVATAR_EDGE,
+            Modifier.fillMaxWidth().aspectRatio(1f).clickable { expanded = false }, false) {
+            Text(LocalContext.current.ui("返回"))
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(text: String, icon: Int, enabled: Boolean = true, click: () -> Unit) {
+    val context = LocalContext.current
+    ListItem(headlineContent = { Text(context.ui(text)) }, leadingContent = { Icon(painterResource(icon), null) },
+        modifier = Modifier.clickable(enabled = enabled, onClick = click))
+}
+
+@Composable
+internal fun OwnProfile(client: Client, pictures: Pictures, edit: (Boolean) -> Unit, photo: () -> Unit) {
+    val state by client.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val me = state.profile
+    val enabled = me != null && !state.searching && !state.savingProfile
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text(context.ui("个人资料"), style = MaterialTheme.typography.titleLarge)
+            if (state.searching || state.savingProfile) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (me != null) {
+                Identity(pictures, state.account, me.avatar ?: state.ownAvatar, me.name,
+                    me.username.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty())
+                if (me.bio.isNotBlank()) SelectionContainer { Text(me.bio, Modifier.padding(16.dp)) }
+                ActionRow("更换头像", R.drawable.ic_menu_camera, enabled, photo)
+                ActionRow("编辑姓名", R.drawable.ic_menu_edit, enabled) { edit(true) }
+                ActionRow("编辑简介", R.drawable.ic_menu_info_details, enabled && state.bioLoaded) { edit(false) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.Shortcut(label: String, icon: Int, destructive: Boolean = false, click: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = click, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.large,
+        color = colors.surfaceContainerHigh, contentColor = if (destructive) colors.error else colors.primary) {
+        Column(Modifier.heightIn(min = 72.dp).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+            Icon(painterResource(icon), null, Modifier.size(24.dp))
+            Text(LocalContext.current.ui(label), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun PublicLink(handle: String, privateChat: Boolean, share: () -> Unit) {
+    val context = LocalContext.current
+    val url = "https://t.me/$handle"
+    var qr by remember { mutableStateOf(false) }
+    val value = if (privateChat) "@$handle" else url
+    ListItem(headlineContent = { Text(value, color = MaterialTheme.colorScheme.primary) },
+        supportingContent = { Text(context.ui(if (privateChat) "用户名" else "链接")) },
+        trailingContent = { TextButton({ qr = true }) { Text(context.ui("二维码")) } },
+        modifier = Modifier.clickable {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(value, value))
+            Toast.makeText(context, context.ui("已复制"), Toast.LENGTH_SHORT).show()
+        })
+    if (qr) {
+        val image by produceState<Bitmap?>(null, url) {
+            this.value = withContext(Dispatchers.Default) {
+                val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 512, 512)
+                val pixels = IntArray(512 * 512) { if (matrix[it % 512, it / 512]) android.graphics.Color.BLACK else -1 }
+                Bitmap.createBitmap(pixels, 512, 512, Bitmap.Config.ARGB_8888)
+            }
+        }
+        AlertDialog(onDismissRequest = { qr = false }, title = { Text(url) }, text = {
+            image?.let { Image(it.asImageBitmap(), url, Modifier.fillMaxWidth().aspectRatio(1f)) }
+        }, confirmButton = { TextButton(share) { Text(context.ui("分享")) } })
+    }
+}
+
+private data class Directory(val title: String, val kind: ProfileList?, val entries: List<ProfileEntry>?)
+
+@Composable
+internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initial: Chat, tag: String?, thumbs: Boolean,
+                         close: () -> Unit, onJump: (Long) -> Unit, onMedia: (Message) -> Unit,
+                         onBot: (BotProfile) -> Unit, onMenu: () -> Unit) {
+    val state by client.state.collectAsStateWithLifecycle()
+    val chat = state.selected?.takeIf { it.id == initial.id && state.account == account } ?: return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val privateChat = chat.kind == ChatKind.PRIVATE
+    val peer = state.peer?.takeIf { privateChat && it.id == (chat.peerId.takeIf { id -> id > 0 } ?: chat.id) }
+    val bot = state.bot?.takeIf { privateChat }
+    val isBot = bot != null || peer?.isBot == true
+    val muted = chat.isMuted(state.mutedScopes)
+    var info by remember { mutableStateOf(ProfileInfo()) }
+    var directory by remember { mutableStateOf<Directory?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var search by remember { mutableStateOf(tag != null) }
+    var term by remember { mutableStateOf(tag.orEmpty()) }
+    var tab by remember { mutableStateOf(if (search) SharedTab.ALL else SharedTab.MEDIA) }
+    val grid = rememberLazyGridState()
+    LaunchedEffect(chat.id) {
+        if (tag == null) client.groupInfo(chat.id) { result -> scope.launch { info = result } }
+    }
+    fun notify(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    fun change(action: ProfileChange) {
+        client.profileChange(chat.id, action) { error -> scope.launch {
+            if (error != null) notify(error) else when (action) {
+                is ProfileChange.Description -> info = info.copy(description = action.text)
+                is ProfileChange.BlockBot -> info = info.copy(blocked = action.blocked)
+                is ProfileChange.InviteBot -> notify(context.ui("已添加"))
+            }
+        } }
+    }
+    fun list(title: String, kind: ProfileList) {
+        val request = Directory(title, kind, null)
+        directory = request
+        client.profileList(chat.id, kind) { entries, error -> scope.launch {
+            if (directory !== request) return@launch
+            if (error == null) directory = request.copy(entries = entries)
+            else { directory = null; notify(error) }
+        } }
+    }
+    val handle = info.username.ifBlank { peer?.username.orEmpty() }.ifBlank { bot?.username.orEmpty() }.removePrefix("@")
+    fun share() {
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "https://t.me/$handle")
+        }, context.ui("分享")))
+    }
+    val description = info.description.ifBlank { bot?.description.orEmpty() }.ifBlank { peer?.bio.orEmpty() }
+    val channel = chat.kind == ChatKind.CHANNEL
+    val members = if (channel) "订阅者" else "成员"
+    val kind = when { isBot -> "机器人"; privateChat -> "私聊"; channel -> "频道"; else -> "群组" }
+    val matches = remember(state.messages, tab, term) {
+        state.messages.asReversed().filter { tab.accepts(it, term.trim()) }
+    }
+    val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxSize(), color = colors.surfaceContainerLow) {
+        Column(Modifier.navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalIconButton(onClick = {
+                    if (search && tag == null) { search = false; term = ""; tab = SharedTab.MEDIA } else close()
+                }) { Icon(painterResource(R.drawable.ic_menu_revert), context.ui("返回")) }
+                if (search) OutlinedTextField(term, { term = it }, Modifier.weight(1f), singleLine = true,
+                    placeholder = { Text(context.ui("搜索已加载消息")) })
+                else {
+                    Spacer(Modifier.weight(1f))
+                    Surface(shape = CircleShape, color = colors.surfaceContainerHigh) {
+                        Row {
+                            if (info.canEdit) IconButton({ editing = true }) {
+                                Icon(painterResource(R.drawable.ic_menu_edit), context.ui("编辑简介"))
+                            }
+                            IconButton({ search = true; tab = SharedTab.ALL; scope.launch { grid.scrollToItem(0) } }) {
+                                Icon(painterResource(R.drawable.ic_menu_search), context.ui("搜索"))
+                            }
+                            IconButton(onMenu) { Icon(painterResource(R.drawable.ic_chat_menu), context.ui("更多")) }
+                        }
+                    }
+                }
+            }
+            LazyVerticalGrid(GridCells.Fixed(3), state = grid, horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (!search) item(span = full) {
+                    Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Identity(pictures, account, peer?.avatar ?: chat.avatar, peer?.name?.ifBlank { chat.title } ?: chat.title,
+                            context.ui(kind) + if (info.count > 0) " · ${info.count} ${context.ui(members)}" else "")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Shortcut("消息", R.drawable.ic_chats, click = close)
+                            Shortcut(if (muted) "取消静音" else "静音",
+                                if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications) {
+                                client.muteChat(chat, !muted)
+                            }
+                            if (handle.isNotBlank()) Shortcut("分享", R.drawable.ic_menu_send, click = ::share)
+                            info.joined?.let { joined ->
+                                val label = if (joined) "退出" else "加入"
+                                Shortcut(label, if (joined) R.drawable.ic_menu_revert else R.drawable.ic_menu_add, joined) {
+                                    confirm = context.ui(label) to { client.membership(chat.id, !joined); close() }
+                                }
+                            }
+                            if (isBot) info.blocked?.let { blocked ->
+                                val label = if (blocked) "解除屏蔽" else "停用"
+                                Shortcut(label, R.drawable.ic_lock_lock, !blocked) {
+                                    confirm = context.ui(label) to { change(ProfileChange.BlockBot(!blocked)) }
+                                }
+                            }
+                        }
+                        Surface(shape = MaterialTheme.shapes.large) {
+                            Column {
+                                if (description.isNotBlank()) SelectionContainer { Text(description, Modifier.padding(16.dp)) }
+                                if (handle.isNotBlank()) PublicLink(handle, privateChat, ::share)
+                                if (info.canList) {
+                                    ActionRow(members, R.drawable.ic_people) { list(members, ProfileList.MEMBERS) }
+                                    ActionRow("管理员", R.drawable.ic_menu_accounts) { list("管理员", ProfileList.ADMINS) }
+                                }
+                                if (info.canEdit) ActionRow("编辑简介", R.drawable.ic_menu_edit) { editing = true }
+                                if (privateChat) ActionRow("共同群组", R.drawable.ic_people) { list("共同群组", ProfileList.COMMON) }
+                                if (bot != null && (bot.hasMainWebApp || bot.menuUrl.isNotBlank() || bot.menuText.isNotBlank())) {
+                                    ActionRow("打开机器人页面", R.drawable.ic_open_in_new) { onBot(bot) }
+                                }
+                                if (isBot && peer?.canJoinGroups == true) ActionRow("添加至群组或频道", R.drawable.ic_menu_add) {
+                                    directory = Directory("添加至群组或频道", null, state.chats.filter {
+                                        it.kind == ChatKind.GROUP || (it.kind == ChatKind.CHANNEL && it.adminCanPost)
+                                    }.map { ProfileEntry(it.id, it.title) })
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            SharedTab.entries.forEach { choice ->
+                                Tab(selected = tab == choice, onClick = { tab = choice }, modifier = Modifier.widthIn(min = 64.dp),
+                                    selectedContentColor = colors.primary, unselectedContentColor = colors.onSurfaceVariant) {
+                                    Text(context.ui(choice.title), Modifier.padding(12.dp))
+                                    if (choice == tab) Box(Modifier.size(28.dp, 3.dp).background(colors.primary, CircleShape))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (matches.isEmpty()) item(span = full) {
+                    Text(context.ui("没有匹配的消息"), Modifier.padding(20.dp), textAlign = TextAlign.Center)
+                }
+                if (tab == SharedTab.MEDIA) items(matches) { message ->
+                    val media = message.attachment!!
+                    val file = if (thumbs && !media.spoiler && !message.selfDestruct) media.previewId else 0
+                    Box(Modifier.aspectRatio(1f).background(colors.surfaceContainerHigh).combinedClickable(
+                        onLongClick = { onJump(message.id) }, onClick = {
+                            if (message.shareable && !media.spoiler && !message.selfDestruct) onMedia(message) else onJump(message.id)
+                        })) {
+                        Picture(pictures, account, file, 320, Modifier.fillMaxSize()) {
+                            Icon(painterResource(R.drawable.ic_menu_gallery), context.ui("媒体"))
+                        }
+                        if (media.kind == MediaKind.VIDEO) Icon(painterResource(R.drawable.ic_media_play), context.ui("视频"),
+                            Modifier.align(Alignment.BottomStart).padding(6.dp).background(colors.surface, CircleShape))
+                    }
+                } else items(matches, span = { GridItemSpan(maxLineSpan) }) { message ->
+                    ListItem(headlineContent = { Text(message.bubbleContent().text.ifBlank { message.text },
+                        maxLines = 2, overflow = TextOverflow.Ellipsis) }, supportingContent = {
+                        Text(message.sender + "  " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", message.date * 1000L))
+                    }, modifier = Modifier.clickable { onJump(message.id) })
+                }
+                if (state.hasOlder) item(span = full) {
+                    TextButton(client::loadOlder, enabled = !state.loadingHistory) {
+                        Text(context.ui(if (state.loadingHistory) "正在读取消息…" else "加载更早的消息"))
+                    }
+                }
+            }
+        }
+    }
+    if (editing) {
+        var text by remember { mutableStateOf(info.description) }
+        AlertDialog(onDismissRequest = { editing = false }, title = { Text(context.ui("编辑简介")) },
+            text = { OutlinedTextField(text, { text = it }) }, confirmButton = {
+                TextButton({ editing = false; change(ProfileChange.Description(text)) }) { Text(context.ui("保存")) }
+            }, dismissButton = { TextButton({ editing = false }) { Text(context.ui("取消")) } })
+    }
+    directory?.let { page ->
+        AlertDialog(onDismissRequest = { directory = null }, title = { Text(context.ui(page.title)) }, text = {
+            val entries = page.entries
+            if (entries == null) CircularProgressIndicator() else if (entries.isEmpty()) Text(context.ui("暂无数据"))
+            else LazyColumn { items(entries.size) { index ->
+                val entry = entries[index]
+                ListItem(headlineContent = { Text(entry.name) }, modifier = Modifier.clickable {
+                    directory = null
+                    when (page.kind) {
+                        null -> confirm = context.ui(page.title) + " · " + entry.name to { change(ProfileChange.InviteBot(entry.id)) }
+                        ProfileList.COMMON -> { close(); client.openForward(entry.id, 0, 0) }
+                        else -> { close(); client.openForward(0, 0, entry.id) }
+                    }
+                })
+            } }
+        }, confirmButton = { TextButton({ directory = null }) { Text(context.ui("返回")) } })
+    }
+    confirm?.let { (title, action) ->
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(title) }, text = { Text(chat.title) },
+            confirmButton = { TextButton({ confirm = null; action() }) { Text(context.ui("确定")) } },
+            dismissButton = { TextButton({ confirm = null }) { Text(context.ui("取消")) } })
+    }
+}

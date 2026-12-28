@@ -1,10 +1,12 @@
 package org.nerogram.client
 
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.bottomnavigation.BottomNavigationView
+
 import com.google.android.material.textview.MaterialTextView
 import org.telegram.ui.Components.NeroStyle
 import android.animation.Animator
@@ -41,6 +43,7 @@ import android.window.OnBackInvokedDispatcher
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -59,13 +62,10 @@ import org.nerogram.client.ui.settings.NeroDataStorageRepository
 import org.nerogram.client.ui.theme.NeroTheme
 import kotlinx.coroutines.*
 import java.util.Date
-import kotlin.math.roundToInt
+
 
 class MainActivity : ComponentActivity() {
-    private companion object {
-        // Match Telegram's denser default proportions across both legacy Views and Compose.
-        const val UI_SCALE = 0.9f
-    }
+
 
     private val client by lazy { (application as NeroApp).client }
     private val repository by lazy { NeroRepository(client) }
@@ -123,10 +123,8 @@ class MainActivity : ComponentActivity() {
         }
         val baseConfig = base.resources.configuration
         val config = Configuration(baseConfig).apply {
-            if (mode != 0) uiMode = mode
-            if (baseConfig.densityDpi > 0) {
-                densityDpi = (baseConfig.densityDpi * UI_SCALE).roundToInt()
-            }
+            if (mode != 0) uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
+
         }
         super.attachBaseContext(base.createConfigurationContext(config))
     }
@@ -167,13 +165,12 @@ class MainActivity : ComponentActivity() {
     private var navigationView: View? = null
     private var bottomInset = 0
     private var imeBottom = 0
-    private var closeProfile: (() -> Unit)? = null
+    private var closeProfile: (() -> Unit)? by androidx.compose.runtime.mutableStateOf(null)
     private var refreshProfile: ((Screen) -> Unit)? = null
     private var closeSettings: (() -> Unit)? = null
 
     // Never retain a picker result or a copy job across Activity instances.
     private data class Pick(val chat: Long, val kind: MediaKind, val request: Int)
-    private var searchJob: Job? = null
     private var requestCode = 1000
     private var pick: Pick? = null
     private var copying: Job? = null
@@ -253,7 +250,6 @@ class MainActivity : ComponentActivity() {
         saveJob = null
         pictures.clear()
         dialog?.dismiss()
-        searchJob?.cancel()
         super.onDestroy()
     }
 
@@ -285,24 +281,7 @@ class MainActivity : ComponentActivity() {
             .setInterpolator(easing).setDuration(if (x == 0) 210L else 270L).start()
     }
 
-    private fun View.floatVisible(show: Boolean) {
-        if (tag == show) return
-        tag = show
-        animate().cancel()
-        if (!motionEnabled()) {
-            visibility = if (show) View.VISIBLE else View.GONE
-            translationY = 0f
-            alpha = 1f
-            return
-        }
-        if (show) {
-            visibility = View.VISIBLE
-            enter(y = 8)
-        } else if (visibility == View.VISIBLE) {
-            animate().alpha(0f).translationY(dp(6).toFloat()).setDuration(130)
-                .withEndAction { if (tag == false) visibility = View.GONE }.start()
-        }
-    }
+
 
     private fun render(s: Screen) {
         val id = s.selected?.id.takeIf { s.auth == Auth.READY }
@@ -319,7 +298,6 @@ class MainActivity : ComponentActivity() {
         if (page != key) {
             closeImage?.invoke()
             closeProfile?.invoke()
-            searchJob?.cancel()
             cancelPick()
             saveRequest = null
             if (pendingSave != null && pendingSave?.chatId != id) pendingSave = null
@@ -351,6 +329,7 @@ class MainActivity : ComponentActivity() {
                 Panel.CONTACTS -> contacts()
                 Panel.SEARCH -> chats(s.query)
                 Panel.SETTINGS -> settings(s.account)
+                Panel.PROFILE -> ownProfile()
             }
             if (s.auth == Auth.READY && id == null && s.panel != Panel.SEARCH) navigation(s.panel)
             applyBottomInset()
@@ -391,47 +370,7 @@ class MainActivity : ComponentActivity() {
         return (others.find { it.slot == accountPrefs.getInt("previousAccount", 0) } ?: others.firstOrNull())?.slot
     }
 
-    private fun accountMenu(current: Int, accounts: List<AccountInfo>) = column().apply {
-        fun switch(slot: Int, title: String) {
-            dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(title)
-                .setMessage(ui("当前账号会暂时离线，未发送的本地草稿会清除。"))
-                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("继续")) { _, _ ->
-                    val now = client.state.value
-                    if (now.account == current && now.auth == Auth.READY) {
-                        accountPrefs.edit().putInt("previousAccount", current).apply()
-                        client.switchAccount(slot)
-                    }
-                }.show()
-        }
-        for (info in accounts.sortedByDescending { it.slot == current }) {
-            val item = LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL; pad(10, 10)
-                background = round(white, 14)
-            }
-            val bitmap = if (info.avatar.isEmpty()) null else runCatching {
-                val bytes = android.util.Base64.decode(info.avatar, android.util.Base64.DEFAULT)
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }.getOrNull()
-            val icon = if (bitmap == null) label(info.title.substring(0, info.title.offsetByCodePoints(0, 1)), 18, blue, true).apply {
-                gravity = Gravity.CENTER; background = round(ice, 22)
-            } else ImageView(this@MainActivity).apply {
-                background = round(ice, 22); clipToOutline = true; scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(bitmap)
-            }
-            item.addView(icon, dp(44), dp(44))
-            item.addView(column().apply {
-                pad(12, 0)
-                addView(label(info.title, 16, ink, true).line())
-                if (info.phone.isNotEmpty() && info.phone != info.title) addView(label(info.phone, 14, muted))
-            }, flex())
-            if (info.slot == current) item.addView(label(ui("当前"), 14, blue))
-            else item.setOnClickListener { switch(info.slot, "切换到 "+info.title+"？") }
-            addView(item, fill, wrap)
-        }
-        accounts.freeAccount(current)?.let { slot ->
-            addView(action(ui("＋ 添加账号")) { switch(slot, ui("添加账号？")) }, fill, wrap)
-        }
-    }
+
 
     private fun login(auth: Auth, account: Int) {
         val (title, prompt) = when (auth) {
@@ -446,338 +385,34 @@ class MainActivity : ComponentActivity() {
             Auth.READY -> return
         }
         val back = auth.canEditPhone || returnAccount() != null
-        val proxy = auth == Auth.PHONE || auth.canEditPhone
-        if (back || proxy) bar().apply {
-            if (back) addView(action(if (auth.canEditPhone) ui("‹ 修改号码") else ui("‹ 返回")) { goBack() })
-            if (proxy) {
-                addView(Space(this@MainActivity), flex())
-                addView(action("代理设置") { dialog = proxySettings(client, account) })
+        update = {}
+        root.addView(composed {
+            LoginScreen(client, account, auth, title, prompt, if (back) ::goBack else null) {
+                dialog = proxySettings(client, account)
             }
-        }
-        val frame = FrameLayout(this)
-        root.addView(frame, weight())
-        val body = column().apply {
-            gravity = Gravity.CENTER
-            val side = dp(24)
-            setPadding(side, dp(32), side, dp(96))
-        }
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(body, fill, wrap) }
-        frame.addView(scroll, FrameLayout.LayoutParams(minOf(dp(460), resources.displayMetrics.widthPixels), fill, Gravity.CENTER_HORIZONTAL))
-        if (auth == Auth.PHONE) {
-            body.addView(ImageView(this).apply {
-                setImageResource(R.drawable.nero_cat)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(20) })
-        }
-        body.addView(label(ui(title), 22, ink, true).apply { gravity = Gravity.CENTER })
-        body.addView(label(ui(prompt), 15, subtle).apply {
-            gravity = Gravity.CENTER
-            setLineSpacing(dp(3).toFloat(), 1f)
-            setPadding(dp(12), dp(9), dp(12), dp(12))
-        })
-        body.addView(label(ui("NeroGram 是非官方第三方客户端，与 Telegram 无任何关联。"), 12, subtle).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), dp(12))
-        })
-        val hint = label("", 14, blue).apply {
-            pad(0, 6); gravity = Gravity.CENTER
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        body.addView(hint)
-        val type = when (auth) {
-            Auth.PHONE -> InputType.TYPE_CLASS_PHONE
-            Auth.EMAIL -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            Auth.CODE, Auth.EMAIL_CODE -> InputType.TYPE_CLASS_NUMBER
-            Auth.PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            else -> null
-        }
-        if (type == null) {
-            if (auth == Auth.STARTING) body.addView(ProgressBar(this))
-            update = { hint.text = it.hint }
-            return
-        }
-        fun outline() = round(white, 10).apply { setStroke(dp(1), muted) }
-        val row = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = outline()
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-        }
-        val field = input(when (auth) {
-            Auth.PHONE -> ui("手机号码")
-            Auth.EMAIL -> ui("邮箱地址")
-            Auth.PASSWORD -> ui("云密码")
-            else -> ui("验证码")
-        }).apply {
-            setSingleLine()
-            inputType = type
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        }
-        field.background = null
-        field.minimumHeight = dp(56)
-        var prefix = ""
-        if (auth == Auth.PHONE) {
-            val countries = assets.open("countries.txt").bufferedReader().useLines { lines ->
-                lines.filter { it.isNotBlank() }.map { DialCountry.parse(it) }.toList().sortedBy { it.english }
-            }
-            val border = if (dark) 0xff64717d.toInt() else 0xffb6bec6.toInt()
-            fun outlined(title: String, content: LinearLayout, gap: Int): View.OnFocusChangeListener {
-                val caption = label(title, 12, muted).apply { setBackgroundColor(white); pad(4, 0) }
-                val box = FrameLayout(this).apply {
-                    addView(content, FrameLayout.LayoutParams(fill, dp(58)).apply { topMargin = dp(9) })
-                    addView(caption, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.START).apply {
-                        marginStart = dp(12)
-                    })
-                }
-                body.addView(box, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(gap) })
-                fun highlight(active: Boolean) {
-                    content.background = round(white, 10).apply {
-                        setStroke(dp(if (active) 2 else 1), if (active) blue else border)
-                    }
-                    caption.setTextColor(if (active) blue else muted)
-                }
-                highlight(false)
-                return View.OnFocusChangeListener { _, focused -> highlight(focused) }
-            }
-            val country = label("", 16, ink).apply { gravity = Gravity.CENTER_VERTICAL; line() }
-            val code = input("区号").apply {
-                contentDescription = ui("国家或地区区号")
-                background = null
-                setSingleLine()
-                inputType = InputType.TYPE_CLASS_NUMBER
-                filters = arrayOf(android.text.InputFilter.LengthFilter(4))
-                imeOptions = EditorInfo.IME_ACTION_NEXT
-                setSelectAllOnFocus(true)
-                pad(4, 0)
-            }
-            var preferred = java.util.Locale.getDefault().country
-            fun display(c: DialCountry?) {
-                prefix = c?.code.orEmpty()
-                country.text = c?.name ?: "请选择国家或地区"
-                field.hint = c?.pattern?.takeIf { it.isNotBlank() } ?: ui("手机号码")
-            }
-            fun choose(c: DialCountry) {
-                preferred = c.iso
-                if (code.text.toString() != c.code) code.setText(c.code)
-                display(c)
-            }
-            fun EditText.onEdit(change: (String) -> Unit) {
-                addTextChangedListener(object : android.text.TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                    override fun afterTextChanged(s: android.text.Editable?) = change(s.toString())
-                })
-            }
-            code.onEdit { display(countries.forCode(it, preferred)) }
-            field.onEdit { raw ->
-                if (raw.trimStart().startsWith('+')) {
-                    countries.splitPhone(raw, preferred)?.let { (region, national) ->
-                        choose(region)
-                        field.setText(national)
-                        field.setSelection(field.length())
-                    }
-                }
-            }
-            choose(countries.find { it.iso == preferred } ?: countries.first { it.iso == "CN" })
-            field.setText(client.state.value.phone)
-            field.setSelection(field.length())
-            val pick = View.OnClickListener {
-                val content = column().apply { pad(18, 10) }
-                val search = input("搜索国家、地区或区号").apply { setSingleLine() }
-                val list = ListView(this)
-                content.addView(search, fill, wrap)
-                content.addView(list, weight())
-                val picker = MaterialAlertDialogBuilder(this).setTitle("选择国家或地区")
-                    .setView(content).setNegativeButton(ui("取消"), null).show()
-                dialog = picker
-                fun filter(q: String) {
-                    val choices = countries.filter { it.matches(q.trim()) }
-                    list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, choices)
-                    list.setOnItemClickListener { _, _, index, _ ->
-                        choose(choices[index]); picker.dismiss(); field.requestFocus()
-                    }
-                }
-                search.onEdit(::filter)
-                filter("")
-            }
-            val region = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                pad(16, 0)
-                isFocusable = true
-                setOnClickListener(pick)
-                addView(country, flex())
-                addView(label("›", 24, muted).apply { gravity = Gravity.CENTER }, dp(24), wrap)
-            }
-            region.onFocusChangeListener = outlined(ui("国家或地区"), region, 15)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.pad(16, 0)
-            row.addView(label("+", 16, ink))
-            code.pad(0, 0)
-            code.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            row.addView(code, dp(46), dp(48))
-            row.addView(View(this).apply { setBackgroundColor(border) },
-                LinearLayout.LayoutParams(dp(1), dp(20)).apply { leftMargin = dp(4); rightMargin = dp(12) })
-            val focus = outlined(ui("手机号码"), row, 13)
-            code.onFocusChangeListener = focus
-            field.onFocusChangeListener = focus
-            code.setOnEditorActionListener { _, action, _ ->
-                if (action == EditorInfo.IME_ACTION_NEXT) field.requestFocus() else false
-            }
-            field.pad(0, 0)
-            field.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            field.contentDescription = ui("手机号码，不含区号")
-        }
-        row.addView(field, flex())
-        if (auth != Auth.PHONE) body.addView(row, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(16) })
-        fun submit(value: String) {
-            val state = client.state.value
-            if (!state.busy && state.account == account && state.loginPage == auth) client.authenticate(value)
-        }
-        val next = action("", true) {
-            val raw = field.text.toString()
-            val value = if (auth == Auth.PASSWORD) raw else raw.trim()
-            if (value.isEmpty()) field.error = ui("请先填写此项")
-            else if (auth == Auth.PHONE) {
-                val number = if (prefix.isEmpty() || value.startsWith('+')) null else phoneNumber(prefix, value)
-                if (number == null) field.error = if (prefix.isEmpty()) ui("请检查国家或地区区号") else ui("请检查手机号码")
-                else dialog = MaterialAlertDialogBuilder(this).setTitle(ui("手机号码正确吗？"))
-                    .setMessage(number).setNegativeButton(ui("编辑"), null)
-                    .setPositiveButton(ui("确认")) { _, _ -> submit(number) }.show()
-            } else submit(value)
-        }.apply {
-            contentDescription = ui("下一步"); pad(0, 0)
-            icon = getDrawable(R.drawable.ic_login_next)
-            iconSize = dp(20); iconPadding = 0; iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            iconTint = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(0xff3390ec.toInt())
-            insetTop = 0; insetBottom = 0; cornerRadius = dp(28)
-        }
-        val progress = ProgressBar(this).apply {
-            visibility = View.GONE
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-        }
-        val submitBox = FrameLayout(this).apply {
-            addView(next, fill, fill)
-            addView(progress, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-        }
-        frame.addView(submitBox, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
-            marginEnd = dp(20); bottomMargin = dp(20)
-        })
-        field.setOnEditorActionListener { _, code, _ ->
-            if (code == EditorInfo.IME_ACTION_DONE) { if (next.isEnabled) next.performClick(); true } else false
-        }
-        val resend = if (auth == Auth.CODE || auth == Auth.EMAIL_CODE) {
-            action(ui("重新获取验证码")) { client.resendCode() }.also { body.addView(it, fill, wrap) }
-        } else null
-        var lastCode: LoginCode? = null
-        val tick = object : Runnable {
-            override fun run() {
-                val state = client.state.value
-                if (resend == null || resend.parent !== body || frame.parent !== root || state.account != account || state.loginPage != auth || collection == null) return
-                val code = state.loginCode ?: return
-                val left = code.secondsLeft()
-                resend.available(!state.busy && left == 0L && code.next.isNotEmpty())
-                resend.text = when {
-                    code.next.isEmpty() -> ui("Telegram 暂未提供重发方式")
-                    left > 0 -> "${left} 秒后可重新获取"
-                    else -> "重新获取（${code.next}）"
-                }
-                if (left > 0) resend.postDelayed(this, 1000)
-            }
-        }
-        update = {
-            hint.text = when {
-                it.busy -> ui(it.connection.title ?: if (auth == Auth.PHONE) "正在请求验证码…" else "正在验证…")
-                it.editingPhone -> ui("确认原号码可继续验证，也可修改号码。")
-                else -> it.hint
-            }
-            if (resend != null) {
-                val code = it.loginCode
-                if (code != null && code != lastCode) {
-                    if (lastCode != null && !it.busy && it.error == null) field.text.clear()
-                    lastCode = code
-                    field.inputType = if (code.numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
-                    field.hint = if (code.length > 0) "${code.length} 位验证码" else ui("验证码")
-                }
-                resend.removeCallbacks(tick)
-                tick.run()
-            }
-            hint.visibility = if (hint.text.isBlank()) View.GONE else View.VISIBLE
-            next.isEnabled = !it.busy
-            next.contentDescription = if (it.busy) hint.text else ui("下一步")
-            next.icon = if (it.busy) null else getDrawable(R.drawable.ic_login_next)
-            progress.visibility = if (it.busy) View.VISIBLE else View.GONE
-        }
+        }, weight())
     }
 
     private fun applyBottomInset() {
         if (Build.VERSION.SDK_INT < 30) return
-        val nav = navigationView
+        val nav = navigationView?.takeIf { it.visibility == View.VISIBLE }
         val pad = if (imeBottom > 0 || nav != null) 0 else bottomInset
         root.setPadding(0, 0, 0, pad)
         if (nav != null) nav.setPadding(0, 0, 0, if (imeBottom > 0) 0 else bottomInset)
     }
 
+    private fun composed(content: @Composable () -> Unit) = ComposeView(this).apply {
+        setContent { NeroTheme(darkTheme = dark, palette = appearance.getInt("palette", 0), content = content) }
+    }
+
     private fun navigation(current: Panel) {
-        val tabs = listOf(
-            Triple(Panel.CHATS, R.drawable.ic_chats, R.drawable.ic_chats_filled) to ui("消息"),
-            Triple(Panel.CONTACTS, R.drawable.ic_people, R.drawable.ic_people_filled) to ui("联系人"),
-            Triple(Panel.SETTINGS, R.drawable.ic_settings, R.drawable.ic_settings_filled) to ui("设置")
-        )
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(chrome)
-            elevation = 0f
-        }
-        tabs.forEach { (spec, title) ->
-            val (panel, outline, filled) = spec
-            val selected = panel == current
-            val color = if (selected) blue else subtle
-            val icon = ImageView(this).apply {
-                setImageResource(if (selected) filled else outline)
-                setColorFilter(color)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-            }
-            val pill = FrameLayout(this).apply {
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(if (dark) 0x44ffffff else 0x1f096db0),
-                    if (selected) round(ice, 16) else null,
-                    round(Color.WHITE, 16)
-                )
-                addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-            }
-            val caption = label(title, 12, color, selected).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, 0)
-                isSingleLine = true
-            }
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                contentDescription = title
-                setPadding(0, dp(6), 0, dp(6))
-                addView(pill, LinearLayout.LayoutParams(dp(56), dp(32)))
-                addView(caption, LinearLayout.LayoutParams(wrap, wrap))
-                setOnClickListener { if (panel != current) client.showPanel(panel) }
-            }
-            nav.addView(item, LinearLayout.LayoutParams(0, wrap, 1f))
-        }
+        val nav = composed { MainNavigation(current, client, pictures) }
         navigationView = nav
+        if (closeSettings != null) nav.visibility = View.GONE
         root.addView(nav, fill, wrap)
     }
 
-    private fun toolbar(back: Boolean = true) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(toolbarColor)
-        pad(4, 0)
-        root.addView(this, fill, dp(56))
-        if (back) addView(tool(R.drawable.ic_menu_revert, ui("返回")) { goBack() })
-    }
+
 
     private fun tool(icon: Int, description: String, click: () -> Unit) = ImageButton(this).apply {
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
@@ -790,52 +425,20 @@ class MainActivity : ComponentActivity() {
         setOnClickListener { click() }
     }
 
-    private fun panelBar(title: String) {
-        val header = toolbar()
-        header.addView(label(title, 20, headerInk, true).apply { pad(12, 0) }, flex())
-    }
 
-    private fun Person.handle() = if (username.isBlank()) "" else "@" + username.removePrefix("@")
 
-    private fun contactsCompose() {
-        update = {}
-        val compose = ComposeView(this).apply {
-            setContent {
-                NeroTheme(darkTheme = dark, palette = appearance.getInt("palette", 0)) {
-                    ContactsRoute(contactsViewModel)
-                }
-            }
-        }
-        root.addView(compose, weight())
-    }
+
 
     private fun contacts() {
-        panelBar(ui("联系人"))
-        root.addView(label(ui("按状态排序 · 长按开启秘密聊天"), 13, subtle).apply { pad(16, 8) })
-        val rows = Rows<Person>({ it.id }) { person, recycled ->
-            val row = recycled as? ChatRow ?: ChatRow()
-            row.bind(person.id, person.name.ifBlank { ui("未命名联系人") }, person.handle(), 0, portrait = person.avatar)
-            row
-        }
-        val list = listView().apply { adapter = rows }
-        list.setOnItemClickListener { _, _, position, _ ->
-            rows.items.getOrNull(position)?.let { client.openPerson(it) }
-        }
-        list.setOnItemLongClickListener { _, _, position, _ ->
-            val person = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
-            dialog = MaterialAlertDialogBuilder(this).setTitle("与 "+person.name+" 开启秘密聊天？")
-                .setMessage(ui("仅本机可用，不同步到其他设备。目前只支持文字，不支持阅后即焚。"))
-                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("开启")) { _, _ -> client.startSecret(person) }.show()
-            true
-        }
-        val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
-        root.addView(empty, weight())
-        root.addView(list, weight())
-        list.emptyView = empty
-        update = { s ->
-            empty.text = if (s.searching) ui("正在获取联系人…") else ui("暂无联系人")
-            if (rows.items != s.people) rows.replace(s.people)
-        }
+        update = {}
+        root.addView(composed { ContactsRoute(contactsViewModel) }, weight())
+    }
+
+    private fun ownProfile() {
+        update = {}
+        root.addView(composed {
+            OwnProfile(client, pictures, ::editProfile) { chooseFile(0L, MediaKind.PHOTO) }
+        }, weight())
     }
 
     private fun editProfile(editName: Boolean) {
@@ -870,120 +473,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun settings(account: Int) {
-        val heading = label(ui("设置"), 20, headerInk, true).line().apply { pad(20, 0) }
-        val actionBar = toolbar().apply { addView(heading, flex()) }
-        val english = ui("设置") == "Settings"
-        fun showTitle(title: String?) {
-            heading.text = ui(title ?: "设置")
-            actionBar.elevation = if (title == null) 0f else dp(2).toFloat()
-            val nav = navigationView
-            if (nav != null) nav.visibility = if (title == null) View.VISIBLE else View.GONE
-            applyBottomInset()
-        }
-        val headerColor = toolbarColor
-        val danger = if (dark) 0xffff8989.toInt() else 0xffc53535.toInt()
-        val body = column()
-        val stack = FrameLayout(this).apply { setBackgroundColor(sky) }
-        root.addView(stack, weight())
-        fun viewport(content: View) = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(content, fill, wrap)
-        }
-        val home = viewport(body)
-        stack.addView(home, fill, fill)
-        fun reveal(view: View, direction: Int) {
-            view.animate().cancel()
-            view.visibility = View.VISIBLE
-            view.translationX = 0f
-            if (!stack.isLaidOut || !motionEnabled()) return
-            view.translationX = direction * dp(18).toFloat()
-            view.animate().translationX(0f).setInterpolator(easing).setDuration(170L).start()
-        }
-
-        val avatar = Avatar(28)
-        val name = label("", 20, headerInk, true).line()
-        val identity = label("", 14, headerHint).line().apply { setPadding(0, dp(4), 0, 0) }
-        body.addView(LinearLayout(this).apply {
-            setBackgroundColor(headerColor)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(18))
-            addView(avatar, dp(68), dp(68))
-            addView(column().apply {
-                setPadding(dp(16), 0, 0, 0)
-                addView(name)
-                addView(identity)
-            }, flex())
-        }, fill, wrap)
-        body.addView(label(ui("NeroGram 是非官方第三方客户端，与 Telegram 无任何关联。"), 12, subtle).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(10), dp(16), dp(6))
-        })
-
-        var container = body
-        var detailPage: LinearLayout? = null
-        fun card() {
-            val page = detailPage ?: return
-            container = column().apply {
-                background = round(white, 14)
-                clipToOutline = true
-            }
-            page.addView(container, LinearLayout.LayoutParams(fill, wrap).apply {
-                if (page.childCount > 0) topMargin = dp(12)
-            })
-        }
-        fun section(title: String, translation: String = ui(title)) {
-            card()
-            val gap = if (container.childCount == 0) 0 else dp(12)
-            container.addView(label(if (english) translation else title, 15, blue, true).apply {
-                if (container === body) setBackgroundColor(white)
-                val start = dp(if (container === body) 21 else 18)
-                setPadding(start, dp(15), start, dp(5))
-            }, LinearLayout.LayoutParams(fill, wrap).apply { topMargin = gap })
-        }
-        fun divider() {
-            val inset = if (container === body) 71 else 18
-            container.addView(View(this).apply {
-                setBackgroundColor(if (dark) 0x18ffffff else 0x10000000)
-            }, LinearLayout.LayoutParams(fill, 1).apply { marginStart = dp(inset) })
-        }
-        val ripple = android.util.TypedValue().let {
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true)
-            it.resourceId
-        }
-        fun row(icon: Int, title: String, end: View? = null, destructive: Boolean = false,
-                click: () -> Unit): LinearLayout {
-            val primary = container === body
-            if (detailPage === container) card()
-            val item = LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(if (primary) 50 else 52)
-                if (primary) setBackgroundColor(white)
-                pad(if (primary) 21 else 18, 4)
-                if (ripple != 0) foreground = this@MainActivity.getDrawable(ripple)
-                if (primary) addView(ImageView(this@MainActivity).apply {
-                    setImageResource(icon)
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    setColorFilter(if (destructive) danger else muted)
-                    alpha = if (destructive) 1f else 0.78f
-                }, dp(24), dp(24))
-                addView(label(ui(title), 16, if (destructive) danger else ink).apply {
-                    setPadding(if (primary) dp(26) else 0, 0, dp(8), 0)
-                }, flex())
-                if (end != null) addView(end, wrap, wrap)
-                else if (!primary && !destructive) addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.ic_settings_next)
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    setColorFilter(muted)
-                }, dp(16), dp(16))
-                setOnClickListener { click() }
-            }
-            container.addView(item, fill, wrap)
-            return item
-        }
-        fun value(text: String = "") = label(text, 15, blue).line().apply {
-            maxWidth = (resources.displayMetrics.widthPixels * 0.42f).toInt()
-            gravity = Gravity.END
-        }
         fun confirm(title: String, message: String, positive: String, run: () -> Unit) {
             dialog = MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message)
                 .setNegativeButton(ui("取消"), null).setPositiveButton(positive) { _, _ ->
@@ -991,14 +480,18 @@ class MainActivity : ComponentActivity() {
                     if (now.account == account && now.auth == Auth.READY && now.panel == Panel.SETTINGS && now.selected == null) run()
                 }.show()
         }
-
-        section("个人资料")
-        val changePhoto = row(R.drawable.ic_menu_camera, "更换头像") {
-            if (pick == null) chooseFile(0L, MediaKind.PHOTO)
+        fun switch(slot: Int, title: String) {
+            dialog = MaterialAlertDialogBuilder(this@MainActivity).setTitle(title)
+                .setMessage(ui("当前账号会暂时离线，未发送的本地草稿会清除。"))
+                .setNegativeButton(ui("取消"), null).setPositiveButton(ui("继续")) { _, _ ->
+                    val now = client.state.value
+                    if (now.account == account && now.auth == Auth.READY) {
+                        accountPrefs.edit().putInt("previousAccount", account).apply()
+                        client.switchAccount(slot)
+                    }
+                }.show()
         }
-        divider()
-        val username = value()
-        val editUsername = row(R.drawable.ic_menu_myplaces, "用户名", username) {
+        fun username() {
             val field = input("5–32 位字母、数字或下划线").apply {
                 setSingleLine()
                 setText(client.state.value.profile?.username.orEmpty())
@@ -1012,348 +505,36 @@ class MainActivity : ComponentActivity() {
                 else { client.changeUsername(text); editor.dismiss() }
             }
         }
-        divider()
-        val displayName = value()
-        val rename = row(R.drawable.ic_menu_edit, "编辑姓名", displayName) { editProfile(true) }
-        divider()
-        val bio = value()
-        val editBio = row(R.drawable.ic_menu_info_details, "个人简介", bio) { editProfile(false) }
-        divider()
-        val accountList = column().apply { visibility = View.GONE; setBackgroundColor(white) }
-        val accountValue = value(ui("展开"))
-        var shownAccounts: List<AccountInfo>? = null
-        fun showAccounts() {
-            accountList.removeAllViews()
-            accountList.addView(accountMenu(account, shownAccounts.orEmpty()), fill, wrap)
-        }
-        row(R.drawable.ic_menu_myplaces, "切换或添加账号", accountValue) {
-            if (accountList.visibility == View.VISIBLE) {
-                accountList.visibility = View.GONE
-                accountValue.text = ui("展开")
-            } else {
-                showAccounts()
-                accountList.visibility = View.VISIBLE
-                accountValue.text = ui("收起")
+        val settings = AccountSettings(this, client, account) { dialog = it }
+        val path = androidx.compose.runtime.mutableStateOf(memory.settingsTitle)
+        val folders = androidx.compose.runtime.mutableStateOf(client.state.value.orderedFolders())
+        fun navigate(target: String?) {
+            memory.settingsTitle = target
+            path.value = target
+            closeSettings = if (target == null) null else ({ navigate(target.substringBeforeLast('/', "").ifEmpty { null }) })
+            navigationView?.visibility = if (target == null) View.VISIBLE else View.GONE
+            applyBottomInset()
+            when (target?.substringAfterLast('/')) {
+                "设备" -> client.devices()
+                "数据与存储" -> dataStorageViewModel.refreshCache()
             }
         }
-        body.addView(accountList, fill, wrap)
-
-        val accountSettings = AccountSettings(this, client, account) { dialog = it }
-        section("设置")
-        val sections = mutableMapOf<String, () -> Unit>()
-        val noUpdate: (Screen) -> Unit = {}
-        var renderPage = noUpdate
-        fun category(icon: Int, title: String, onOpen: () -> Unit = {}, build: () -> (Screen) -> Unit) {
-            val page by lazy(LazyThreadSafetyMode.NONE) {
-                val group = column().apply { pad(12, 12) }
-                detailPage = group
-                container = group
-                val bind = build()
-                detailPage = null
-                container = body
-                viewport(group) to bind
-            }
-            sections[title] = {
-                val (group, bind) = page
-                val previous = stack.getChildAt(stack.childCount - 1)
-                val previousPath = memory.settingsTitle.takeUnless { previous === home }
-                val previousClose = closeSettings
-                val previousRender = renderPage
-                renderPage = bind
-                bind(client.state.value)
-                memory.settingsTitle = if (previousPath == null) title else "$previousPath/$title"
-                showTitle(title)
-                previous.visibility = View.INVISIBLE
-                stack.addView(group, fill, fill)
-                group.scrollTo(0, 0)
-                reveal(group, 1)
-                closeSettings = {
-                    closeSettings = previousClose
-                    memory.settingsTitle = previousPath
-                    showTitle(previousPath?.substringAfterLast('/'))
-                    renderPage = previousRender
-                    renderPage(client.state.value)
-                    group.animate().cancel()
-                    stack.removeView(group)
-                    reveal(previous, -1)
-                }
-                onOpen()
-            }
-            if (sections.size > 1) divider()
-            val detail = if (title == "语言") value(if (english) "English" else "简体中文") else null
-            row(icon, title, detail) { sections.getValue(title).invoke() }
-        }
-        fun composeCategory(icon: Int, title: String, onOpen: () -> Unit = {}, content: @Composable () -> Unit) {
-            val page by lazy(LazyThreadSafetyMode.NONE) {
-                ComposeView(this@MainActivity).apply {
-                    setContent {
-                        NeroTheme(darkTheme = dark, palette = appearance.getInt("palette", 0)) {
-                            content()
-                        }
-                    }
-                }
-            }
-            sections[title] = {
-                val previous = stack.getChildAt(stack.childCount - 1)
-                val previousPath = memory.settingsTitle.takeUnless { previous === home }
-                val previousClose = closeSettings
-                val previousRender = renderPage
-                renderPage = noUpdate
-                memory.settingsTitle = if (previousPath == null) title else "$previousPath/$title"
-                showTitle(title)
-                previous.visibility = View.INVISIBLE
-                stack.addView(page, fill, fill)
-                reveal(page, 1)
-                closeSettings = {
-                    closeSettings = previousClose
-                    memory.settingsTitle = previousPath
-                    showTitle(previousPath?.substringAfterLast('/'))
-                    renderPage = previousRender
-                    renderPage(client.state.value)
-                    page.animate().cancel()
-                    stack.removeView(page)
-                    reveal(previous, -1)
-                }
-                onOpen()
-            }
-            if (sections.size > 1) divider()
-            row(icon, title) { sections.getValue(title).invoke() }
-        }
-        fun toggle(icon: Int, title: String): MaterialSwitch {
-            val control = MaterialSwitch(this).apply {
-                isClickable = false
-                isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            val item = row(icon, title, control) { control.toggle() }
-            item.accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Switch::class.java.name
-                    info.isCheckable = true
-                    info.isChecked = control.isChecked
-                }
-            }
-            return control
-        }
-        fun localToggle(icon: Int, title: String, key: String) {
-            toggle(icon, title).apply {
-                isChecked = appearance.getBoolean(key, true)
-                setOnCheckedChangeListener { _, checked -> appearance.edit().putBoolean(key, checked).apply() }
-            }
-        }
-        composeCategory(R.drawable.ic_dialog_email, "聊天") {
-            ChatSettingsRoute(chatSettingsViewModel) { recreate() }
-        }
-        category(R.drawable.ic_lock_lock, "隐私与安全") {
-            section("安全", "Security")
-            row(R.drawable.ic_lock_lock, "两步验证状态") { accountSettings.security() }
-            divider()
-            row(R.drawable.ic_menu_manage, "设备") { sections.getValue("设备").invoke() }
-            section("隐私", "Privacy")
-            accountSettings.privacyLabels.forEachIndexed { index, title ->
-                if (index > 0) divider()
-                row(R.drawable.ic_lock_lock, title) { accountSettings.privacy(title) }
-            }
-            section("自动删除账号", "Delete my account")
-            row(R.drawable.ic_menu_recent_history, "离线多久后自动删除账号") { accountSettings.accountTtl() }
-            noUpdate
-        }
-        category(R.drawable.ic_dialog_info, "通知") {
-            section("聊天通知", "Notifications for chats")
-            row(R.drawable.ic_menu_manage, "私聊、群组和频道") { accountSettings.notifications() }
-            section("应用内通知", "In-app notifications")
-            localToggle(R.drawable.ic_dialog_info, "前台新消息提醒", "reminders")
-            noUpdate
-        }
-        composeCategory(R.drawable.ic_menu_save, "数据与存储", onOpen = { dataStorageViewModel.refreshCache() }) {
-            DataStorageRoute(dataStorageViewModel) {
-                dialog = proxySettings(client, account)
-            }
-        }
-        category(R.drawable.ic_lock_idle_low_battery, "省电") {
-            val power = toggle(R.drawable.ic_lock_idle_low_battery, "省电")
-            power.isChecked = appearance.getBoolean("power", false)
-            power.setOnCheckedChangeListener { _, enabled ->
-                appearance.edit().putBoolean("power", enabled).apply()
-                (application as NeroApp).notices.powerSaving = enabled
-            }
-            noUpdate
-        }
-        category(R.drawable.ic_menu_agenda, "聊天文件夹") {
-            section("聊天文件夹")
-            row(R.drawable.ic_menu_add, "新建文件夹") { accountSettings.folder(null) }
-            val folderRows = column()
-            container.addView(folderRows, fill, wrap)
-            var shownFolders = emptyList<ChatFolder>()
-            var source: List<ChatFolder>? = null
-            var order: String? = null
-            fun bind(s: Screen) {
-                val stored = accountPrefs.getString("folderOrder-$account", null)
-                if (source == s.folders && order == stored) return
-                source = s.folders
-                order = stored
-                val ordered = s.folders.inLocalOrder(stored)
-                if (shownFolders == ordered) return
-                shownFolders = ordered
-                folderRows.removeAllViews()
-                container = folderRows
-                for (folder in ordered) {
-                    divider()
-                    val move = value(ui("移动")).apply {
-                        minimumHeight = dp(48); minimumWidth = dp(56); gravity = Gravity.CENTER
-                        setOnClickListener { moveFolder(folder) }
-                    }
-                    row(R.drawable.ic_menu_agenda, "", move) {
-                        if (folder.id == 0) moveFolder(folder) else accountSettings.folder(folder)
-                    }.apply {
-                        (getChildAt(0) as TextView).text = if (folder.id == 0) ui("全部") else folder.title
-                        setOnLongClickListener { moveFolder(folder); true }
-                    }
-                }
-                container = body
-            }
-            ::bind
-        }
-        category(R.drawable.ic_menu_manage, "设备", onOpen = { client.devices() }) {
-            section("登录设备", "Active sessions")
-            val deviceValue = value()
-            val devices = column()
-            val deviceStatus = label("", 14, muted).apply { pad(16, 8) }
-            deviceStatus.setBackgroundColor(white)
-            val deviceContent = column().apply {
-                addView(deviceStatus, fill, wrap)
-                addView(devices, fill, wrap)
-            }
-            val refresh = row(R.drawable.ic_popup_sync, "刷新", deviceValue) { client.devices() }
-            deviceContent.setBackgroundColor(white)
-            container.addView(deviceContent, fill, wrap)
-            var displayed: List<Device>? = null
-            val exits = mutableListOf<View>()
-            var loading: Boolean? = null
-            var error: String? = null
-            fun bind(s: Screen) {
-                if (loading == s.loadingDevices && displayed == s.devices && error == s.error) return
-                loading = s.loadingDevices
-                error = s.error
-                refresh.available(!s.loadingDevices)
-                deviceValue.text = when {
-                    s.loadingDevices -> ui("正在处理…")
-                    s.devices == null -> ui("查看")
-                    else -> ui("%d 台").format(s.devices.size)
-                }
-                deviceStatus.text = when {
-                    s.loadingDevices -> ui("正在处理…")
-                    !s.error.isNullOrBlank() -> s.error
-                    s.devices.isNullOrEmpty() -> ui("暂无设备信息")
-                    else -> ""
-                }
-                deviceStatus.visibility = if (deviceStatus.text.isEmpty()) View.GONE else View.VISIBLE
-                if (displayed != s.devices) {
-                    displayed = s.devices
-                    devices.removeAllViews()
-                    exits.clear()
-                    for (device in s.devices.orEmpty()) {
-                        val model = device.name.ifBlank { ui("未知设备") }
-                        val date = DateFormat.format("yyyy-MM-dd HH:mm", device.active * 1000L)
-                        val details = LinearLayout(this).apply {
-                            gravity = Gravity.CENTER_VERTICAL
-                            pad(16, 9)
-                            setBackgroundColor(white)
-                            addView(column().apply {
-                                addView(label(model, 15, ink, true))
-                                val app = listOf(device.app, device.version).filter { it.isNotBlank() }.joinToString(" ")
-                                if (app.isNotBlank()) addView(label(app, 13, muted))
-                                val system = listOf(device.platform, device.system).filter { it.isNotBlank() }.joinToString(" · ")
-                                if (system.isNotBlank()) addView(label(system, 13, muted))
-                                val network = listOf(device.ip, device.location).filter { it.isNotBlank() }.joinToString(" · ")
-                                if (network.isNotBlank()) addView(label(network, 12, muted))
-                                if (device.active > 0) addView(label(if (english) "Last active · $date" else "最近活跃 · $date", 12, muted))
-                            }, flex())
-                        }
-                        if (device.current) details.addView(label(if (english) "This device" else "当前设备", 13, blue, true))
-                        else {
-                            val exit = action(ui("注销")) {
-                                confirm(ui("退出 %s？").format(model), ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
-                            }.apply {
-                                contentDescription = ui("退出此设备") + " " + model
-                                textSize = 13f; pad(10, 0); insetTop = dp(8); insetBottom = dp(8)
-                                setTextColor(danger)
-                            }
-                            exits.add(exit)
-                            details.addView(exit, wrap, dp(48))
-                        }
-                        if (devices.childCount > 0) devices.addView(View(this).apply { setBackgroundColor(if (dark) 0x12ffffff else 0x0a000000) }, fill, 1)
-                        devices.addView(details, fill, wrap)
-                    }
-                }
-                exits.forEach { it.available(!s.loadingDevices) }
-            }
-            ::bind
-        }
-        category(R.drawable.ic_menu_sort_alphabetically, "语言") {
-            section("应用语言", "App language")
-            val selected = appearance.getInt("language", 0)
-            listOf("简体中文", "English", ui("跟随系统")).forEachIndexed { index, language ->
-                if (index > 0) divider()
-                val check = RadioButton(this).apply {
-                    isChecked = index == selected
-                    isClickable = false
-                    isFocusable = false
-                }
-                row(R.drawable.ic_menu_sort_alphabetically, "", check) {
-                    if (selected != index) {
-                        appearance.edit().putInt("language", index).apply()
-                        recreate()
-                    }
-                }.apply { (getChildAt(0) as TextView).text = language }
-            }
-            noUpdate
-        }
-        container = body
-        section("账号")
-        row(R.drawable.ic_lock_power_off, "注销", destructive = true) {
-            confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
-        }
-        body.addView(Space(this), fill, dp(16))
-        var lastProfile: Person? = null
-        var lastEditable: Boolean? = null
-        var lastBio = false
-        var picking = false
-        renderPage = home@{ s ->
-            val me = s.profile
-            val editable = me != null && !s.searching && !s.savingProfile
-            if (lastProfile == me && lastEditable == editable && lastBio == s.bioLoaded && picking == (pick != null)) return@home
-            lastProfile = me
-            lastEditable = editable
-            lastBio = s.bioLoaded
-            picking = pick != null
-            val accounts = accountPrefs.accounts().map { info ->
-                if (info.slot == account && me != null) info.copy(name = me.name) else info
-            }
-            val current = accounts.firstOrNull { it.slot == account }
-            val title = me?.name?.ifBlank { ui("未设置姓名") } ?: current?.title
-            if (accounts != shownAccounts) {
-                shownAccounts = accounts
-                if (accountList.visibility == View.VISIBLE) showAccounts()
-            }
-            avatar.bind(me?.id ?: 0L, title ?: "…", me?.avatar)
-            name.text = title ?: ui("正在获取个人资料…")
-            identity.text = listOfNotNull(current?.phone, me?.handle()).filter { it.isNotBlank() }
-                .joinToString("  ·  ").ifBlank { if (me == null) "" else ui("未设置用户名") }
-            displayName.text = title.orEmpty()
-            bio.text = me?.bio?.ifBlank { ui("暂无简介") }
-            username.text = me?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ui("未设置")
-            changePhoto.available(editable && pick == null)
-            editUsername.available(editable)
-            rename.available(editable)
-            editBio.available(editable && s.bioLoaded)
-        }
-        update = { renderPage(it) }
-        val path = memory.settingsTitle?.split('/')
-        memory.settingsTitle = null
-        path?.forEach { sections[it]?.invoke() }
-        if (path != null) stack.post { if (stack.parent === root) showTitle(memory.settingsTitle?.substringAfterLast('/')) }
+        navigate(path.value)
+        update = { folders.value = it.orderedFolders() }
+        root.addView(composed {
+            SettingsScreen(client, pictures, path.value?.substringAfterLast('/'), appearance,
+                accountPrefs.accounts(), folders.value, settings, ::goBack,
+                open = { title -> navigate(path.value?.let { "$it/$title" } ?: title) },
+                photo = { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }, username = ::username,
+                edit = ::editProfile, switch = ::switch, logout = {
+                    confirm(ui("注销登录？"), ui("将退出当前账号并清除本机未发送的草稿。"), ui("注销")) { client.logout() }
+                }, move = ::moveFolder, terminate = { device ->
+                    confirm(ui("退出 %s？").format(device.name.ifBlank { ui("未知设备") }),
+                        ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
+                }, power = { (application as NeroApp).notices.powerSaving = it }, recreate = ::recreate,
+                chat = { ChatSettingsRoute(chatSettingsViewModel) { recreate() } },
+                storage = { DataStorageRoute(dataStorageViewModel) { dialog = proxySettings(client, account) } })
+        }, weight())
     }
 
 
@@ -1380,32 +561,7 @@ class MainActivity : ComponentActivity() {
             }.setNegativeButton(ui("取消"), null).show()
     }
 
-    private fun searchBar(query: String) {
-        val header = toolbar()
-        val (box, field) = searchBox("搜索本地和公开聊天", query)
-        field.setOnEditorActionListener { _, code, _ ->
-            if (code == EditorInfo.IME_ACTION_SEARCH) { hideKeyboard(); true } else false
-        }
-        field.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable) {
-                searchJob?.cancel()
-                val term = s.toString()
-                if (term.isBlank()) client.search("") else searchJob = CoroutineScope(Dispatchers.Default).launch {
-                    kotlinx.coroutines.delay(300)
-                    client.search(term)
-                }
-            }
-        })
-        header.addView(box, flex().apply { leftMargin = dp(6); rightMargin = dp(6) })
-        field.requestFocus()
-        if (query.isEmpty()) field.post {
-            if (field.isAttachedToWindow && field.hasFocus()) {
-                getSystemService(InputMethodManager::class.java)?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
-            }
-        }
-    }
+
 
     private fun Chat.prefix() = (if (pinned) "[置顶] " else "") + when (kind) {
         ChatKind.PRIVATE -> ""
@@ -1416,57 +572,12 @@ class MainActivity : ComponentActivity() {
 
     private fun Chat.displayTitle() = prefix() + title.ifBlank { ui("未命名会话") }
 
-    private fun ListView.nearEdge(history: Boolean, scroll: (Int, Int, Int) -> Unit = { _, _, _ -> },
-                                  onState: (Int) -> Unit = {}, request: () -> Unit) {
-        setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(view: AbsListView, state: Int) = onState(state)
-            override fun onScroll(view: AbsListView, first: Int, count: Int, total: Int) {
-                if (!view.isAttachedToWindow || count == 0 || total == 0) return
-                scroll(first, count, total)
-                if (if (history) first <= 4 else first + count >= total - 5) request()
-            }
-        })
-    }
+
 
     private fun chats(query: String? = null) {
-        val search = query != null
-        var heading: TextSwitcher? = null
-        var shownConnection: Connection? = null
-        if (query != null) searchBar(query) else {
-            val header = toolbar(false)
-            heading = TextSwitcher(this).apply {
-                setFactory { label("", 20, headerInk, true).line().apply { pad(16, 0) } }
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                fun roll(from: Float, to: Float, entering: Boolean) = android.view.animation.AnimationSet(true).apply {
-                    addAnimation(android.view.animation.TranslateAnimation(0f, 0f, from, to))
-                    addAnimation(android.view.animation.AlphaAnimation(if (entering) 0f else 1f, if (entering) 1f else 0f))
-                    duration = 245L
-                    interpolator = easing
-                }
-                inAnimation = roll(dp(12).toFloat(), 0f, true)
-                outAnimation = roll(0f, -dp(12).toFloat(), false)
-            }
-            header.addView(heading, flex())
-            header.addView(tool(R.drawable.ic_menu_search, ui("搜索")) { client.showPanel(Panel.SEARCH) })
-        }
-        var mutedScopes = emptySet<ChatKind>()
-        var previews = false
-        val rows = Rows<Chat>({ it.id }) { chat, recycled ->
-            val row = recycled as? ChatRow ?: ChatRow()
-            val detail = if (previews) chat.preview.ifBlank { ui("暂无消息") } else ""
-            row.bind(chat.id, chat.title.ifBlank { ui("未命名会话") }, detail, chat.unread, chat, muted = chat.isMuted(mutedScopes))
-            row
-        }
-        val list = listView()
-        val slideDuration = 190L
-        val slideCurve = android.view.animation.DecelerateInterpolator()
-        var outgoing: ListView? = null
-        fun clearOutgoing() {
-            val old = outgoing ?: return
-            outgoing = null
-            old.animate().cancel()
-            (old.parent as? ViewGroup)?.removeView(old)
-        }
+        var folders = emptyList<ChatFolder>()
+        var folder = -1
+        var scrollTop: () -> Unit = {}
         val tabs = object : LinearLayout(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = blue }
             private val line = android.graphics.RectF()
@@ -1486,8 +597,8 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!animate || line.isEmpty) drawAt(1f)
                 else slide = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = slideDuration
-                    interpolator = slideCurve
+                    duration = 190L
+                    interpolator = android.view.animation.DecelerateInterpolator()
                     addUpdateListener { drawAt(it.animatedFraction) }
                     start()
                 }
@@ -1509,7 +620,7 @@ class MainActivity : ComponentActivity() {
             visibility = View.GONE
             addView(tabs)
         }
-        var folders = emptyList<ChatFolder>()
+
         fun enableDrag(tab: View, from: Int) {
             var pointer = 0f
             var start = 0f
@@ -1600,198 +711,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        var folder = -1
-        var composeButton: View? = null
-        var priorFirst = 0
-        var composeHidden = false
-        if (!search) {
-            root.addView(strip, fill, wrap)
-            list.nearEdge(false, { first, _, _ ->
-                if (first != priorFirst) {
-                    val hide = first > priorFirst
-                    if (hide != composeHidden) {
-                        composeHidden = hide
-                        composeButton?.animate()?.translationY(if (hide) dp(82).toFloat() else 0f)
-                            ?.setInterpolator(easing)?.setDuration(if (motionEnabled()) 185L else 0L)?.start()
-                    }
-                    priorFirst = first
-                }
-            }) {
-                val state = client.state.value
-                if (state.folder == folder && state.hasMoreChats && !state.busy && state.error == null) client.loadChats()
-            }
-        }
-        list.adapter = rows
-        list.setOnItemClickListener { _, _, position, _ ->
-            rows.items.getOrNull(position)?.let { chat ->
-                if (search) hideKeyboard() else rows.items.getOrNull(list.firstVisiblePosition)?.let {
-                    memory.listAnchor = it.id to ((list.getChildAt(0)?.top ?: 0) - list.paddingTop)
-                }
-                client.open(chat)
-            }
-        }
-        list.setOnItemLongClickListener { _, _, position, _ ->
-            val chat = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
-            val current = client.state.value.chats.firstOrNull { it.id == chat.id } ?: chat
-            val items = mutableListOf<String>()
-            val actions = mutableListOf<() -> Unit>()
-            if (current.unread > 0 || current.markedUnread) {
-                items.add(ui("标记为已读"))
-                actions.add { client.markChatRead(current) }
-            } else {
-                items.add(ui("标记为未读"))
-                actions.add { client.markChatUnread(current) }
-            }
-            val muted = current.isMuted(client.state.value.mutedScopes)
-            items.add(ui(if (muted) "取消静音" else "静音"))
-            actions.add { client.muteChat(current, !muted) }
-            items.add(ui(if (current.pinned) "取消置顶" else "置顶"))
-            actions.add { client.pin(current.id, !current.pinned) }
-            actionSheet(current.title.ifBlank { ui("未命名会话") }, items) { actions[it]() }
-            true
-        }
-        val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
-        val sponsoredBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            visibility = View.GONE
-        }
-        if (search) {
-            root.addView(sponsoredBox, fill, wrap)
-            root.addView(empty, fill, wrap)
-            root.addView(list, weight())
-        } else {
-            val layer = object : FrameLayout(this) {
-                private var x0 = 0f
-                private var y0 = 0f
-                private var dragging = false
-                private var tracking = false
-                private var motion = false
-                private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
-                override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
-                    when (e.actionMasked) {
-                        android.view.MotionEvent.ACTION_DOWN -> {
-                            x0 = e.x; y0 = e.y
-                            tracking = folders.size > 1
-                            motion = motionEnabled()
-                            dragging = false
-                        }
-                        android.view.MotionEvent.ACTION_POINTER_DOWN -> tracking = false
-                        android.view.MotionEvent.ACTION_MOVE -> if (tracking) {
-                            val dx = kotlin.math.abs(e.x - x0)
-                            val dy = kotlin.math.abs(e.y - y0)
-                            if (dy > slop && dy >= dx) tracking = false
-                            if (dx > slop * 1.5f && dx > dy * 1.6f) {
-                                dragging = true
-                                clearOutgoing()
-                                empty.animate().cancel()
-                                list.animate().cancel()
-                                return true
-                            }
-                        }
-                    }
-                    return false
-                }
-                override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
-                    if (!dragging) return super.onTouchEvent(e)
-                    val dx = e.x - x0
-                    val index = folders.indexOfFirst { it.id == folder }
-                    val next = folders.getOrNull(index + if (dx < 0) 1 else -1)
-                    when (e.actionMasked) {
-                        android.view.MotionEvent.ACTION_MOVE -> if (motion) {
-                            list.translationX = if (index < 0 || next == null) 0f else dx
-                            empty.translationX = list.translationX
-                        }
-                        android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL,
-                        android.view.MotionEvent.ACTION_POINTER_DOWN -> {
-                            dragging = false
-                            if (e.actionMasked == android.view.MotionEvent.ACTION_UP && index >= 0 && next != null &&
-                                kotlin.math.abs(dx) >= minOf(dp(72).toFloat(), width * 0.17f)) {
-                                client.selectFolder(next.id)
-                            } else {
-                                for (view in listOf(list, empty)) view.animate().translationX(0f)
-                                    .setInterpolator(slideCurve).setDuration(if (motion) 120L else 0L).start()
-                            }
-                        }
-                    }
-                    return true
-                }
-            }
-            layer.addView(list, fill, fill)
-            layer.addView(empty, fill, wrap)
-            list.setPadding(0, 0, 0, dp(76))
-            val compose = tool(R.drawable.ic_menu_edit, ui("发起聊天")) { client.showPanel(Panel.CONTACTS) }
-            composeButton = compose
-            compose.background = round(blue, 28)
-            compose.setColorFilter(white)
-            compose.elevation = dp(4).toFloat()
-            layer.addView(compose, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END or Gravity.BOTTOM).apply {
-                marginEnd = dp(16); bottomMargin = dp(16)
-            })
-            root.addView(layer, weight())
-        }
+        val orderedState = androidx.compose.runtime.mutableStateOf(emptyList<ChatFolder>())
         update = { s ->
-            val data = if (search) s.results else s.chats
-            var folderChanged = false
-            empty.visibility = if (data.isEmpty() || (search && s.searching)) View.VISIBLE else View.GONE
-            empty.text = when {
-                search && s.query.isBlank() -> ui("输入名称或用户名，搜索本地和公开聊天")
-                search && s.searching -> ui("正在搜索…")
-                search -> ui("没有找到相关聊天")
-                s.busy -> ui("正在获取会话…")
-                else -> ui("暂无消息，点右下角开始聊天")
-            }
-            if (!search) {
-                if (shownConnection != s.connection) {
-                    val title = s.connection.title?.let { ui(it) } ?: applicationInfo.loadLabel(packageManager)
-                    heading?.let { switcher ->
-                        if (shownConnection != null && motionEnabled() && switcher.isShown) switcher.setText(title)
-                        else {
-                            for (i in 0 until switcher.childCount) switcher.getChildAt(i).clearAnimation()
-                            switcher.setCurrentText(title)
-                        }
-                    }
-                    shownConnection = s.connection
-                }
+            if (query == null) {
                 val switched = folder != s.folder
                 val animateSwitch = switched && folder != -1 && motionEnabled()
-                if (switched && folder != -1) {
-                    folderChanged = true
-                    memory.listAnchor = null
-                    val forward = folders.indexOfFirst { it.id == s.folder } > folders.indexOfFirst { it.id == folder }
-                    list.animate().cancel()
-                    empty.animate().cancel()
-                    clearOutgoing()
-                    if (animateSwitch && list.width > 0) {
-                        // Keep both pages one viewport apart, continuing from the finger position.
-                        val width = list.width.toFloat()
-                        val direction = if (forward) 1f else -1f
-                        val offset = (list.translationX * direction).coerceIn(-width, 0f) * direction
-                        val duration = (slideDuration * (1f - kotlin.math.abs(offset) / width)).toLong()
-                        if (list.childCount > 0 && duration > 0) {
-                            val old = listView().apply {
-                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                                isVerticalScrollBarEnabled = false
-                                setPadding(0, 0, 0, list.paddingBottom)
-                                adapter = Rows(rows.id, rows.bind).apply { replace(rows.items) }
-                                setSelectionFromTop(list.firstVisiblePosition, list.getChildAt(0).top)
-                                translationX = offset
-                            }
-                            outgoing = old
-                            (list.parent as ViewGroup).addView(old, 0, FrameLayout.LayoutParams(fill, fill))
-                            old.animate().translationX(-direction * width).setInterpolator(slideCurve)
-                                .setDuration(duration).withEndAction { if (outgoing === old) clearOutgoing() }.start()
-                        }
-                        for (view in listOf(list, empty)) {
-                            view.translationX = direction * width + offset
-                            view.animate().translationX(0f).setInterpolator(slideCurve).setDuration(duration).start()
-                        }
-                    } else {
-                        list.translationX = 0f
-                        empty.translationX = 0f
-                    }
-                    list.setSelection(0)
-                }
                 val ordered = s.orderedFolders()
                 if (switched || folders != ordered) {
                     folder = s.folder
@@ -1805,7 +729,7 @@ class MainActivity : ComponentActivity() {
                                 pad(16, 0)
                                 gravity = Gravity.CENTER
                                 setSingleLine()
-                                setOnClickListener { if (item.id == folder) list.setSelection(0) else client.selectFolder(item.id) }
+                                setOnClickListener { if (item.id == folder) scrollTop() else client.selectFolder(item.id) }
                                 enableDrag(this, index)
                             }
                             tabs.addView(tab, wrap, dp(46))
@@ -1825,57 +749,39 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
-            if (search) {
-                val ads = s.sponsoredChats
-                sponsoredBox.visibility = if (ads.isEmpty()) View.GONE else View.VISIBLE
-                sponsoredBox.removeAllViews()
-                for (ad in ads) {
-                    val adRow = label("", 14, ink).line().apply {
-                        background = round(sky, 10)
-                        pad(12, 9)
-                        text = ui("赞助") + " · " + (ad.chat?.title ?: ui("赞助聊天")) +
-                            listOf(ad.sponsorInfo, ad.additionalInfo).filter { it.isNotBlank() }
-                                .joinToString(" · ") { " · $it" }
-                        setOnLongClickListener {
-                            reportAdFlow(1, 0, 0, ad.uniqueId)
-                            true
-                        }
-                        setOnClickListener { client.openSponsoredChat(ad.uniqueId, ad.chatId) }
-                    }
-                    sponsoredBox.addView(adRow, LinearLayout.LayoutParams(fill, wrap).apply { bottomMargin = dp(4) })
-                }
-            }
-            if (rows.items != data || previews != s.previews || mutedScopes != s.mutedScopes) {
-                val position = list.firstVisiblePosition
-                val top = list.getChildAt(0)?.top
-                val visibleId = if (!search && !folderChanged && list.childCount > 0 && position > 0)
-                    rows.items.getOrNull(position)?.id else null
-                mutedScopes = s.mutedScopes
-                previews = s.previews
-                rows.replace(data, refresh = true)
-                if (!search && data.isNotEmpty()) {
-                    val saved = memory.listAnchor
-                    if (saved != null) {
-                        val index = data.indexOfFirst { it.id == saved.first }
-                        if (index >= 0) list.setSelectionFromTop(index, saved.second)
-                        memory.listAnchor = null
-                    } else if (visibleId != null && top != null) {
-                        val index = data.indexOfFirst { it.id == visibleId }
-                        if (index >= 0) list.setSelectionFromTop(index, top)
-                    }
-                }
+                orderedState.value = folders
             }
         }
+        root.addView(composed {
+            ChatListScreen(client, pictures, memory, query, compact, orderedState.value, strip,
+                { scrollTop = it }, ::chatActions, { reportAdFlow(1, 0, 0, it) })
+        }, weight())
     }
 
-    private val avatarColors = intArrayOf(0xffc65754.toInt(), 0xffbf762f.toInt(), 0xff8768ca.toInt(),
-        0xff43966d.toInt(), 0xff31939e.toInt(), 0xff4789c4.toInt(), 0xffc35589.toInt())
+    private fun chatActions(chat: Chat) {
+        val current = client.state.value.chats.firstOrNull { it.id == chat.id } ?: chat
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        if (current.unread > 0 || current.markedUnread) {
+            items.add(ui("标记为已读"))
+            actions.add { client.markChatRead(current) }
+        } else {
+            items.add(ui("标记为未读"))
+            actions.add { client.markChatUnread(current) }
+        }
+        val muted = current.isMuted(client.state.value.mutedScopes)
+        items.add(ui(if (muted) "取消静音" else "静音"))
+        actions.add { client.muteChat(current, !muted) }
+        items.add(ui(if (current.pinned) "取消置顶" else "置顶"))
+        actions.add { client.pin(current.id, !current.pinned) }
+        actionSheet(current.title.ifBlank { ui("未命名会话") }, items) { actions[it]() }
+    }
+
+
     private val pictures get() = repository.pictures
-    private var closeImage: (() -> Unit)? = null
-    private fun viewImage(file: Int, title: String, preview: ImageView, avatar: Boolean = false) {
-        if (file <= 0 || isFinishing || isDestroyed || !preview.isAttachedToWindow || closeImage != null) return
-        val thumb = (preview.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+    private var closeImage: (() -> Unit)? by androidx.compose.runtime.mutableStateOf(null)
+    private fun viewImage(file: Int, title: String) {
+        if (file <= 0 || isFinishing || isDestroyed || closeImage != null) return
         val image = pictures.Picture(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = title
@@ -1913,121 +819,16 @@ class MainActivity : ComponentActivity() {
             layer.scaleX = 0.96f; layer.scaleY = 0.96f
             layer.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(easing).start()
         }
-        image.bind(file, if (avatar) AVATAR_EDGE else 2048, thumb) {
+        image.bind(file, AVATAR_EDGE, null) {
             if (layer.parent === pages) {
-                if (thumb == null) close()
+                close()
                 Toast.makeText(this, ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private inner class Avatar(size: Int, private val allowPreview: Boolean = false) : FrameLayout(this@MainActivity) {
-        private val initial = label("", size, Color.WHITE, true).apply { gravity = Gravity.CENTER }
-        private val photo = pictures.Picture(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        init {
-            clipToOutline = true
-            addView(initial, fill, fill)
-            addView(photo, fill, fill)
-        }
-        fun bind(id: Long, name: String, portrait: Portrait?) {
-            if (tag != id) {
-                tag = id
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()])
-                }
-            }
-            val value = name.ifBlank { "?" }
-            initial.text = value.substring(0, value.offsetByCodePoints(0, 1))
-            photo.bind(portrait?.small ?: 0, 256)
-            contentDescription = "$value 的头像"
-            // List avatars leave all taps and long presses to the parent row.
-            if (!allowPreview) return
-            if (portrait == null) {
-                setOnClickListener(null)
-                isClickable = false
-            } else setOnClickListener { viewImage(portrait.big, value, photo, avatar = true) }
-        }
-    }
-    private inner class ChatRow : LinearLayout(this@MainActivity) {
-        private val avatar = Avatar(20)
-        private val title = label("", 17, ink, true).line()
-        private val preview = label("", 15, subtle).line()
-        private val date = label("", 12, subtle).line()
-        private val badgeBackground = GradientDrawable().apply { cornerRadius = dp(32).toFloat() }
-        private var badgeColor = Int.MIN_VALUE
-        private var badgeSize = -1
-        private val badge = label("", 13, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            setSingleLine()
-            background = badgeBackground
-        }
-        private val pin = ImageView(this@MainActivity).apply {
-            setImageResource(R.drawable.ic_chat_pin)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setColorFilter(subtle)
-            contentDescription = ui("已置顶")
-        }
-        init {
-            gravity = Gravity.CENTER_VERTICAL
-            pad(12, if (compact) 6 else 9)
-            descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-            val side = dp(if (compact) 44 else 54)
-            addView(avatar, side, side)
-            addView(column().apply {
-                pad(12, 0)
-                addView(title)
-                addView(preview.apply { setPadding(0, dp(4), 0, 0) })
-            }, flex())
-            addView(column().apply {
-                gravity = Gravity.END
-                addView(date)
-                addView(badge, LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = dp(5) })
-                addView(pin, LinearLayout.LayoutParams(dp(16), dp(16)).apply { topMargin = dp(5) })
-            })
-        }
-        fun bind(id: Long, titleText: String, detail: String, unread: Int, chat: Chat? = null, portrait: Portrait? = chat?.avatar, muted: Boolean = false) {
-            avatar.bind(id, titleText, portrait)
-            title.setTextIfChanged(if (chat?.kind == ChatKind.SECRET) "🔒 $titleText" else titleText)
-            val kind = when (chat?.kind) { ChatKind.GROUP -> "群组"; ChatKind.CHANNEL -> "频道"; else -> "" }
-            val previewText = listOf(kind, detail).filter { it.isNotBlank() }.joinToString(" · ")
-            preview.setTextIfChanged(previewText)
-            preview.visibility = if (previewText.isEmpty()) View.GONE else View.VISIBLE
-            val time = (chat?.lastDate ?: 0) * 1000L
-            val dateText = if (time == 0L) "" else DateFormat.format(if (android.text.format.DateUtils.isToday(time)) "HH:mm" else "MM/dd", time).toString()
-            date.setTextIfChanged(dateText)
-            date.visibility = if (time == 0L) View.GONE else View.VISIBLE
-            val showCount = unread > 0
-            val showBadge = showCount || chat?.markedUnread == true
-            title.setTypeface(Typeface.DEFAULT, if (showBadge) Typeface.BOLD else Typeface.NORMAL)
-            date.setTextColor(if (showBadge && !muted) blue else subtle)
-            pin.visibility = if (!showBadge && chat?.pinned == true) View.VISIBLE else View.GONE
-            badge.visibility = if (showBadge) View.VISIBLE else View.GONE
-            if (showBadge) {
-                badge.setTextIfChanged(unreadLabel(unread))
-                val description = if (showCount) ui("%d 条未读消息").format(unread) else ui("标记为未读")
-                if (badge.contentDescription?.toString() != description) badge.contentDescription = description
-                val size = if (showCount) maxOf(dp(22), badge.lineHeight + dp(4)) else dp(10)
-                if (badgeSize != size) {
-                    badgeSize = size
-                    badge.minWidth = size
-                    badge.height = size
-                }
-                val x = dp(if (unread >= 10) 6 else 0)
-                badge.paddingIfChanged(x, 0, x, 0)
-                val color = if (muted) {
-                    if (dark) 0xff526579.toInt() else 0xff627888.toInt()
-                } else blue
-                if (badge.currentTextColor != if (dark && !muted) white else Color.WHITE)
-                    badge.setTextColor(if (dark && !muted) white else Color.WHITE)
-                if (badgeColor != color) {
-                    badgeColor = color
-                    badgeBackground.setColor(color)
-                }
-            }
-        }
-    }
+
+
 
     private fun cancelPick() {
         pick = null
@@ -2269,8 +1070,8 @@ class MainActivity : ComponentActivity() {
         sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
     }
 
-    private fun emojis(id: Long, field: EditText) {
-        if (!field.isEnabled) return
+    private fun emojis(id: Long, draft: MessageDraft) {
+        if (!canSend(id)) return
         composerSheet { sheet ->
             val columns = (resources.configuration.screenWidthDp / 46).coerceIn(5, 10)
             val symbols = "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😜 🤪 🤗 🤔 🤫 🤭 😎 🥳 😏 😒 😔 🥺 😢 😭 😤 😡 🤯 😱 😴 🤤 😷 🤝 👍 👎 👏 🙌 👋 💪 🙏 🤞 👌 ✌️ ❤️ 🧡 💛 💚 💙 💜 💔 💕 🔥 🎉 🎁 🌹 ✨ ⭐ 🌙 ☀️ 😺 🐶 🐼 🍀 ☕ 🍰 🚀 ✅ 💯"
@@ -2280,11 +1081,7 @@ class MainActivity : ComponentActivity() {
                     strip.addView(label(symbol, 25, ink).apply {
                         gravity = Gravity.CENTER
                         setOnClickListener {
-                            if (page?.chat != id || !field.isEnabled) return@setOnClickListener
-                            val a = field.selectionStart.coerceAtLeast(0)
-                            val b = field.selectionEnd.coerceAtLeast(0)
-                            field.text.replace(minOf(a, b), maxOf(a, b), symbol)
-                            field.setSelection(minOf(a, b) + symbol.length)
+                            if (page?.chat == id && canSend(id)) draft.insert(symbol)
                         }
                     }, LinearLayout.LayoutParams(0, dp(46), 1f))
                 }
@@ -2389,7 +1186,7 @@ class MainActivity : ComponentActivity() {
         val uris = if (clip == null) listOfNotNull(data?.data) else
             (0 until minOf(clip.itemCount, limit + 1)).mapNotNull { clip.getItemAt(it).uri }.distinct()
         fun valid() = pick === target && if (target.chat != 0L) canSend(target.chat) else client.state.value.let {
-            it.account == memory.account && it.panel == Panel.SETTINGS && it.profile != null && it.selected == null
+            it.account == memory.account && it.panel in setOf(Panel.SETTINGS, Panel.PROFILE) && it.profile != null && it.selected == null
         }
         if (resultCode != RESULT_OK || uris.isEmpty() || !valid() || uris.size > limit || uris.any { it.scheme != "content" }) {
             if (uris.size > limit) Toast.makeText(this, ui("选择数量超过限制"), Toast.LENGTH_SHORT).show()
@@ -2469,308 +1266,24 @@ class MainActivity : ComponentActivity() {
         if (closeProfile != null || (tag == null && chat.kind !in setOf(ChatKind.PRIVATE, ChatKind.GROUP, ChatKind.CHANNEL))) return
         hideKeyboard()
         val account = client.state.value.account
-        val sheet = column().apply { setBackgroundColor(white) }
-        fun current() = sheet.parent === pages && client.state.value.let { it.account == account && it.selected?.id == chat.id }
+        val sheet = FrameLayout(this)
         fun close() {
             hideKeyboard()
             pages.removeView(sheet)
             root.visibility = View.VISIBLE
             closeProfile = null
-            refreshProfile = null
         }
         closeProfile = ::close
         root.visibility = View.INVISIBLE
+        val thumbs = appearance.getBoolean("thumbnails", true) && !appearance.getBoolean("power", false)
+        sheet.addView(composed {
+            PeerProfile(client, pictures, account, chat, tag, thumbs, ::close,
+                onJump = { close(); jump(it) },
+                onMedia = { viewMedia(this, client, chat.id, it) },
+                onBot = { close(); openBotApp(chat.id, it.userId, it.menuUrl, it.name.ifBlank { chat.title }) },
+                onMenu = { close(); chatMenu(chat.id, jump) })
+        }, fill, fill)
         pages.addView(sheet, fill, fill)
-        val (searchRow, query) = searchBox("搜索已加载消息", tag.orEmpty())
-        var showSearch: () -> Unit = {}
-        val header = LinearLayout(this).apply {
-            setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
-            addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
-            addView(label(chat.title.ifBlank { ui("未命名会话") }, 18, headerInk, true).line(), flex())
-            addView(tool(R.drawable.ic_menu_search, ui("搜索已加载消息")) { showSearch() })
-        }
-        sheet.addView(header, fill, dp(56))
-        searchRow.visibility = if (tag == null) View.GONE else View.VISIBLE
-        sheet.addView(searchRow, LinearLayout.LayoutParams(fill, dp(44)).apply {
-            marginStart = dp(12); marginEnd = dp(12); topMargin = dp(6); bottomMargin = dp(2)
-        })
-        val list = listView()
-        val summary = column()
-        val tabs = LinearLayout(this)
-        var selected = if (tag == null) SharedTab.MEDIA else SharedTab.ALL
-        val results = Rows<Message>({ it.id }) { m, recycled ->
-            val row = recycled as? LinearLayout ?: LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL; pad(14, 9)
-                addView(pictures.Picture(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }, dp(56), dp(56))
-                addView(column().apply {
-                    pad(10, 0); addView(label("", 15, ink).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                    addView(label("", 13, subtle).line())
-                }, flex())
-            }
-            val preview = row.getChildAt(0) as Pictures.Picture
-            val thumb = m.attachment?.takeIf { !it.spoiler && appearance.getBoolean("thumbnails", true) && !appearance.getBoolean("power", false) }?.previewId ?: 0
-            preview.visibility = if (thumb > 0) View.VISIBLE else View.GONE
-            preview.bind(thumb, 160)
-            val lines = row.getChildAt(1) as LinearLayout
-            (lines.getChildAt(0) as TextView).text = m.bubbleContent().text.ifBlank { m.text }
-            (lines.getChildAt(1) as TextView).text = listOf(m.sender, DateFormat.format("yyyy-MM-dd HH:mm", Date(m.date * 1000L)).toString()).filter { it.isNotBlank() }.joinToString(" · ")
-            row
-        }
-        val noResults = label(ui("没有匹配的消息"), 15, muted).apply { gravity = Gravity.CENTER; pad(12, 18) }
-        val older = action("加载更早的消息") { if (current()) client.loadOlder() }
-        var source: List<Message>? = null
-        fun filter() {
-            val term = query.text.toString().trim()
-            val matches = source.orEmpty().asReversed().filter { selected.accepts(it, term) }
-            results.replace(matches)
-            noResults.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
-            for (i in 0 until tabs.childCount) {
-                val item = tabs.getChildAt(i) as TextView
-                item.isSelected = item.tag == selected
-                item.setTextColor(if (item.isSelected) blue else muted)
-                item.background = if (item.isSelected) android.graphics.drawable.LayerDrawable(arrayOf(round(blue, 2))).apply {
-                    setLayerInset(0, dp(10), dp(41), dp(10), 0)
-                } else null
-            }
-        }
-        var identityTitle: TextView? = null
-        var identityKind: TextView? = null
-        var identityAvatar: Avatar? = null
-        var profileBio: TextView? = null
-        var profileUsername: TextView? = null
-        var botMenuButton: MaterialButton? = null
-        fun showUsername(handle: String) {
-            val view = profileUsername ?: return
-            val clean = handle.trim().removePrefix("@")
-            if (clean.isBlank()) { view.visibility = View.GONE; return }
-            view.tag = clean
-            view.text = "@$clean"
-            view.visibility = View.VISIBLE
-        }
-        if (tag == null) {
-            val isPrivate = chat.kind == ChatKind.PRIVATE
-            val identity = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(toolbarColor); pad(18, 14) }
-            val avatarView = Avatar(28, allowPreview = true).apply { bind(chat.id, chat.title, chat.avatar) }
-            val nameView = label(chat.title, 20, headerInk, true)
-            val usernameView = label("", 14, blue).apply {
-                visibility = View.GONE
-                setOnClickListener { v ->
-                    val handle = v.tag?.toString().orEmpty()
-                    if (handle.isNotBlank()) {
-                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                            ClipData.newPlainText("username", "@$handle"))
-                        Toast.makeText(this@MainActivity, ui("已复制用户名"), Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            profileUsername = usernameView
-            val countLabel = label(ui(when (chat.kind) {
-                ChatKind.CHANNEL -> "频道"
-                ChatKind.GROUP -> "群组"
-                else -> "用户"
-            }), 14, headerHint)
-            identityTitle = nameView
-            identityKind = countLabel
-            identityAvatar = avatarView
-            identity.addView(avatarView, dp(74), dp(74))
-            identity.addView(column().apply {
-                pad(16, 0); addView(nameView); addView(usernameView); addView(countLabel)
-            }, flex())
-            summary.addView(identity, fill, wrap)
-            val actions = LinearLayout(this).apply { pad(8, 6); setBackgroundColor(chrome) }
-            actions.addView(action("聊天") { close() }, flex())
-            if (!isPrivate) actions.addView(action("加入/退出") { membership(chat) }, flex())
-            if (isPrivate) {
-                val menu = action("打开机器人页面", true) {
-                    val s = client.state.value
-                    val bot = s.bot
-                    if (current() && bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || bot.menuText.isNotBlank())) {
-                        val title = bot.name.ifBlank { chat.title }
-                        close()
-                        openBotApp(chat.id, bot.userId, bot.menuUrl, title)
-                    }
-                }
-                menu.visibility = View.GONE
-                botMenuButton = menu
-                actions.addView(menu, flex())
-            }
-            summary.addView(actions, fill, wrap)
-            val bio = label(ui("正在获取个人资料…"), 16, ink).apply { setTextIsSelectable(true); pad(18, 12) }
-            profileBio = bio
-            summary.addView(bio, fill, wrap)
-            val link = label("", 16, blue).apply {
-                visibility = View.GONE; pad(18, 10); setTextIsSelectable(true)
-                setOnClickListener { v ->
-                    val url = v.tag?.toString().orEmpty()
-                    if (url.isNotBlank()) {
-                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("link", url))
-                        Toast.makeText(this@MainActivity, ui("已复制链接"), Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            summary.addView(link, fill, wrap)
-            var shareShown = false
-            client.groupInfo(chat.id) { handle, description, count -> runOnUiThread {
-                if (current()) {
-                    if (count > 0) countLabel.text = "$count " + ui(if (chat.kind == ChatKind.CHANNEL) "订阅者" else "成员")
-                    bio.text = description.ifBlank { ui("暂无简介") }
-                    if (handle.isNotBlank()) {
-                        showUsername(handle)
-                        val url = "https://t.me/$handle"
-                        link.tag = url; link.text = url; link.visibility = View.VISIBLE
-                        if (!shareShown) {
-                            shareShown = true
-                            actions.addView(action("分享链接") {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
-                            }, flex())
-                        }
-                    }
-                }
-            } }
-            for (mode in SharedTab.values()) tabs.addView(label(ui(mode.title), 15, muted, true).apply {
-                this.tag = mode; gravity = Gravity.CENTER; pad(14, 0)
-                setOnClickListener { selected = mode; filter() }
-            }, wrap, dp(44))
-            summary.addView(HorizontalScrollView(this).apply { setBackgroundColor(chrome); addView(tabs) }, fill, wrap)
-            list.addHeaderView(summary, null, false)
-            showSearch = {
-                searchRow.visibility = View.VISIBLE
-                selected = SharedTab.ALL; filter(); list.setSelection(list.headerViewsCount)
-                query.requestFocus(); getSystemService(InputMethodManager::class.java)?.showSoftInput(query, 0)
-            }
-        }
-        list.addFooterView(column().apply { addView(noResults, fill, wrap); addView(older, fill, wrap) }, null, false)
-        list.adapter = results
-        list.setOnItemClickListener { _, _, position, _ ->
-            val message = results.items.getOrNull(position - list.headerViewsCount)
-            if (message != null && current()) { close(); jump(message.id) }
-        }
-        sheet.addView(list, weight())
-        query.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable) { filter(); list.setSelection(list.headerViewsCount) }
-        })
-        if (tag != null) showSearch = {
-            query.requestFocus(); getSystemService(InputMethodManager::class.java)?.showSoftInput(query, 0)
-        }
-        refreshProfile = { state ->
-            if (chat.kind == ChatKind.PRIVATE) {
-                val userId = chat.peerId.takeIf { it > 0 } ?: chat.id
-                val person = state.peer?.takeIf { it.id == userId }
-                val bot = state.bot
-                val displayName = person?.name?.takeIf { it.isNotBlank() }
-                    ?: bot?.name?.takeIf { it.isNotBlank() } ?: chat.title
-                identityTitle?.text = displayName
-                identityAvatar?.bind(userId, displayName, person?.avatar ?: chat.avatar)
-                identityKind?.text = ui(if (person?.isBot == true || bot != null) "机器人" else "用户")
-                val description = bot?.description?.takeIf { it.isNotBlank() } ?: person?.bio.orEmpty()
-                showUsername(person?.username?.takeIf { it.isNotBlank() } ?: bot?.username.orEmpty())
-                val bio = profileBio
-                if (bio != null) {
-                    if (description.isNotBlank()) bio.text = description
-                    else if ((person != null || bot != null) && bio.text == ui("正在获取个人资料…")) bio.text = ui("暂无简介")
-                }
-                val menuText = bot?.menuText
-                val canMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || !menuText.isNullOrBlank())
-                botMenuButton?.visibility = if (canMenu) View.VISIBLE else View.GONE
-                if (canMenu) botMenuButton?.text = menuText?.takeIf { it.isNotBlank() } ?: ui("打开机器人页面")
-            }
-            if (source !== state.messages) { source = state.messages; filter() }
-            older.visibility = if (state.hasOlder) View.VISIBLE else View.GONE
-            older.available(!state.loadingHistory)
-            older.text = ui(if (state.loadingHistory) "正在读取消息…" else "加载更早的消息")
-        }
-        refreshProfile?.invoke(client.state.value)
-        sheet.enter(x = 24)
-    }
-
-    private fun privateProfile(chat: Chat, jump: (Long) -> Unit) {
-        if (closeProfile != null || chat.kind != ChatKind.PRIVATE) return
-        hideKeyboard()
-        val account = client.state.value.account
-        val peerId = chat.peerId.takeIf { it > 0 } ?: chat.id
-        val sheet = column().apply { setBackgroundColor(white) }
-        fun current() = sheet.parent === pages && client.state.value.let { it.account == account && it.selected?.id == chat.id }
-        fun close() {
-            hideKeyboard()
-            pages.removeView(sheet)
-            root.visibility = View.VISIBLE
-            closeProfile = null
-            refreshProfile = null
-        }
-        val header = LinearLayout(this).apply {
-            setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
-            addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
-            addView(label(ui("个人资料"), 18, headerInk, true).line(), flex())
-        }
-        sheet.addView(header, fill, dp(56))
-        val avatar = Avatar(36, allowPreview = true)
-        val name = label("", 21, ink, true).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
-        val username = label("", 14, subtle).line()
-        val kind = label("", 13, blue, true)
-        val identity = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; pad(20, 16)
-            addView(avatar, dp(96), dp(96))
-            addView(column().apply {
-                pad(16, 0)
-                addView(name, fill, wrap)
-                addView(username, fill, wrap)
-                addView(kind, fill, wrap)
-            }, flex())
-        }
-        sheet.addView(identity, fill, wrap)
-        val bio = label(ui("正在获取个人资料…"), 16, ink).apply {
-            setTextIsSelectable(true); pad(20, 12)
-        }
-        sheet.addView(bio, fill, wrap)
-        val menuButton = action("打开机器人页面", true) {}
-        val chatButton = action("聊天") { close() }
-        val actions = LinearLayout(this).apply {
-            pad(10, 8); setBackgroundColor(chrome)
-            addView(chatButton, flex())
-            addView(menuButton, flex())
-        }
-        sheet.addView(actions, fill, wrap)
-        menuButton.setOnClickListener {
-            val s = client.state.value
-            val bot = s.bot
-            if (current() && bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || bot.menuText.isNotBlank())) {
-                val title = bot.name.ifBlank { chat.title }
-                close()
-                openBotApp(chat.id, bot.userId, bot.menuUrl, title)
-            }
-        }
-        closeProfile = ::close
-        root.visibility = View.INVISIBLE
-        pages.addView(sheet, fill, fill)
-        refreshProfile = { s ->
-            if (current()) {
-                val person = s.peer?.takeIf { it.id == peerId }
-                val bot = s.bot
-                val isBot = person?.isBot == true || bot != null
-                val displayName = person?.name?.takeIf { it.isNotBlank() }
-                    ?: bot?.name?.takeIf { it.isNotBlank() } ?: chat.title
-                val handle = (person?.username?.takeIf { it.isNotBlank() } ?: bot?.username.orEmpty()).removePrefix("@")
-                name.text = displayName
-                username.text = if (handle.isBlank()) "" else "@$handle"
-                username.visibility = if (handle.isBlank()) View.GONE else View.VISIBLE
-                kind.text = ui(if (isBot) "机器人" else "用户")
-                avatar.bind(peerId, displayName, person?.avatar ?: chat.avatar)
-                val description = if (isBot)
-                    bot?.description?.takeIf { it.isNotBlank() } ?: person?.bio.orEmpty()
-                else person?.bio.orEmpty()
-                bio.text = when {
-                    description.isNotBlank() -> description
-                    person == null && bot == null -> ui("正在获取个人资料…")
-                    else -> ui("暂无简介")
-                }
-                val canMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || bot.menuText.isNotBlank())
-                menuButton.visibility = if (canMenu) View.VISIBLE else View.GONE
-                if (canMenu) menuButton.text = bot?.menuText?.takeIf { it.isNotBlank() } ?: ui("打开机器人页面")
-            }
-        }
-        refreshProfile?.invoke(client.state.value)
         sheet.enter(x = 24)
     }
 
@@ -3112,22 +1625,7 @@ class MainActivity : ComponentActivity() {
         sheet.enter(x = 0)
     }
 
-    private fun membership(chat: Chat) {
-        val type = when (chat.kind) {
-            ChatKind.PRIVATE, ChatKind.SECRET -> return
-            ChatKind.GROUP -> "群组"
-            ChatKind.CHANNEL -> "频道"
-        }
-        val options = arrayOf(ui("加入"), ui("退出"))
-        actionSheet(chat.displayTitle(), options.toList(), destructive = 1) { index ->
-                val verb = options[index]
-                dialog = MaterialAlertDialogBuilder(this).setTitle("确认$verb$type？")
-                    .setMessage(chat.title.ifBlank { ui("未命名会话") })
-                    .setPositiveButton(verb) { _, _ ->
-                        if (client.state.value.selected?.id == chat.id) client.membership(chat.id, index == 0)
-                    }.setNegativeButton("取消", null).show()
-        }
-    }
+
 
     private fun messageMenu(id: Long, message: Message) {
         val actions = linkedMapOf<String, () -> Unit>()
@@ -3315,30 +1813,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun conversation(id: Long) {
-        val header = toolbar()
-        val icon = Avatar(17, allowPreview = true)
-        header.addView(icon, dp(40), dp(40))
-        val title = label("", 17, headerInk, true).line()
-        val subtitle = label("", 13, headerHint).line()
-        var jumpToMessage: (Long) -> Unit = {}
-        var flashMessage: (Long) -> Unit = {}
-        val chatKind = client.state.value.chats.firstOrNull { it.id == id }?.kind
-            ?: client.state.value.selected?.takeIf { it.id == id }?.kind
-        fun details() {
-            client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage) }
-        }
-        header.addView(column().apply {
-            pad(10, 0); addView(title); addView(subtitle); setOnClickListener { details() }
-        }, flex())
-        if (chatKind != ChatKind.SECRET) {
-            header.addView(tool(R.drawable.ic_chat_menu, ui("更多")) { chatMenu(id, jumpToMessage) })
-        }
-        val close = action(ui("结束")) {
+        val jumpToMessage: (Long) -> Unit = { client.jumpToMessage(id, it) }
+        fun endSecret() {
             dialog = MaterialAlertDialogBuilder(this).setTitle(ui("结束秘密聊天？"))
                 .setMessage(ui("双方将无法在此会话继续发送消息。"))
                 .setNegativeButton(ui("取消"), null).setPositiveButton(ui("结束")) { _, _ -> client.closeSecret(id) }.show()
         }
-        header.addView(close)
+        root.addView(composed {
+            ConversationBar(client, id, pictures, ::goBack, ::viewImage,
+                { groupProfile(it, jumpToMessage) }, { chatMenu(id, jumpToMessage) }, ::endSecret)
+        }, fill, wrap)
         val pinHeading = label(ui("置顶消息"), 12, blue, true)
         val pinText = label("", 14, ink).line()
         val pinThumb = FrameLayout(this).apply {
@@ -3483,280 +1967,51 @@ class MainActivity : ComponentActivity() {
         }
         pinBanner.visibility = View.GONE
         root.addView(pinBanner, fill, wrap)
-        val field = input("写消息…")
-        var timestamps = false
-        var messages = emptyList<Message>()
-        var ads = emptyList<SponsoredMessage>()
-        var adsBetween = 0
-        var adsAtLatest = true
-        val viewedAds = mutableSetOf<Long>()
-        val rows = Rows<List<Message>>({ it.first().id }) { group, recycled ->
-            val first = group.first()
-            if (first.unreadDivider) {
-                recycled as? UnreadRow ?: UnreadRow()
-            } else if (first.pinTargetId != 0L) {
-                val row = recycled as? ServiceRow ?: ServiceRow()
-                row.bind(id, first) { client.jumpToMessage(id, first.pinTargetId) }
-                row
-            } else {
-                val ad = first.sponsored
-                if (ad != null) {
-                    val row = recycled as? AdRow ?: AdRow()
-                    row.bind(ad, {
-                        if (viewedAds.add(ad.id)) client.viewSponsored(id, ad.id)
-                    }, {
-                        client.clickSponsored(id, ad.id, false)
-                        if (ad.sponsorUrl.isNotBlank()) openUrl(ad.sponsorUrl)
-                    }, {
-                        reportAdFlow(0, id, ad.id, 0)
-                    })
-                    row
-                } else {
-                    val row = recycled as? MessageRow ?: MessageRow()
-                    row.bind(id, group, timestamps, { tag ->
-                        client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage, tag) }
-                    }) { msg ->
-                        if (canSend(id)) {
-                            field.append(mentionSuffix(field.text, msg.senderUsername))
-                            field.requestFocus()
-                            getSystemService(InputMethodManager::class.java)?.showSoftInput(field, 0)
-                        }
-                    }
-                    row
-                }
+        var lastTyping = 0L
+        val draft = MessageDraft(memory.drafts[id].orEmpty()) { text ->
+            if (text.isEmpty()) memory.drafts.remove(id) else memory.drafts[id] = text
+            val now = System.currentTimeMillis()
+            if (text.isNotEmpty() && canSend(id) && now - lastTyping > 1500L) {
+                lastTyping = now
+                client.typing(id)
             }
         }
-        val day = label("", 13, if (dark) Color.WHITE else blue, true).apply {
-            background = round(if (dark) 0x99000000.toInt() else Color.WHITE, 16)
-            pad(12, 5)
-            visibility = View.GONE
-        }
-        val hideDay = Runnable { day.floatVisible(false) }
-        val latest = label("↓", 24, blue, true).apply {
-            gravity = Gravity.CENTER
-            background = round(white, 24)
-            elevation = dp(3).toFloat()
-            contentDescription = ui("回到最新消息")
-            visibility = View.GONE
-        }
-        var prior = -1
-        var scrolling = false
-        val list = listView().apply {
-            setBackgroundColor(if (dark) 0xff111d29.toInt() else 0xffebf6ff.toInt())
-            divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-            dividerHeight = 0
-            pad(8, 6)
-            isStackFromBottom = true
-            jumpToMessage = { messageId ->
-                val index = rows.items.indexOfFirst { group -> group.any { it.id == messageId } }
-                if (index >= 0) {
-                    setSelectionFromTop(index, dp(32))
-                    flashMessage(messageId)
-                } else client.jumpToMessage(id, messageId)
-            }
-            transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
-            adapter = rows
-            nearEdge(true, scroll = { first, count, total ->
-                latest.floatVisible(first + count < total - 1)
-                if (first != prior) {
-                    val date = rows.items.getOrNull(first)?.first()?.date ?: 0
-                    if (prior >= 0 && date > 0) {
-                        day.setTextIfChanged(DateFormat.format("yyyy/MM/dd", Date(date * 1000L)))
-                        day.floatVisible(true)
-                        day.removeCallbacks(hideDay)
-                        day.postDelayed(hideDay, 1100L)
-                    }
-                    prior = first
-                }
-                val state = client.state.value
-                val pins = effectivePinned(state)
-                if (pins.isNotEmpty()) {
-                    val start = first.coerceAtLeast(0)
-                    val end = minOf(start + count - 1, rows.items.lastIndex)
-                    if (start <= end) {
-                        val visible = HashSet<Long>()
-                        for (i in start..end) for (m in rows.items[i]) if (m.id > 0) visible.add(m.id)
-                        val index = pins.indexOfFirst { p -> p.id in visible || (p.pinTargetId != 0L && p.pinTargetId in visible) }
-                        if (index >= 0 && index != pinnedIndex) {
-                            pinnedIndex = index
-                            renderPinned(state)
-                        }
-                    }
-                }
-            }, onState = { scrolling = it != AbsListView.OnScrollListener.SCROLL_STATE_IDLE }) {
-                val state = client.state.value
-                if (state.selected?.id == id && state.hasOlder && !state.loadingHistory && state.error == null) client.loadOlder()
-            }
-        }
-        var flashToken = 0
-        flashMessage = { messageId ->
-            val token = ++flashToken
-            var adjusted = false
-            fun attempt(depth: Int) {
-                if (token != flashToken || !list.isAttachedToWindow) return
-                val pos = rows.items.indexOfFirst { group -> group.any { it.id == messageId } }
-                if (pos < 0) return
-                val child = list.getChildAt(pos - list.firstVisiblePosition)
-                if (child is MessageRow) {
-                    val view = child.targetView(messageId)
-                    if (view != null) {
-                        if (!adjusted) {
-                            adjusted = true
-                            val targetLoc = IntArray(2).also { view.getLocationInWindow(it) }
-                            val listLoc = IntArray(2).also { list.getLocationInWindow(it) }
-                            val desired = listLoc[1] + list.paddingTop + dp(56)
-                            val delta = desired - targetLoc[1]
-                            if (kotlin.math.abs(delta) > dp(1)) {
-                                list.setSelectionFromTop(pos, child.top - list.paddingTop + delta)
-                            }
-                            list.postDelayed({ attempt(depth + 1) }, 50L)
-                            return
-                        }
-                        child.flash(messageId)
-                        return
-                    }
-                }
-                if (depth < 6) list.postDelayed({ attempt(depth + 1) }, 60L)
-            }
-            list.post { attempt(0) }
-        }
+        var visible = emptySet<Long>()
         pinBanner.setOnClickListener {
             val state = client.state.value
             val items = effectivePinned(state)
             if (items.isEmpty()) return@setOnClickListener
             pinnedIndex = pinnedIndex.coerceIn(0, items.lastIndex)
             val currentTarget = items[pinnedIndex].pinTargetId.takeIf { it != 0L } ?: items[pinnedIndex].id
-            val first = list.firstVisiblePosition.coerceAtLeast(0)
-            val last = minOf(list.lastVisiblePosition, rows.items.lastIndex)
-            val visible = if (first <= last) rows.items.subList(first, last + 1).flatMap { group -> group.map { it.id } }.toSet() else emptySet()
+
             if (currentTarget in visible) pinnedIndex = (pinnedIndex + 1) % items.size
             val pin = items[pinnedIndex]
             jumpToMessage(pin.pinTargetId.takeIf { it != 0L } ?: pin.id)
             renderPinned(state)
         }
-        // Sample after ListView has laid out the current adapter, not when history arrives.
-        var shownPage = -1L
-        var shownFirst = -1
-        var shownLast = -1
-        var shownRows: List<List<Message>>? = null
-        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
-            val state = rendered
-            val first = list.firstVisiblePosition
-            val last = list.lastVisiblePosition
-            if (state != null && state.selected?.id == id && list.isShown && list.hasWindowFocus() &&
-                collection != null && closeImage == null && first >= 0 && last in first until rows.count &&
-                (shownRows !== rows.items || shownPage != state.conversationId || shownFirst != first || shownLast != last)) {
-                shownPage = state.conversationId
-                shownFirst = first
-                shownLast = last
-                shownRows = rows.items
-                val ids = rows.items.subList(first, last + 1).flatMap { group ->
-                    group.mapNotNull { msg -> msg.id.takeIf { it > 0 && msg.status.isEmpty() } }
-                }
-                if (ids.isNotEmpty()) client.viewed(state.account, shownPage, id, ids)
+        root.addView(composed {
+            ConversationTimeline(client, id, { collection != null && closeImage == null && closeProfile == null },
+                visible = { ids ->
+                    visible = ids
+                    val state = client.state.value
+                    val index = effectivePinned(state).indexOfFirst { it.id in ids || it.pinTargetId in ids }
+                    if (index >= 0 && index != pinnedIndex) {
+                        pinnedIndex = index
+                        renderPinned(state)
+                    }
+                }, open = { ad ->
+                    client.clickSponsored(id, ad.id, false)
+                    if (ad.sponsorUrl.isNotBlank()) openUrl(ad.sponsorUrl)
+                }, report = { reportAdFlow(0, id, it.id, 0) }) { group, timestamps, highlight ->
+                androidx.compose.ui.viewinterop.AndroidView(factory = { MessageRow() }, update = { row ->
+                    row.bind(id, group, timestamps, { tag ->
+                        client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage, tag) }
+                    }) { msg -> if (canSend(id)) draft.mention(msg.senderUsername) }
+                    if (highlight != 0L) row.flash(highlight)
+                }, modifier = androidx.compose.ui.Modifier.fillMaxWidth())
             }
-            true
-        }
-        list.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnPreDrawListener(observer) }
-            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnPreDrawListener(observer) }
-        })
-        val empty = label("", 16, muted).apply { gravity = Gravity.CENTER }
-        val layer = FrameLayout(this)
-        layer.addView(empty, fill, fill)
-        layer.addView(list, fill, fill)
-        layer.addView(day, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
-        layer.addView(latest, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM or Gravity.END).apply {
-            bottomMargin = dp(12); marginEnd = dp(12)
-        })
-        latest.setOnClickListener {
-            if (rows.count > 0) {
-                if (motionEnabled() && rows.count - list.lastVisiblePosition < 32) list.smoothScrollToPosition(rows.count - 1)
-                else list.setSelection(rows.count - 1)
-            }
-        }
-        list.emptyView = empty
-        val adTitle = label("", 12, blue, true)
-        val adText = label("", 13, ink).line()
-        val adSponsor = label("", 11, subtle).line()
-        val adReport = action(ui("举报")) { }
-        adReport.textSize = 12f
-        adReport.minimumHeight = dp(32)
-        adReport.setPadding(dp(10), dp(4), dp(10), dp(4))
-        var currentAd: SponsoredMessage? = null
-        var viewedAd = 0L
-        val adBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = round(sky, 10)
-            pad(12, 6)
-            addView(column().apply {
-                addView(adTitle)
-                addView(adText)
-                addView(adSponsor)
-            }, flex())
-            addView(adReport)
-            visibility = View.GONE
-            setOnClickListener {
-                val ad = currentAd ?: return@setOnClickListener
-                client.clickSponsored(id, ad.id, false)
-                if (ad.sponsorUrl.isNotBlank()) openUrl(ad.sponsorUrl)
-            }
-        }
-        adReport.setOnClickListener {
-            val ad = currentAd ?: return@setOnClickListener
-            reportAdFlow(0, id, ad.id, 0)
-        }
-        root.addView(adBanner, LinearLayout.LayoutParams(fill, wrap).apply {
-            marginStart = dp(8); marginEnd = dp(8); bottomMargin = dp(4)
-        })
-        root.addView(layer, weight())
-        val composer = bar().apply { setBackgroundColor(chrome); pad(4, 3) }
-        val muteBar = MaterialButton(this).apply {
-            textSize = 15f
-            isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            minimumHeight = dp(46)
-            cornerRadius = dp(23)
-            strokeWidth = dp(1)
-            strokeColor = android.content.res.ColorStateList.valueOf(sky)
-            insetTop = 0
-            insetBottom = 0
-            gravity = Gravity.CENTER
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            iconPadding = dp(8)
-            iconSize = dp(22)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            setTextColor(blue)
-            iconTint = android.content.res.ColorStateList.valueOf(blue)
-            pad(15, 10)
-            setOnClickListener {
-                val state = client.state.value
-                val chat = state.selected?.takeIf { it.id == id } ?: return@setOnClickListener
-                client.muteChat(chat, !chat.isMuted(state.mutedScopes))
-            }
-        }
-        root.addView(muteBar, LinearLayout.LayoutParams(fill, dp(46)).apply {
-            marginStart = dp(12)
-            marginEnd = dp(12)
-            topMargin = dp(4)
-            bottomMargin = dp(4)
-        })
-        muteBar.visibility = View.GONE
-        field.background = null
-        field.pad(4, 8)
-        field.apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            maxLines = 5
-            setText(memory.drafts[id].orEmpty())
-            setSelection(length())
-        }
-        val emoji = tool(R.drawable.ic_chat_smile, ui("表情")) { emojis(id, field) }.apply { setColorFilter(subtle) }
-        val attach = tool(R.drawable.ic_chat_clip, ui("附件")) { attachments(id) }.apply {
-            setColorFilter(subtle)
-        }
-        composer.addView(emoji)
+        }, weight())
+        val preparing = androidx.compose.runtime.mutableStateOf(copying != null)
         fun chooseCommand() {
             val state = client.state.value
             val items = state.botCommands
@@ -3770,281 +2025,37 @@ class MainActivity : ComponentActivity() {
                     }.setNegativeButton(ui("取消"), null).show()
             }
         }
-        val commands = action("命令") {
+        fun botMenu() {
             val state = client.state.value
             val bot = state.bot?.takeIf { state.auth == Auth.READY && state.selected?.id == id }
             if (bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp))
                 openBotApp(id, bot.userId, bot.menuUrl, bot.name)
             else chooseCommand()
         }
-        commands.setOnLongClickListener { chooseCommand(); true }
-        composer.addView(commands)
-        composer.addView(field, flex())
-        composer.addView(attach)
-        val send = tool(R.drawable.ic_menu_send, ui("发送")) {
+        fun submitMessage() {
             val s = client.state.value
-            val text = field.text.toString()
+            val text = draft.value.text
             if (canSend(id) && pick == null && text.isNotBlank()) {
                 memory.pending = Pending(id, s.sentCount, text)
                 client.send(text)
             }
         }
-        send.setColorFilter(blue)
-        composer.addView(send)
-        var lastTyping = 0L
-        field.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable) {
-                if (s.isEmpty()) memory.drafts.remove(id) else memory.drafts[id] = s.toString()
-                send.available(s.isNotBlank() && canSend(id) && copying == null)
-                val now = System.currentTimeMillis()
-                if (s.isNotEmpty() && canSend(id) && now - lastTyping > 1500L) {
-                    lastTyping = now
-                    client.typing(id)
-                }
-            }
-        })
+        root.addView(composed {
+            val state = client.state.collectAsStateWithLifecycle().value
+            val chat = state.selected?.takeIf { it.id == id } ?: return@composed
+            if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
+            else MessageComposer(state, draft, preparing.value, { emojis(id, draft) }, { attachments(id) },
+                ::chooseCommand, ::botMenu, ::submitMessage)
+        }, fill, wrap)
         update = { s ->
-            val secret = s.selected?.kind == ChatKind.SECRET
-            val ready = !secret || s.selected.secretState == SecretState.READY
-            close.visibility = if (secret && s.selected.secretState != SecretState.CLOSED) View.VISIBLE else View.GONE
-            attach.visibility = if (secret) View.GONE else View.VISIBLE
-            field.isEnabled = ready
-            field.hint = when {
-                ready -> ui("写消息…")
-                s.selected.secretState == SecretState.CLOSED -> ui("秘密聊天已结束")
-                else -> ui("等待对方接受…")
-            }
-            if (secret) field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            val chat = s.selected
-            val readOnlyChannel = chat?.kind == ChatKind.CHANNEL && !chat.canSend
-            composer.visibility = if (readOnlyChannel) View.GONE else View.VISIBLE
-            muteBar.visibility = if (readOnlyChannel) View.VISIBLE else View.GONE
-            if (readOnlyChannel && chat != null) {
-                val muted = chat.isMuted(s.mutedScopes) || chat.muteOverride == true
-                muteBar.text = ui(if (muted) "取消静音" else "静音")
-                muteBar.setIconResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications)
-            }
-            title.text = chat?.title.orEmpty()
-            icon.bind(id, title.text.toString(), chat?.avatar)
+            preparing.value = copying != null
             renderPinned(s)
-            val typing = s.typing.values.firstOrNull()
-            subtitle.text = if (typing != null && chat?.id == id) typing else when (chat?.kind) {
-                ChatKind.SECRET -> ui("秘密聊天")
-                ChatKind.GROUP -> ui("群组")
-                ChatKind.CHANNEL -> ui("频道")
-                else -> ui("私聊")
-            }
-            val ad = s.sponsoredMessages.firstOrNull { it.id != 0L }
-            currentAd = ad
-            val botAd = chat?.kind == ChatKind.PRIVATE && s.messages.size >= 2
-            adBanner.visibility = if (botAd && ad != null) View.VISIBLE else View.GONE
-            if (ad != null) {
-                if (ad.id != viewedAd) { viewedAd = ad.id; client.viewSponsored(id, ad.id) }
-                adTitle.text = (if (ad.isRecommended) ui("推荐") else ui("赞助")) +
-                    if (ad.title.isNotBlank()) " · " + ad.title else ""
-                adText.text = ad.text.ifBlank { ad.buttonText }
-                val info = listOf(ad.sponsorName, ad.additionalInfo).filter { it.isNotBlank() }.joinToString(" · ")
-                adSponsor.text = info
-                adSponsor.visibility = if (info.isBlank()) View.GONE else View.VISIBLE
-                adReport.visibility = if (ad.canBeReported) View.VISIBLE else View.GONE
-            }
-            empty.text = if (s.loadingHistory) ui("正在读取消息…") else ui("打个招呼吧  ฅ^•ﻌ•^ฅ")
-            if (id !in memory.drafts && field.length() > 0) field.text.clear()
-            val bot = s.bot?.takeIf { chat?.id == id && chat?.kind == ChatKind.PRIVATE }
-            val hasBotMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp)
-            commands.visibility = if (hasBotMenu || s.botCommands.isNotEmpty()) View.VISIBLE else View.GONE
-            commands.text = if (hasBotMenu) bot?.menuText?.takeIf { it.isNotBlank() } ?: ui("菜单")
-            else if (s.botCommands.isNotEmpty()) ui("命令") else ""
-            commands.available(!s.sending && copying == null)
-            emoji.available(ready)
-            attach.available(!s.sending && copying == null)
-            attach.contentDescription = if (copying != null) ui("正在准备附件") else ui("附件")
-            send.available(ready && !s.sending && copying == null && field.text.isNotBlank())
-            send.contentDescription = if (s.sending) ui("发送中") else ui("发送")
-            val adsChanged = ads != s.sponsoredMessages || adsBetween != s.sponsoredMessagesBetween || adsAtLatest != s.sponsoredAtLatest
-            if (messages != s.messages || timestamps != s.timestamps || adsChanged) {
-                timestamps = s.timestamps
-                val index = list.firstVisiblePosition
-                val anchor = rows.items.getOrNull(index)?.first()?.id
-                val top = list.getChildAt(0)?.top ?: 0
-                val first = messages.isEmpty()
-                val messagesChanged = messages != s.messages
-                val prepend = messagesChanged && !first && messages.first().id != s.messages.firstOrNull()?.id
-                val previousCount = rows.count
-                val atBottom = list.lastVisiblePosition == previousCount - 1
-                messages = s.messages
-                ads = s.sponsoredMessages
-                adsBetween = s.sponsoredMessagesBetween
-                adsAtLatest = s.sponsoredAtLatest
-                val base = messages.conversationRows()
-                val withAds = if (chat?.kind == ChatKind.CHANNEL && adsAtLatest && ads.isNotEmpty())
-                    insertSponsored(base, ads, adsBetween) else base
-                val grouped = insertUnreadDivider(withAds, s.unreadAnchor, s.unreadCount)
-                rows.replace(grouped)
-                val appended = messagesChanged && !first && !prepend && atBottom && grouped.size == previousCount + 1
-                if (appended && motionEnabled() && list.isAttachedToWindow && !scrolling) {
-                    val observer = list.viewTreeObserver
-                    observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
-                        override fun onPreDraw(): Boolean {
-                            if (observer.isAlive) observer.removeOnPreDrawListener(this)
-                            if (list.isAttachedToWindow && list.lastVisiblePosition == rows.count - 1 && rows.items === grouped)
-                                list.getChildAt(list.childCount - 1)?.enter(y = 10)
-                            return true
-                        }
-                    })
-                }
-                if (first && rows.count > 0) list.setSelection(rows.count - 1)
-                else if (prepend && anchor != null) {
-                    val pos = grouped.indexOfFirst { group -> group.any { it.id == anchor } }
-                    if (pos >= 0) list.setSelectionFromTop(pos, top - list.paddingTop)
-                } else if (adsChanged && !messagesChanged && atBottom && rows.count > 0) {
-                    list.setSelection(rows.count - 1)
-                }
-            }
-            val jump = s.jumpTarget
-            if (jump != 0L && s.selected?.id == id) {
-                val pos = rows.items.indexOfFirst { group -> group.any { it.id == jump } }
-                if (pos >= 0) {
-                    list.setSelectionFromTop(pos, dp(32))
-                    client.clearJumpTarget()
-                    flashMessage(jump)
-                }
-            }
+            if (id !in memory.drafts && draft.value.text.isNotEmpty()) draft.edit(androidx.compose.ui.text.input.TextFieldValue())
+
         }
     }
 
-    private fun insertUnreadDivider(rows: List<List<Message>>, anchor: Long, unreadCount: Int): List<List<Message>> {
-        if (rows.isEmpty()) return rows
-        var index = -1
-        if (anchor > 0) {
-            index = rows.indexOfFirst { group -> group.any { !it.outgoing && !it.unreadDivider && it.id > anchor } }
-        } else if (unreadCount > 0) {
-            var remaining = unreadCount
-            for (i in rows.indices.reversed()) {
-                if (rows[i].any { !it.outgoing && !it.unreadDivider }) {
-                    remaining--
-                    if (remaining <= 0) { index = i; break }
-                }
-            }
-        }
-        if (index < 0) return rows
-        val divider = Message(id = -2_000_000_000_000L, text = "未读消息", outgoing = false, date = 0, unreadDivider = true)
-        return rows.toMutableList().also { it.add(index, listOf(divider)) }
-    }
 
-    private fun insertSponsored(rows: List<List<Message>>, ads: List<SponsoredMessage>, between: Int): List<List<Message>> {
-        if (rows.isEmpty()) return rows
-        val usable = ads.filter { it.id != 0L }
-        if (usable.isEmpty()) return rows
-        val selected = if (between <= 0) usable.take(1) else usable
-        val at = sortedMapOf<Int, MutableList<Message>>()
-        selected.forEachIndexed { index, ad ->
-            val pos = if (between <= 0) rows.size else rows.size - index * between
-            if (pos < 0) return@forEachIndexed
-            at.getOrPut(pos) { mutableListOf() } += Message(
-                id = -1_000_000_000_000L - index,
-                text = ad.text,
-                outgoing = false,
-                date = 0,
-                sender = ad.title,
-                sponsored = ad
-            )
-        }
-        val out = ArrayList<List<Message>>(rows.size + at.size)
-        for (i in 0..rows.size) {
-            at[i]?.forEach { out.add(listOf(it)) }
-            if (i < rows.size) out.add(rows[i])
-        }
-        return out
-    }
-
-    private inner class UnreadRow : LinearLayout(this@MainActivity) {
-        init {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            val line = if (dark) 0x33ffffff else 0x22000000
-            addView(View(this@MainActivity).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(0, dp(1), 1f))
-            addView(label(ui("未读消息"), 13, if (dark) 0xff63d6c8.toInt() else 0xff3aa69b.toInt(), true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(10), 0, dp(10), 0)
-            }, wrap, wrap)
-            addView(View(this@MainActivity).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(0, dp(1), 1f))
-        }
-    }
-
-    private inner class ServiceRow : LinearLayout(this@MainActivity) {
-        private val pill = label("", 13, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-        }
-        init {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(9), dp(16), dp(9))
-            addView(pill, LinearLayout.LayoutParams(wrap, wrap))
-        }
-        fun bind(chatId: Long, message: Message, onJump: () -> Unit) {
-            val state = client.state.value
-            val actor = message.sender.takeIf { it.isNotBlank() } ?: ui("有人")
-            val target = state.messages.firstOrNull { it.id == message.pinTargetId }
-            val kind = target?.attachment?.kind
-            val english = ui("设置") == "Settings"
-            val label = when (kind) {
-                MediaKind.VIDEO -> if (english) "a video" else "一段视频"
-                MediaKind.PHOTO -> if (english) "a photo" else "一张照片"
-                MediaKind.AUDIO -> if (english) "an audio" else "一段音频"
-                MediaKind.VOICE -> if (english) "a voice message" else "一条语音"
-                MediaKind.DOCUMENT -> if (english) "a file" else "一个文件"
-                MediaKind.STICKER -> if (english) "a sticker" else "一个贴纸"
-                else -> if (english) "a message" else "一条消息"
-            }
-            pill.text = if (english) "$actor pinned $label" else "$actor 置顶了$label"
-            pill.background = round(if (dark) 0xff2b3945.toInt() else 0xcc5a6a78.toInt(), 16)
-            pill.setOnClickListener { if (state.selected?.id == chatId) onJump() }
-            contentDescription = pill.text
-        }
-    }
-
-    private inner class AdRow : LinearLayout(this@MainActivity) {
-        private val heading = label("", 12, blue, true)
-        private val body = label("", 14, ink).apply { maxLines = 3 }
-        private val info = label("", 11, subtle).line()
-        private val open = action("") { }
-        private val report = action(ui("举报")) { }
-        init {
-            orientation = LinearLayout.VERTICAL
-            background = round(if (dark) 0xff1b2b3a.toInt() else white, 12)
-            pad(12, 8)
-            addView(heading)
-            addView(body)
-            addView(info)
-            val bar = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            bar.addView(open, flex())
-            bar.addView(report)
-            addView(bar)
-            contentDescription = ui("赞助消息")
-        }
-        fun bind(ad: SponsoredMessage, onView: () -> Unit, onOpen: () -> Unit, onReport: () -> Unit) {
-            heading.setTextIfChanged((if (ad.isRecommended) ui("推荐") else ui("赞助")) +
-                if (ad.title.isNotBlank()) " · " + ad.title else "")
-            body.setTextIfChanged(ad.text.ifBlank { ad.buttonText })
-            val text = listOf(ad.sponsorName, ad.additionalInfo).filter { it.isNotBlank() }.joinToString(" · ")
-            info.setTextIfChanged(text)
-            info.visibility = if (text.isBlank()) GONE else VISIBLE
-            open.text = ad.buttonText.ifBlank { ui("打开") }
-            report.visibility = if (ad.canBeReported) VISIBLE else GONE
-            setOnClickListener { onOpen() }
-            open.setOnClickListener { onOpen() }
-            report.setOnClickListener { onReport() }
-            onView()
-        }
-    }
 
     private fun TextView.fitsWithStamp(width: Int, reserve: Int): Boolean =
         !text.contains('\n') && android.text.Layout.getDesiredWidth(text, paint) + reserve <= width
@@ -4790,11 +2801,7 @@ class MainActivity : ComponentActivity() {
         cornerRadius = dp(radius).toFloat()
     }
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    private fun bar() = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        pad(12, 9)
-        root.addView(this, fill, wrap)
-    }
+
     private fun listView() = ListView(this).apply {
         setBackgroundColor(white)
         divider = android.graphics.drawable.InsetDrawable(android.graphics.drawable.ColorDrawable(

@@ -26,9 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.nerogram.client.Panel
 import org.nerogram.client.Person
 import org.nerogram.client.R
 import org.nerogram.client.Screen
@@ -89,7 +86,6 @@ internal fun ContactsRoute(viewModel: ContactsViewModel) {
         onRequestSecret = viewModel::requestSecret,
         onConfirmSecret = viewModel::confirmSecret,
         onDismissSecret = viewModel::dismissSecret,
-        onPanel = viewModel::showPanel,
         onDismissError = viewModel::dismissError,
         onBack = viewModel::back,
         loadAvatar = viewModel::avatar
@@ -106,7 +102,6 @@ internal fun ContactsScreen(
     onRequestSecret: (Person) -> Unit,
     onConfirmSecret: () -> Unit,
     onDismissSecret: () -> Unit,
-    onPanel: (Panel) -> Unit,
     onDismissError: () -> Unit,
     onBack: () -> Unit,
     loadAvatar: suspend (Int, Int) -> Bitmap?
@@ -140,47 +135,7 @@ internal fun ContactsScreen(
                 windowInsets = WindowInsets(0, 0, 0, 0)
             )
         },
-        bottomBar = {
-            NavigationBar(
-                containerColor = colors.surface,
-                tonalElevation = 0.dp,
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            ) {
-                val panels = listOf(
-                    Triple(Panel.CHATS, R.drawable.ic_chats to R.drawable.ic_chats_filled, "消息"),
-                    Triple(Panel.CONTACTS, R.drawable.ic_people to R.drawable.ic_people_filled, "联系人"),
-                    Triple(Panel.SETTINGS, R.drawable.ic_settings to R.drawable.ic_settings_filled, "设置")
-                )
-                panels.forEach { (panel, icons, label) ->
-                    val selected = state.panel == panel
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { if (!selected) onPanel(panel) },
-                        icon = {
-                            Icon(
-                                painter = painterResource(if (selected) icons.second else icons.first),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                ui(label),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (state.panel == panel) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = colors.primary,
-                            selectedTextColor = colors.primary,
-                            indicatorColor = colors.secondaryContainer,
-                            unselectedIconColor = colors.onSurfaceVariant,
-                            unselectedTextColor = colors.onSurfaceVariant
-                        )
-                    )
-                }
-            }
-        }
+
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).background(colors.surface)) {
             if (!state.error.isNullOrBlank()) {
