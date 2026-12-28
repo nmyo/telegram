@@ -20,6 +20,33 @@ class SessionTest {
     private fun msg(id: Long, chat: Long = 1) = td("message", "id" to id, "chat_id" to chat,
         "content" to td("messageText", "text" to td("formattedText", "text" to "m$id")))
 
+    @Test fun openingDoesNotForceReadUnseenMessagesButExplicitMarkDoes() {
+        auth("Ready"); chat(1, "5")
+        client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to 3))
+        val chat = client.screen.chats.first().copy(lastMessageId = 99, markedUnread = true)
+        client.open(chat)
+        assertTrue(wire.any { it.type == "toggleChatIsMarkedAsUnread" && !it.getBoolean("is_marked_as_unread") })
+        assertFalse(wire.any { it.type == "viewMessages" })
+        client.back()
+        client.markChatRead(chat)
+        assertEquals("[99]", wire.last().getJSONArray("message_ids").toString())
+        assertTrue(wire.last().getBoolean("force_read"))
+    }
+
+    @Test fun editDateControlsMessageAndPinnedCopy() {
+        val timeline = Timeline()
+        val m = timeline.message(msg(3).put("edit_date", 4))
+        assertTrue(m.edited)
+        val initial = Screen(selected = timeline.readChat(td("chat", "id" to 1, "title" to "test")),
+            messages = listOf(m), pinnedMessages = listOf(m))
+        fun update(s: Screen, date: Int) = timeline.update(s, td("updateMessageEdited", "chat_id" to 1,
+            "message_id" to 3, "edit_date" to date))
+        val cleared = update(initial, 0)
+        assertFalse(cleared.messages.single().edited)
+        assertFalse(cleared.pinnedMessages.single().edited)
+        assertTrue(update(cleared, 9).pinnedMessages.single().edited)
+    }
+
     @Test fun onlyViewedMessagesAdvanceReadState() {
         auth("Ready"); chat(1, "5")
         client.receive(td("updateChatReadInbox", "chat_id" to 1, "unread_count" to 3))

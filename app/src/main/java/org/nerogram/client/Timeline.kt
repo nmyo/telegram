@@ -70,6 +70,10 @@ internal class Timeline {
             screen.copy(people = sortedContacts()) else screen
     fun person(id: Long) = users[id]
     fun chat(id: Long) = chats[id]
+    fun setBio(id: Long, bio: String) {
+        val existing = users[id] ?: return
+        if (existing.bio != bio) users[id] = existing.copy(bio = bio)
+    }
 
     fun setAdminCanPost(chatId: Long, value: Boolean): Chat? {
         val chat = chats[chatId] ?: return null
@@ -118,7 +122,9 @@ internal class Timeline {
                 "chatTypeSupergroup" -> type.optLong("supergroup_id")
                 else -> 0L
             }, c.optBoolean("is_marked_as_unread"), c.muteOverride(), c.optLong("last_read_inbox_message_id"), canSend,
-            c.optJSONObject("notification_settings"))
+            c.optJSONObject("notification_settings"), false,
+            c.optBoolean("can_be_deleted_only_for_self"), c.optBoolean("can_be_deleted_for_all_users"),
+            c.optBoolean("can_be_reported"), c.optJSONObject("last_message")?.optLong("id") ?: 0L)
     }
 
     private fun JSONObject.mainPosition(): JSONObject? {
@@ -185,6 +191,7 @@ internal class Timeline {
         val shareable = !secret && raw.optBoolean("can_be_saved") && !selfDestruct
         val content = raw.getJSONObject("content")
         val text = content.body()
+        val origin = forwardOrigin(raw)
         return Message(raw.getLong("id"), text, raw.optBoolean("is_outgoing"),
             raw.optInt("date"), name.orEmpty(), status,
             if (shareable || selfDestruct) content.attachment() else null, shareable,
@@ -194,25 +201,40 @@ internal class Timeline {
             if (secret) emptyList() else content.messageLinks(text),
             raw.optLong("media_album_id"), content.optBoolean("show_caption_above_media"),
             raw.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty(),
-            forwardFrom(raw),
+            origin?.label.orEmpty(),
             if (content.type == "messagePinMessage") content.optLong("message_id") else 0L,
             selfDestruct, destruct?.optInt("self_destruct_time") ?: 0,
             destruct?.type == "messageSelfDestructTypeImmediately", false,
             if (sender?.type == "messageSenderUser") sender.optLong("user_id") else 0L,
-            raw.optLong("via_bot_user_id"))
+            raw.optLong("via_bot_user_id"), null, false,
+            origin?.chatId ?: 0L, origin?.messageId ?: 0L, origin?.userId ?: 0L,
+            raw.optInt("edit_date") > 0, content.messageStyles(text))
     }
 
-    private fun forwardFrom(raw: JSONObject): String {
-        val origin = raw.optJSONObject("forward_info")?.optJSONObject("origin") ?: return ""
+    private data class ForwardOrigin(val label: String, val chatId: Long = 0L,
+        val messageId: Long = 0L, val userId: Long = 0L)
+
+    private fun forwardOrigin(raw: JSONObject): ForwardOrigin? {
+        val origin = raw.optJSONObject("forward_info")?.optJSONObject("origin") ?: return null
         val signature = origin.optString("author_signature").takeIf { it.isNotBlank() }
-        val name = when (origin.type) {
-            "messageOriginUser" -> users[origin.optLong("sender_user_id")]?.name?.takeIf { it.isNotBlank() } ?: "未知用户"
-            "messageOriginHiddenUser" -> origin.optString("sender_name").ifBlank { "未知用户" }
-            "messageOriginChat" -> chats[origin.optLong("chat_id")]?.title?.takeIf { it.isNotBlank() } ?: "群组"
-            "messageOriginChannel" -> chats[origin.optLong("chat_id")]?.title?.takeIf { it.isNotBlank() } ?: "频道"
-            else -> "未知来源"
+        fun label(name: String) = listOf(name, signature).filterNotNull().joinToString(" · ")
+        return when (origin.type) {
+            "messageOriginUser" -> {
+                val id = origin.optLong("sender_user_id")
+                ForwardOrigin(label(users[id]?.name?.takeIf { it.isNotBlank() } ?: "未知用户"), userId = id)
+            }
+            "messageOriginHiddenUser" -> ForwardOrigin(label(origin.optString("sender_name").ifBlank { "未知用户" }))
+            "messageOriginChat" -> {
+                val id = origin.optLong("chat_id")
+                ForwardOrigin(label(chats[id]?.title?.takeIf { it.isNotBlank() } ?: "群组"), chatId = id)
+            }
+            "messageOriginChannel" -> {
+                val id = origin.optLong("chat_id")
+                ForwardOrigin(label(chats[id]?.title?.takeIf { it.isNotBlank() } ?: "频道"),
+                    chatId = id, messageId = origin.optLong("message_id"))
+            }
+            else -> ForwardOrigin("未知来源")
         }
-        return listOf(name, signature).filterNotNull().joinToString(" · ")
     }
 
     private fun JSONObject.inlineKeyboard(): List<List<MessageButton>> {
@@ -350,6 +372,7 @@ internal class Timeline {
                 fun Message.updated() = if (this.id == messageId) copy(text = bodyText, links = content.messageLinks(bodyText),
                     captionAbove = content.optBoolean("show_caption_above_media"),
                     attachment = if (shareable || selfDestruct) content.attachment() else null,
+                    styles = content.messageStyles(bodyText),
                     pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
                 return screen.copy(messages = screen.messages.map { it.updated() },
                     pinnedMessages = screen.pinnedMessages.map { it.updated() })
@@ -363,10 +386,11 @@ internal class Timeline {
             "updateMessageEdited" -> if (screen.selected?.id == id) {
                 if (screen.selected.kind == ChatKind.SECRET) return screen
                 val messageId = event.getLong("message_id")
-                val buttons = event.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty()
-                return screen.copy(messages = screen.messages.map {
-                    if (it.id == messageId) it.copy(buttons = buttons) else it
-                })
+                fun Message.updated() = if (this.id != messageId) this else copy(
+                    buttons = event.optJSONObject("reply_markup")?.inlineKeyboard().orEmpty(),
+                    edited = event.optInt("edit_date") > 0)
+                return screen.copy(messages = screen.messages.map { it.updated() },
+                    pinnedMessages = screen.pinnedMessages.map { it.updated() })
             } else return screen
             "updateDeleteMessages" -> {
                 if (screen.selected?.id != id || event.optBoolean("from_cache")) return screen
@@ -392,7 +416,8 @@ internal class Timeline {
                     "updateChatPhoto" -> chat.copy(avatar = event.optJSONObject("photo").portrait())
                     "updateChatTitle" -> chat.copy(title = event.getString("title"))
                     "updateChatLastMessage" -> chat.copy(preview = if (chat.kind == ChatKind.SECRET) "" else event.preview(),
-                        lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0).replaceRanks(event, screen.folder)
+                        lastDate = event.optJSONObject("last_message")?.optInt("date") ?: 0,
+                        lastMessageId = event.optJSONObject("last_message")?.optLong("id") ?: 0L).replaceRanks(event, screen.folder)
                     "updateChatDraftMessage" -> chat.replaceRanks(event, screen.folder)
                     "updateChatPosition" -> {
                         val pos = event.getJSONObject("position")

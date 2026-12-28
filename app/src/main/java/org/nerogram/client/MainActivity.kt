@@ -1262,7 +1262,12 @@ class MainActivity : ComponentActivity() {
                             setBackgroundColor(white)
                             addView(column().apply {
                                 addView(label(model, 15, ink, true))
-                                if (device.app.isNotBlank()) addView(label(device.app, 13, muted))
+                                val app = listOf(device.app, device.version).filter { it.isNotBlank() }.joinToString(" ")
+                                if (app.isNotBlank()) addView(label(app, 13, muted))
+                                val system = listOf(device.platform, device.system).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (system.isNotBlank()) addView(label(system, 13, muted))
+                                val network = listOf(device.ip, device.location).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (network.isNotBlank()) addView(label(network, 12, muted))
                                 if (device.active > 0) addView(label(if (english) "Last active · $date" else "最近活跃 · $date", 12, muted))
                             }, flex())
                         }
@@ -1627,8 +1632,22 @@ class MainActivity : ComponentActivity() {
         }
         list.setOnItemLongClickListener { _, _, position, _ ->
             val chat = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
-            val option = if (chat.pinned) ui("取消置顶") else ui("置顶")
-            actionSheet(chat.displayTitle(), listOf(option)) { client.pin(chat.id, !chat.pinned) }
+            val current = client.state.value.chats.firstOrNull { it.id == chat.id } ?: chat
+            val items = mutableListOf<String>()
+            val actions = mutableListOf<() -> Unit>()
+            if (current.unread > 0 || current.markedUnread) {
+                items.add(ui("标记为已读"))
+                actions.add { client.markChatRead(current) }
+            } else {
+                items.add(ui("标记为未读"))
+                actions.add { client.markChatUnread(current) }
+            }
+            val muted = current.isMuted(client.state.value.mutedScopes)
+            items.add(ui(if (muted) "取消静音" else "静音"))
+            actions.add { client.muteChat(current, !muted) }
+            items.add(ui(if (current.pinned) "取消置顶" else "置顶"))
+            actions.add { client.pin(current.id, !current.pinned) }
+            actionSheet(current.title.ifBlank { ui("未命名会话") }, items) { actions[it]() }
             true
         }
         val empty = label("", 16, muted).apply { gravity = Gravity.CENTER; pad(12, 24) }
@@ -1913,7 +1932,10 @@ class MainActivity : ComponentActivity() {
         fun bind(id: Long, name: String, portrait: Portrait?) {
             if (tag != id) {
                 tag = id
-                background = round(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()], 40)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(avatarColors[Math.floorMod(id, avatarColors.size.toLong()).toInt()])
+                }
             }
             val value = name.ifBlank { "?" }
             initial.text = value.substring(0, value.offsetByCodePoints(0, 1))
@@ -1978,6 +2000,8 @@ class MainActivity : ComponentActivity() {
             date.visibility = if (time == 0L) View.GONE else View.VISIBLE
             val showCount = unread > 0
             val showBadge = showCount || chat?.markedUnread == true
+            title.setTypeface(Typeface.DEFAULT, if (showBadge) Typeface.BOLD else Typeface.NORMAL)
+            date.setTextColor(if (showBadge && !muted) blue else subtle)
             pin.visibility = if (!showBadge && chat?.pinned == true) View.VISIBLE else View.GONE
             badge.visibility = if (showBadge) View.VISIBLE else View.GONE
             if (showBadge) {
@@ -2442,7 +2466,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun groupProfile(chat: Chat, jump: (Long) -> Unit, tag: String? = null) {
-        if (closeProfile != null || (tag == null && chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL))) return
+        if (closeProfile != null || (tag == null && chat.kind !in setOf(ChatKind.PRIVATE, ChatKind.GROUP, ChatKind.CHANNEL))) return
         hideKeyboard()
         val account = client.state.value.account
         val sheet = column().apply { setBackgroundColor(white) }
@@ -2461,9 +2485,9 @@ class MainActivity : ComponentActivity() {
         var showSearch: () -> Unit = {}
         val header = LinearLayout(this).apply {
             setBackgroundColor(toolbarColor); gravity = Gravity.CENTER_VERTICAL
-            addView(tool(R.drawable.ic_menu_search, ui("搜索已加载消息")) { showSearch() })
-            addView(label(chat.title.ifBlank { ui("未命名会话") }, 18, headerInk, true).line(), flex())
             addView(tool(R.drawable.ic_menu_revert, ui("返回")) { close() })
+            addView(label(chat.title.ifBlank { ui("未命名会话") }, 18, headerInk, true).line(), flex())
+            addView(tool(R.drawable.ic_menu_search, ui("搜索已加载消息")) { showSearch() })
         }
         sheet.addView(header, fill, dp(56))
         searchRow.visibility = if (tag == null) View.GONE else View.VISIBLE
@@ -2509,33 +2533,97 @@ class MainActivity : ComponentActivity() {
                 } else null
             }
         }
+        var identityTitle: TextView? = null
+        var identityKind: TextView? = null
+        var identityAvatar: Avatar? = null
+        var profileBio: TextView? = null
+        var profileUsername: TextView? = null
+        var botMenuButton: MaterialButton? = null
+        fun showUsername(handle: String) {
+            val view = profileUsername ?: return
+            val clean = handle.trim().removePrefix("@")
+            if (clean.isBlank()) { view.visibility = View.GONE; return }
+            view.tag = clean
+            view.text = "@$clean"
+            view.visibility = View.VISIBLE
+        }
         if (tag == null) {
+            val isPrivate = chat.kind == ChatKind.PRIVATE
             val identity = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(toolbarColor); pad(18, 14) }
-            identity.addView(Avatar(28, allowPreview = true).apply { bind(chat.id, chat.title, chat.avatar) }, dp(74), dp(74))
-            val kind = ui(if (chat.kind == ChatKind.CHANNEL) "频道" else "群组")
-            val countLabel = label(kind, 14, headerHint)
+            val avatarView = Avatar(28, allowPreview = true).apply { bind(chat.id, chat.title, chat.avatar) }
+            val nameView = label(chat.title, 20, headerInk, true)
+            val usernameView = label("", 14, blue).apply {
+                visibility = View.GONE
+                setOnClickListener { v ->
+                    val handle = v.tag?.toString().orEmpty()
+                    if (handle.isNotBlank()) {
+                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                            ClipData.newPlainText("username", "@$handle"))
+                        Toast.makeText(this@MainActivity, ui("已复制用户名"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            profileUsername = usernameView
+            val countLabel = label(ui(when (chat.kind) {
+                ChatKind.CHANNEL -> "频道"
+                ChatKind.GROUP -> "群组"
+                else -> "用户"
+            }), 14, headerHint)
+            identityTitle = nameView
+            identityKind = countLabel
+            identityAvatar = avatarView
+            identity.addView(avatarView, dp(74), dp(74))
             identity.addView(column().apply {
-                pad(16, 0); addView(label(chat.title, 20, headerInk, true)); addView(countLabel)
+                pad(16, 0); addView(nameView); addView(usernameView); addView(countLabel)
             }, flex())
             summary.addView(identity, fill, wrap)
             val actions = LinearLayout(this).apply { pad(8, 6); setBackgroundColor(chrome) }
             actions.addView(action("聊天") { close() }, flex())
-            actions.addView(action("加入/退出") { membership(chat) }, flex())
+            if (!isPrivate) actions.addView(action("加入/退出") { membership(chat) }, flex())
+            if (isPrivate) {
+                val menu = action("打开机器人页面", true) {
+                    val s = client.state.value
+                    val bot = s.bot
+                    if (current() && bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || bot.menuText.isNotBlank())) {
+                        val title = bot.name.ifBlank { chat.title }
+                        close()
+                        openBotApp(chat.id, bot.userId, bot.menuUrl, title)
+                    }
+                }
+                menu.visibility = View.GONE
+                botMenuButton = menu
+                actions.addView(menu, flex())
+            }
             summary.addView(actions, fill, wrap)
             val bio = label(ui("正在获取个人资料…"), 16, ink).apply { setTextIsSelectable(true); pad(18, 12) }
+            profileBio = bio
             summary.addView(bio, fill, wrap)
-            val link = label("", 16, blue).apply { visibility = View.GONE; pad(18, 10); setTextIsSelectable(true) }
+            val link = label("", 16, blue).apply {
+                visibility = View.GONE; pad(18, 10); setTextIsSelectable(true)
+                setOnClickListener { v ->
+                    val url = v.tag?.toString().orEmpty()
+                    if (url.isNotBlank()) {
+                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("link", url))
+                        Toast.makeText(this@MainActivity, ui("已复制链接"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             summary.addView(link, fill, wrap)
+            var shareShown = false
             client.groupInfo(chat.id) { handle, description, count -> runOnUiThread {
                 if (current()) {
                     if (count > 0) countLabel.text = "$count " + ui(if (chat.kind == ChatKind.CHANNEL) "订阅者" else "成员")
                     bio.text = description.ifBlank { ui("暂无简介") }
                     if (handle.isNotBlank()) {
+                        showUsername(handle)
                         val url = "https://t.me/$handle"
-                        link.text = url; link.visibility = View.VISIBLE
-                        actions.addView(action("分享链接") {
-                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
-                        }, flex())
+                        link.tag = url; link.text = url; link.visibility = View.VISIBLE
+                        if (!shareShown) {
+                            shareShown = true
+                            actions.addView(action("分享链接") {
+                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
+                            }, flex())
+                        }
                     }
                 }
             } }
@@ -2567,6 +2655,27 @@ class MainActivity : ComponentActivity() {
             query.requestFocus(); getSystemService(InputMethodManager::class.java)?.showSoftInput(query, 0)
         }
         refreshProfile = { state ->
+            if (chat.kind == ChatKind.PRIVATE) {
+                val userId = chat.peerId.takeIf { it > 0 } ?: chat.id
+                val person = state.peer?.takeIf { it.id == userId }
+                val bot = state.bot
+                val displayName = person?.name?.takeIf { it.isNotBlank() }
+                    ?: bot?.name?.takeIf { it.isNotBlank() } ?: chat.title
+                identityTitle?.text = displayName
+                identityAvatar?.bind(userId, displayName, person?.avatar ?: chat.avatar)
+                identityKind?.text = ui(if (person?.isBot == true || bot != null) "机器人" else "用户")
+                val description = bot?.description?.takeIf { it.isNotBlank() } ?: person?.bio.orEmpty()
+                showUsername(person?.username?.takeIf { it.isNotBlank() } ?: bot?.username.orEmpty())
+                val bio = profileBio
+                if (bio != null) {
+                    if (description.isNotBlank()) bio.text = description
+                    else if ((person != null || bot != null) && bio.text == ui("正在获取个人资料…")) bio.text = ui("暂无简介")
+                }
+                val menuText = bot?.menuText
+                val canMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp || !menuText.isNullOrBlank())
+                botMenuButton?.visibility = if (canMenu) View.VISIBLE else View.GONE
+                if (canMenu) botMenuButton?.text = menuText?.takeIf { it.isNotBlank() } ?: ui("打开机器人页面")
+            }
             if (source !== state.messages) { source = state.messages; filter() }
             older.visibility = if (state.hasOlder) View.VISIBLE else View.GONE
             older.available(!state.loadingHistory)
@@ -3111,6 +3220,100 @@ class MainActivity : ComponentActivity() {
             client.sendCommand(account, conversationId, id, command)
     }
 
+    private fun chatMenu(chatId: Long, jump: (Long) -> Unit) {
+        val state = client.state.value
+        val chat = state.selected?.takeIf { it.id == chatId } ?: return
+        val muted = chat.isMuted(state.mutedScopes)
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        items += ui(if (muted) "取消静音" else "静音"); actions += { client.muteChat(chat, !muted) }
+        items += ui("搜索"); actions += { chatSearch(chatId, jump) }
+        items += ui("清空历史记录"); actions += { clearHistoryDialog(chat) }
+        if (chat.canReport) { items += ui("举报"); actions += { reportChatFlow(chat) } }
+        items += ui("删除并屏蔽"); actions += { deleteChatDialog(chat) }
+        actionSheet(chat.title.ifBlank { ui("会话操作") }, items, destructive = items.size - 1) { index -> actions[index]() }
+    }
+
+    private fun clearHistoryDialog(chat: Chat) {
+        fun apply(revoke: Boolean) {
+            MaterialAlertDialogBuilder(this).setTitle(ui("清空历史记录？"))
+                .setMessage(ui("将删除此会话中的全部消息，且无法恢复。"))
+                .setNegativeButton(ui("取消"), null)
+                .setPositiveButton(ui("清空")) { _, _ -> client.clearHistory(chat, revoke) }.show()
+        }
+        if (chat.canDeleteForAll) {
+            actionSheet(ui("清空历史记录"), listOf(ui("仅在我的设备上删除"), ui("为所有人删除")), 0) { index ->
+                apply(index == 1)
+            }
+        } else apply(false)
+    }
+
+    private fun deleteChatDialog(chat: Chat) {
+        MaterialAlertDialogBuilder(this).setTitle(ui("删除并屏蔽？"))
+            .setMessage(ui(if (chat.kind == ChatKind.PRIVATE)
+                "删除此会话并屏蔽该用户，对方将无法再向你发送消息。" else "删除此会话并屏蔽该来源，不再接收其消息。"))
+            .setNegativeButton(ui("取消"), null)
+            .setPositiveButton(ui("删除并屏蔽")) { _, _ -> client.deleteChat(chat, true) }.show()
+    }
+
+    private fun reportChatFlow(chat: Chat) {
+        fun submit(optionId: String, text: String, selected: List<Long>) {
+            client.reportChat(chat.id, selected, optionId, text) { result ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    when (result.type) {
+                        "reportChatResultOk" ->
+                            Toast.makeText(this, ui("已提交举报"), Toast.LENGTH_SHORT).show()
+                        "reportChatResultOptionRequired" -> {
+                            val opts = result.optJSONArray("options") ?: return@runOnUiThread
+                            val labels = mutableListOf<String>()
+                            val ids = mutableListOf<String>()
+                            for (i in 0 until opts.length()) {
+                                val o = opts.optJSONObject(i) ?: continue
+                                labels.add(o.optString("text"))
+                                ids.add(o.optString("id"))
+                            }
+                            if (labels.isNotEmpty()) actionSheet(ui(result.optString("title").ifBlank { "举报" }), labels) { index ->
+                                submit(ids[index], text, selected)
+                            }
+                        }
+                        "reportChatResultTextRequired" -> {
+                            val option = result.optString("option_id")
+                            val input = EditText(this).apply { hint = ui("补充说明（可选）") }
+                            MaterialAlertDialogBuilder(this).setTitle(ui("举报")).setView(input)
+                                .setNegativeButton(ui("取消"), null)
+                                .setPositiveButton(ui("提交")) { _, _ ->
+                                    submit(option, input.text?.toString().orEmpty(), selected)
+                                }.show()
+                        }
+                        "reportChatResultMessagesRequired" -> {
+                            val messages = client.state.value.messages.takeLast(50)
+                            if (messages.isEmpty()) {
+                                Toast.makeText(this, ui("暂无可举报的消息"), Toast.LENGTH_SHORT).show()
+                                return@runOnUiThread
+                            }
+                            val labels = messages.map { m ->
+                                val body = m.bubbleContent().text.ifBlank { m.text }.ifBlank { m.attachment?.name.orEmpty() }
+                                (m.sender.ifBlank { ui("消息") } + "：" + body).replace('\n', ' ').take(90)
+                            }
+                            val checked = BooleanArray(messages.size)
+                            MaterialAlertDialogBuilder(this).setTitle(ui("选择要举报的消息"))
+                                .setMultiChoiceItems(labels.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+                                .setNegativeButton(ui("取消"), null)
+                                .setPositiveButton(ui("举报")) { _, _ ->
+                                    val ids = messages.filterIndexed { idx, _ -> checked[idx] }.map { it.id }
+                                    if (ids.isEmpty()) Toast.makeText(this, ui("请选择至少一条消息"), Toast.LENGTH_SHORT).show()
+                                    else submit(optionId, text, ids)
+                                }.show()
+                        }
+                        else -> Toast.makeText(this, result.errorMessage() ?: ui("举报失败"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        submit("", "", emptyList())
+    }
+
     private fun conversation(id: Long) {
         val header = toolbar()
         val icon = Avatar(17, allowPreview = true)
@@ -3121,24 +3324,15 @@ class MainActivity : ComponentActivity() {
         var flashMessage: (Long) -> Unit = {}
         val chatKind = client.state.value.chats.firstOrNull { it.id == id }?.kind
             ?: client.state.value.selected?.takeIf { it.id == id }?.kind
-        if (chatKind == ChatKind.GROUP || chatKind == ChatKind.CHANNEL) {
-            (header.getChildAt(0) as? ImageButton)?.apply {
-                setImageResource(R.drawable.ic_menu_search)
-                contentDescription = ui("搜索消息")
-                setOnClickListener { chatSearch(id) { messageId -> jumpToMessage(messageId) } }
-            }
-        }
         fun details() {
-            client.state.value.selected?.takeIf { it.id == id }?.let {
-                if (it.kind == ChatKind.PRIVATE) privateProfile(it, jumpToMessage)
-                else groupProfile(it, jumpToMessage)
-            }
+            client.state.value.selected?.takeIf { it.id == id }?.let { groupProfile(it, jumpToMessage) }
         }
         header.addView(column().apply {
             pad(10, 0); addView(title); addView(subtitle); setOnClickListener { details() }
         }, flex())
-        val members = tool(R.drawable.ic_menu_info_details, ui("资料")) { details() }
-        header.addView(members)
+        if (chatKind != ChatKind.SECRET) {
+            header.addView(tool(R.drawable.ic_chat_menu, ui("更多")) { chatMenu(id, jumpToMessage) })
+        }
         val close = action(ui("结束")) {
             dialog = MaterialAlertDialogBuilder(this).setTitle(ui("结束秘密聊天？"))
                 .setMessage(ui("双方将无法在此会话继续发送消息。"))
@@ -3656,10 +3850,6 @@ class MainActivity : ComponentActivity() {
                 adSponsor.visibility = if (info.isBlank()) View.GONE else View.VISIBLE
                 adReport.visibility = if (ad.canBeReported) View.VISIBLE else View.GONE
             }
-            members.visibility = when (s.selected?.kind) {
-                ChatKind.GROUP, ChatKind.CHANNEL -> View.VISIBLE
-                else -> View.GONE
-            }
             empty.text = if (s.loadingHistory) ui("正在读取消息…") else ui("打个招呼吧  ฅ^•ﻌ•^ฅ")
             if (id !in memory.drafts && field.length() > 0) field.text.clear()
             val bot = s.bot?.takeIf { chat?.id == id && chat?.kind == ChatKind.PRIVATE }
@@ -3856,6 +4046,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun TextView.fitsWithStamp(width: Int, reserve: Int): Boolean =
+        !text.contains('\n') && android.text.Layout.getDesiredWidth(text, paint) + reserve <= width
+
     private inner class AlbumView : LinearLayout(this@MainActivity) {
         private val forward = label("", 12, muted, true).line().apply { pad(8, 0) }
         private val sender = label("", 13, blue, true).apply { pad(8, 3) }
@@ -3873,8 +4066,8 @@ class MainActivity : ComponentActivity() {
         init {
             orientation = VERTICAL
             pad(3, 3)
-            addView(forward)
             addView(sender)
+            addView(forward)
             addView(reply)
             addView(above, fill, wrap)
             addView(layer, fill, wrap)
@@ -3886,6 +4079,12 @@ class MainActivity : ComponentActivity() {
             val state = client.state.value
             forward.setTextIfChanged(if (first.forwardFrom.isNotBlank()) ui("转发自 ") + first.forwardFrom else "")
             forward.visibility = if (first.forwardFrom.isNotBlank()) VISIBLE else GONE
+            val hasOrigin = first.forwardChatId != 0L || first.forwardUserId != 0L
+            forward.isClickable = hasOrigin
+            forward.setOnClickListener(if (hasOrigin) OnClickListener {
+                closeProfile?.invoke()
+                client.openForward(first.forwardChatId, first.forwardMessageId, first.forwardUserId)
+            } else null)
             sender.setTextIfChanged(first.sender)
             sender.visibility = if (!first.outgoing && first.sender.isNotBlank()) VISIBLE else GONE
             sender.setOnClickListener(if (first.senderUsername.isNotBlank() && state.selected?.kind == ChatKind.GROUP)
@@ -3942,7 +4141,8 @@ class MainActivity : ComponentActivity() {
             val overlay = below.childCount == 0
             val status = group.map { it.status }.filter { it.isNotBlank() }.distinct().joinToString(" ")
             val time = if (timestamps) DateFormat.format("HH:mm", Date(group.last().date * 1000L)) else ""
-            val stampText = "$time  $status".trim()
+            val edit = if (group.any { it.edited }) ui("已编辑") else ""
+            val stampText = listOf(edit, time.toString(), status).filter { it.isNotBlank() }.joinToString("  ")
             stamp.setTextIfChanged(stampText)
             stamp.visibility = if (stampText.isEmpty()) GONE else VISIBLE
             stamp.setTextColor(if (overlay) Color.WHITE else muted)
@@ -3952,7 +4152,16 @@ class MainActivity : ComponentActivity() {
             }
             if (overlay) layer.addView(stamp, FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.BOTTOM).apply {
                 marginEnd = dp(5); bottomMargin = dp(4)
-            }) else below.addView(stamp, LinearLayout.LayoutParams(wrap, wrap).apply { gravity = Gravity.END })
+            }) else {
+                val last = below.getChildAt(belowCount - 1) as TextView
+                stamp.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+                val inline = stampText.isNotEmpty() && last.fitsWithStamp(width - paddingLeft - paddingRight,
+                    last.paddingLeft + last.paddingRight + stamp.measuredWidth)
+                below.addView(stamp, LinearLayout.LayoutParams(wrap, wrap).apply {
+                    gravity = Gravity.END
+                    if (inline) topMargin = -stamp.measuredHeight
+                })
+            }
         }
     }
 
@@ -4148,6 +4357,7 @@ class MainActivity : ComponentActivity() {
             ellipsize = null
             setLinkTextColor(blue)
         }
+
         private val previewBg = GradientDrawable()
         private var previewStyle = Int.MIN_VALUE
         private var placeholder = 0
@@ -4224,8 +4434,8 @@ class MainActivity : ComponentActivity() {
         init { audioPlay.setOnClickListener { media.performClick() } }
         private val box = column().apply {
             pad(11, 6)
-            addView(forward)
             addView(sender)
+            addView(forward)
             addView(reply)
             addView(visual)
             addView(info)
@@ -4316,6 +4526,12 @@ class MainActivity : ComponentActivity() {
             box.widthIfChanged(layerWidth)
             forward.setTextIfChanged(if (m.forwardFrom.isNotBlank()) ui("转发自 ") + m.forwardFrom else "")
             forward.visibility = if (m.forwardFrom.isNotBlank()) View.VISIBLE else View.GONE
+            val hasOrigin = m.forwardChatId != 0L || m.forwardUserId != 0L
+            forward.isClickable = hasOrigin
+            forward.setOnClickListener(if (hasOrigin) OnClickListener {
+                closeProfile?.invoke()
+                client.openForward(m.forwardChatId, m.forwardMessageId, m.forwardUserId)
+            } else null)
             sender.visibility = if (!joinedTop && !m.outgoing && m.sender.isNotBlank()) View.VISIBLE else View.GONE
             sender.setTextIfChanged(m.sender)
             sender.setOnClickListener(null)
@@ -4499,12 +4715,14 @@ class MainActivity : ComponentActivity() {
                 stamp.background = if (overlay) stampOverlayBg else null
             }
             stamp.setTextColor(if (overlay) Color.WHITE else muted)
-            val stampText = if (timestamps && !joinedBottom) {
-                (DateFormat.format("HH:mm", Date(m.date * 1000L)).toString() + "  " + m.status).trimEnd()
-            } else if (joinedBottom) "" else m.status
-            stamp.setTextIfChanged(stampText)
-            stamp.visibility = if (stampText.isBlank() || (joinedBottom && m.status.isBlank())) View.GONE else View.VISIBLE
+            val stampText = if (joinedBottom) "" else listOf(
+                if (m.edited) ui("已编辑") else "",
+                if (timestamps) DateFormat.format("HH:mm", Date(m.date * 1000L)).toString() else "",
+                m.status).filter { it.isNotBlank() }.joinToString("  ")
             val textEnd = !above && body.visibility == View.VISIBLE
+            val caption = textEnd && a != null
+            stamp.setTextIfChanged(stampText)
+            stamp.visibility = if (stampText.isBlank()) View.GONE else View.VISIBLE
             val reserve = if (stamp.visibility == View.VISIBLE) {
                 if (measuredStampText != stampText) {
                     stamp.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
@@ -4514,9 +4732,14 @@ class MainActivity : ComponentActivity() {
                 }
                 measuredStampWidth + dp(4)
             } else 0
-            val caption = textEnd && a != null
-            body.paddingIfChanged(0, if (caption) dp(4) else 0, if (textEnd && !caption) reserve else 0,
-                if (caption && reserve > 0) measuredStampHeight + dp(3) else if (above) dp(4) else 0)
+            val captionWidth = when {
+                visual.visibility == View.VISIBLE -> visualW
+                infoWidth > 0 -> infoWidth
+                else -> dp(available)
+            }
+            val inline = caption && reserve > 0 && body.fitsWithStamp(captionWidth, reserve)
+            body.paddingIfChanged(0, if (caption) dp(4) else 0, if (textEnd && (!caption || inline)) reserve else 0,
+                if (inline) 0 else if (caption && reserve > 0) measuredStampHeight + dp(3) else if (above) dp(4) else 0)
             media.paddingIfChanged(if (audio || document) dp(9) else 0, 0, if (!textEnd && !above) reserve + dp(5) else 0, 0)
         }
     }

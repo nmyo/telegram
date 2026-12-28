@@ -21,7 +21,8 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val secretId: Int = 0, val secretState: SecretState = SecretState.PENDING, val lastDate: Int = 0, val avatar: Portrait? = null,
     val peerId: Long = 0, val markedUnread: Boolean = false, val muteOverride: Boolean? = null,
     val lastReadInbox: Long = 0, val canSend: Boolean = true, val notificationSettings: JSONObject? = null,
-    val adminCanPost: Boolean = false)
+    val adminCanPost: Boolean = false, val canDeleteForSelf: Boolean = false,
+    val canDeleteForAll: Boolean = false, val canReport: Boolean = false, val lastMessageId: Long = 0)
 
 internal fun unreadLabel(count: Int): String {
     if (count <= 0) return ""
@@ -48,7 +49,9 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val buttons: List<List<MessageButton>> = emptyList(), val forwardFrom: String = "", val pinTargetId: Long = 0,
     val selfDestruct: Boolean = false, val selfDestructTime: Int = 0, val selfDestructImmediately: Boolean = false,
     val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0, val sponsored: SponsoredMessage? = null,
-    val unreadDivider: Boolean = false)
+    val unreadDivider: Boolean = false, val forwardChatId: Long = 0, val forwardMessageId: Long = 0,
+    val forwardUserId: Long = 0, val edited: Boolean = false,
+    val styles: List<MessageStyle> = emptyList())
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
@@ -102,7 +105,9 @@ internal enum class SharedTab(val title: String) {
     }
 }
 
-data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long)
+data class Device(val id: Long, val name: String, val app: String, val current: Boolean, val active: Long,
+    val platform: String = "", val system: String = "", val version: String = "", val ip: String = "",
+    val location: String = "")
 data class ChatFolder(val id: Int, val title: String)
 enum class Connection(val title: String?) {
     WAITING("等待网络…"), PROXY("正在连接代理…"), CONNECTING("连接中…"), UPDATING("刷新中…"), READY(null)
@@ -166,7 +171,7 @@ interface Client {
     fun resendCode()
     fun loadChats()
     fun selectFolder(id: Int)
-    fun open(chat: Chat)
+    fun open(chat: Chat, jump: Long = 0)
     fun online(online: Boolean)
     fun typing(chatId: Long)
     fun openContent(chatId: Long, messageId: Long)
@@ -198,10 +203,16 @@ interface Client {
     fun showPanel(panel: Panel)
     fun search(query: String)
     fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit)
+    fun openForward(chatId: Long, messageId: Long, userId: Long)
+    fun clearHistory(chat: Chat, revoke: Boolean = false)
+    fun deleteChat(chat: Chat, block: Boolean)
+    fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String, done: (JSONObject) -> Unit)
     fun openPerson(person: Person)
     fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
     fun closeWebApp(launchId: Long) {}
     fun muteChat(chat: Chat, muted: Boolean) {}
+    fun markChatRead(chat: Chat) {}
+    fun markChatUnread(chat: Chat) {}
     fun startSecret(person: Person)
     fun closeSecret(chatId: Long)
     fun preferences(previews: Boolean, timestamps: Boolean)

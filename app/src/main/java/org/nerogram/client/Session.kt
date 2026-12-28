@@ -94,7 +94,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 val item = list.optJSONObject(index) ?: return@mapNotNull null
                 val id = item.optString("id").toLongOrNull() ?: return@mapNotNull null
                 Device(id, item.optString("device_model"), item.optString("application_name"),
-                    item.optBoolean("is_current", true), item.optLong("last_active_date"))
+                    item.optBoolean("is_current", true), item.optLong("last_active_date"),
+                    item.optString("platform"), item.optString("system_version"),
+                    item.optString("application_version"), item.optString("ip_address"),
+                    item.optString("location"))
             }.sortedWith(compareByDescending<Device> { it.current }.thenByDescending { it.active }) }
             screen = screen.copy(devices = devices, loadingDevices = false, error = result.errorMessage())
         }
@@ -486,7 +489,32 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    fun open(chat: Chat) {
+    fun markChatRead(chat: Chat) {
+        if (screen.auth != Auth.READY || chat.kind == ChatKind.SECRET) return
+        val source = if (screen.selected?.id == chat.id) "messageSourceChatHistory" else "messageSourceChatList"
+        if (chat.markedUnread) write(td("toggleChatIsMarkedAsUnread", "chat_id" to chat.id, "is_marked_as_unread" to false))
+        if (chat.unread <= 0) return
+        fun view(ids: List<Long>) {
+            if (ids.isEmpty()) return
+            val messages = JSONArray()
+            ids.forEach { messages.put(it) }
+            write(td("viewMessages", "chat_id" to chat.id, "message_ids" to messages,
+                "source" to td(source), "force_read" to true))
+        }
+        if (chat.lastMessageId > 0L) view(listOf(chat.lastMessageId))
+        else request(td("getChatHistory", "chat_id" to chat.id, "from_message_id" to 0L,
+            "offset" to 0, "limit" to 1, "only_local" to false)) { result ->
+            val id = result.optJSONArray("messages")?.optJSONObject(0)?.optLong("id") ?: 0L
+            if (id > 0L) view(listOf(id))
+        }
+    }
+
+    fun markChatUnread(chat: Chat) {
+        if (screen.auth != Auth.READY || chat.kind == ChatKind.SECRET) return
+        write(td("toggleChatIsMarkedAsUnread", "chat_id" to chat.id, "is_marked_as_unread" to true))
+    }
+
+    fun open(chat: Chat, jump: Long = 0) {
         if (screen.auth != Auth.READY) return
         closeConversation()
         val peer = if (chat.kind == ChatKind.PRIVATE) store.person(privatePeerId(chat)) else null
@@ -496,11 +524,79 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             unreadCount = if (chat.unread > 0) chat.unread else 0,
             peer = peer, bot = null, pinnedMessages = emptyList())
         write(td("openChat", "chat_id" to chat.id))
+        if (chat.markedUnread) write(td("toggleChatIsMarkedAsUnread", "chat_id" to chat.id, "is_marked_as_unread" to false))
         loadCommands(chat)
         loadPinned(chat)
         loadAds(chat)
         loadChannelPermissions(chat)
-        loadOlder()
+        if (jump > 0) jumpToMessage(chat.id, jump) else loadOlder()
+    }
+
+    fun openForward(chatId: Long, messageId: Long, userId: Long) {
+        if (screen.auth != Auth.READY) return
+        if (userId > 0) {
+            request(td("createPrivateChat", "user_id" to userId, "force" to false)) { response ->
+                if (response.type == "chat") open(store.readChat(response))
+                else screen = screen.copy(error = response.errorMessage() ?: "无法打开来源用户")
+            }
+            return
+        }
+        if (chatId <= 0) return
+        val cached = store.chat(chatId)
+        if (cached != null) {
+            open(cached, messageId)
+            return
+        }
+        request(td("getChat", "chat_id" to chatId)) { response ->
+            if (response.type == "chat") open(store.readChat(response), messageId)
+            else screen = screen.copy(error = response.errorMessage() ?: "无法打开发送来源")
+        }
+    }
+
+    fun clearHistory(chat: Chat, revoke: Boolean = false) {
+        if (screen.selected?.id != chat.id || chat.kind == ChatKind.SECRET) return
+        val page = generation
+        request(td("deleteChatHistory", "chat_id" to chat.id, "remove_from_chat_list" to false,
+            "revoke" to revoke)) { result ->
+            if (page != generation) return@request
+            if (result.type == "ok") {
+                screen = screen.copy(messages = emptyList(), pinnedMessages = emptyList(),
+                    hasOlder = false, jumpTarget = 0)
+            } else screen = screen.copy(error = result.errorMessage() ?: "清空失败")
+        }
+    }
+
+    fun deleteChat(chat: Chat, block: Boolean) {
+        if (screen.auth != Auth.READY) return
+        val page = generation
+        fun remove() {
+            request(td("deleteChat", "chat_id" to chat.id)) { result ->
+                if (page != generation) return@request
+                if (result.type == "ok") {
+                    if (screen.selected?.id == chat.id) showPanel(Panel.CHATS)
+                } else screen = screen.copy(error = result.errorMessage() ?: "删除失败")
+            }
+        }
+        if (!block) { remove(); return }
+        val sender = if (chat.kind == ChatKind.PRIVATE)
+            td("messageSenderUser", "user_id" to (chat.peerId.takeIf { it > 0 } ?: chat.id))
+        else td("messageSenderChat", "chat_id" to chat.id)
+        request(td("setMessageSenderBlockList", "sender_id" to sender,
+            "block_list" to td("blockListMain"))) { result ->
+            if (page != generation) return@request
+            if (result.type == "ok") remove()
+            else screen = screen.copy(error = result.errorMessage() ?: "屏蔽失败")
+        }
+    }
+
+    fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String,
+                   done: (JSONObject) -> Unit) {
+        val ids = org.json.JSONArray()
+        messageIds.forEach { ids.put(it) }
+        request(td("reportChat", "chat_id" to chatId, "option_id" to optionId,
+            "message_ids" to ids, "text" to text)) { result ->
+            done(result)
+        }
     }
 
     private var permissionRequest = 0L
@@ -603,15 +699,18 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
         if (chat.kind == ChatKind.PRIVATE) {
             val userId = privatePeerId(chat)
-            val bio = full.optJSONObject("bio")?.let { store.contentText(it) }.orEmpty()
+            val bio = full.optJSONObject("bio")?.optString("text").orEmpty()
             val info = full.optJSONObject("bot_info")
             if (info != null) {
                 append(info, "")
+                store.setBio(userId, bio)
                 readBotProfile(chat, userId, info, bio)
             }
             val existing = screen.peer?.takeIf { it.id == userId } ?: store.person(userId)
-            if (existing != null && bio.isNotBlank() && bio != existing.bio)
+            if (existing != null && bio.isNotBlank() && bio != existing.bio) {
+                store.setBio(userId, bio)
                 screen = screen.copy(peer = existing.copy(bio = bio))
+            }
             if (screen.peer == null || screen.bot != null && store.person(userId) == null || store.person(userId) == null) {
                 request(td("getUser", "user_id" to userId)) { result ->
                     if (page != generation || screen.selected?.id != chat.id || result.type != "user" || result.optLong("id") != userId) return@request
@@ -1165,8 +1264,49 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun groupInfo(chatId: Long, done: (String, String, Int) -> Unit) {
         val chat = screen.selected ?: return
-        if (chat.id != chatId || chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) return
+        if (chat.id != chatId) return
         val page = generation
+        if (chat.kind == ChatKind.PRIVATE) {
+            val userId = privatePeerId(chat)
+            fun finish(person: Person?, handle: String, description: String) {
+                if (page != generation) return
+                val updatedPerson = person?.copy(bio = description)
+                if (updatedPerson != null) store.setBio(userId, description)
+                val botUpdated = screen.bot?.let { b ->
+                    if (b.userId == userId) b.copy(description = description, username = b.username.ifBlank { handle }) else b
+                }
+                screen = screen.copy(
+                    peer = if (updatedPerson != null && (screen.peer == null || screen.peer?.id == userId))
+                        updatedPerson else screen.peer,
+                    bot = botUpdated ?: screen.bot)
+                done(handle, description, 0)
+            }
+            val cached = store.person(userId) ?: screen.peer?.takeIf { it.id == userId }
+            request(td("getUserFullInfo", "user_id" to userId)) { full ->
+                if (page != generation) return@request
+                if (full.type == "error") {
+                    val botDescription = screen.bot?.description.orEmpty()
+                    val existingBio = cached?.bio.orEmpty()
+                    finish(cached, cached?.username.orEmpty(), botDescription.ifBlank { existingBio })
+                    return@request
+                }
+                val bio = full.optJSONObject("bio")?.optString("text").orEmpty()
+                val botInfo = full.optJSONObject("bot_info")
+                val botDescription = botInfo?.optString("description").orEmpty()
+                    .ifBlank { botInfo?.optString("short_description").orEmpty() }
+                val description = botDescription.ifBlank { bio }
+                val current = store.person(userId) ?: screen.peer?.takeIf { it.id == userId }
+                if (current != null) finish(current, current.username, description)
+                else request(td("getUser", "user_id" to userId)) user@{ result ->
+                    if (page != generation) return@user
+                    if (result.type != "user") { finish(null, "", description); return@user }
+                    val person = store.readUser(result)
+                    finish(person, person.username, description)
+                }
+            }
+            return
+        }
+        if (chat.kind !in setOf(ChatKind.GROUP, ChatKind.CHANNEL)) return
         request(td("getChat", "chat_id" to chatId)) { result ->
             if (page != generation) return@request
             val key = if (chat.supergroup) "supergroup_id" else "basic_group_id"
@@ -1216,8 +1356,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
-    private fun textContent(text: String) = td("inputMessageText", "text" to
-        td("formattedText", "text" to text, "entities" to JSONArray()))
+    var parseMarkdown: (JSONObject) -> JSONObject = { it }
+    private fun formatted(text: String) = parseMarkdown(td("formattedText", "text" to text, "entities" to JSONArray()))
+    private fun textContent(text: String) = td("inputMessageText", "text" to formatted(text))
 
     fun reply(chatId: Long, messageId: Long, text: String) {
         if (text.isBlank()) return
@@ -1264,7 +1405,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (kind == MediaKind.STICKER || kind == MediaKind.VOICE && files.size > 1) return
         if (!files.all { it.kind == kind } && !files.all { it.kind == MediaKind.PHOTO || it.kind == MediaKind.VIDEO }) return
         val contents = files.map { it.kind.content(it.path, it.width, it.height, it.duration) }
-        if (caption.isNotBlank()) contents.first().put("caption", td("formattedText", "text" to caption, "entities" to JSONArray()))
+        if (caption.isNotBlank()) contents.first().put("caption", formatted(caption))
         if (contents.size == 1) sendContent(chatId, contents.single())
         else sendRequest(chatId, td("sendMessageAlbum", "chat_id" to chatId, "input_message_contents" to JSONArray(contents)), false)
     }

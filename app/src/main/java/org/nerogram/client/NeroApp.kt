@@ -88,6 +88,10 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                 do {
                     val id = JsonClient.createClientId()
                     val session = Session({ parameters(account) }) { JsonClient.send(id, it.toString()) }
+                    session.parseMarkdown = { source ->
+                        JsonClient.execute(td("parseMarkdown", "text" to source).toString())
+                            ?.let { JSONObject(it) }?.takeIf { it.type == "formattedText" } ?: source
+                    }
                     session.configure(account)
                     session.downloadActivity = transfers::downloads
                     session.otherCache = {
@@ -177,7 +181,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         }
     }
     override fun openMention(chatId: Long, link: MessageLink) { actions.add { openMention(chatId, link) } }
-    override fun open(chat: Chat) { actions.add { open(chat) } }
+    override fun open(chat: Chat, jump: Long) { actions.add { open(chat, jump) } }
     override fun online(online: Boolean) { actions.add { online(online) } }
     override fun typing(chatId: Long) { actions.add { typing(chatId) } }
     override fun openContent(chatId: Long, messageId: Long) { actions.add { openContent(chatId, messageId) } }
@@ -242,11 +246,17 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun startSecret(person: Person) { actions.add { startSecret(person) } }
     override fun closeSecret(chatId: Long) { actions.add { closeSecret(chatId) } }
     override fun openPerson(person: Person) { actions.add { openPerson(person) } }
+    override fun openForward(chatId: Long, messageId: Long, userId: Long) { actions.add { openForward(chatId, messageId, userId) } }
+    override fun clearHistory(chat: Chat, revoke: Boolean) { actions.add { clearHistory(chat, revoke) } }
+    override fun deleteChat(chat: Chat, block: Boolean) { actions.add { deleteChat(chat, block) } }
+    override fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String, done: (JSONObject) -> Unit) { actions.add { reportChat(chatId, messageIds, optionId, text, done) } }
     override fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) {
         actions.add { openBotWebApp(chatId, botUserId, url, done) }
     }
     override fun closeWebApp(launchId: Long) { actions.add { closeWebApp(launchId) } }
     override fun muteChat(chat: Chat, muted: Boolean) { actions.add { muteChat(chat, muted) } }
+    override fun markChatRead(chat: Chat) { actions.add { markChatRead(chat) } }
+    override fun markChatUnread(chat: Chat) { actions.add { markChatUnread(chat) } }
     override fun preferences(previews: Boolean, timestamps: Boolean) {
         prefs.edit().putBoolean("previews", previews).putBoolean("timestamps", timestamps).apply()
         actions.add { preferences(previews, timestamps) }

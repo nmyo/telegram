@@ -3,6 +3,11 @@ package org.nerogram.client
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Typeface
+import android.text.style.StyleSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.TypefaceSpan
+import android.text.style.UnderlineSpan
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ClickableSpan
@@ -41,6 +46,30 @@ private fun webUrl(raw: String): String? {
     if (uri.rawUserInfo != null || uri.port !in -1..65535 || uri.rawAuthority.endsWith(':')) return null
     if (!explicit && '.' !in host) return null
     return url
+}
+
+data class MessageStyle(val start: Int, val end: Int, val type: String)
+
+internal fun JSONObject.messageStyles(body: String): List<MessageStyle> {
+    val formatted = optJSONObject(if (type == "messageText") "text" else "caption") ?: return emptyList()
+    val text = formatted.optString("text")
+    val entities = formatted.optJSONArray("entities") ?: return emptyList()
+    if (text.isEmpty() || !body.endsWith(text)) return emptyList()
+    val base = body.length - text.length
+    return buildList {
+        for (i in 0 until entities.length()) {
+            val entity = entities.optJSONObject(i) ?: continue
+            val start = entity.optInt("offset", -1)
+            val length = entity.optInt("length")
+            if (start !in text.indices || length !in 1..(text.length - start)) continue
+            val kind = entity.optJSONObject("type")?.type ?: continue
+            when (kind) {
+                "textEntityTypeBold", "textEntityTypeItalic", "textEntityTypeUnderline", "textEntityTypeStrikethrough",
+                "textEntityTypeCode", "textEntityTypePre", "textEntityTypePreCode" ->
+                    add(MessageStyle(base + start, base + start + length, kind))
+            }
+        }
+    }
 }
 
 internal fun JSONObject.messageLinks(body: String): List<MessageLink> {
@@ -166,9 +195,11 @@ internal fun Message.bubbleContent(): Message {
     if (attachment == null) return this
     val header = text.substringBefore('\n')
     if (!header.startsWith('[')) return this
-    if (text == header) return copy(text = "", links = emptyList())
+    if (text == header) return copy(text = "", links = emptyList(), styles = emptyList())
     val prefix = header + "\n"
-    return copy(text = text.drop(prefix.length), links = links.map {
+    return copy(text = text.drop(prefix.length), styles = styles.map {
+        it.copy(start = it.start - prefix.length, end = it.end - prefix.length)
+    }, links = links.map {
         it.copy(start = it.start - prefix.length, end = it.end - prefix.length)
     })
 }
@@ -177,17 +208,29 @@ internal fun TextView.bindLinks(m: Message, mention: (MessageLink) -> Unit) {
     setOnTouchListener(null)
     // Selectable TextViews can dispatch spans themselves on UP, including after a drag.
     linksClickable = false
-    if (m.links.isEmpty()) {
+    if (m.links.isEmpty() && m.styles.isEmpty()) {
         text = m.text
         return
     }
     val styled = SpannableString(m.text)
+    for (style in m.styles) {
+        if (style.start < 0 || style.end <= style.start || style.end > styled.length) continue
+        val span = when (style.type) {
+            "textEntityTypeBold" -> StyleSpan(Typeface.BOLD)
+            "textEntityTypeItalic" -> StyleSpan(Typeface.ITALIC)
+            "textEntityTypeUnderline" -> UnderlineSpan()
+            "textEntityTypeStrikethrough" -> StrikethroughSpan()
+            else -> TypefaceSpan("monospace")
+        }
+        styled.setSpan(span, style.start, style.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
     for (link in m.links) {
         if (link.start < 0 || link.end <= link.start || link.end > styled.length) continue
         if (!link.isCommand && !link.isTag && link.userId <= 0 && !publicHandle.matches(link.url) && webUrl(link.url) != link.url) continue
         styled.setSpan(WebSpan(link, mention), link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     text = styled
+    if (m.links.isEmpty()) return
     val slop = ViewConfiguration.get(context).scaledTouchSlop
     var down: WebSpan? = null
     var x = 0f

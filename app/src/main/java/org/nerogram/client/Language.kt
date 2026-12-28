@@ -208,6 +208,8 @@ internal fun Context.ui(text: String): String {
         "已置顶" -> "Pinned"
         "%d 条未读消息" -> "%d unread messages"
         "标记为未读" -> "Marked as unread"
+        "标记为已读" -> "Mark as read"
+        "已编辑" -> "Edited"
         "发起聊天" -> "New chat"
         "输入名称或用户名，搜索本地和公开聊天" -> "Enter a name or username to search your chats and public chats."
         "正在搜索…" -> "Searching…"
