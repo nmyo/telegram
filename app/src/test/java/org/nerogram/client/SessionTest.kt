@@ -47,6 +47,28 @@ class SessionTest {
         assertEquals(listOf("a"), failed); assertEquals(1L, client.screen.sentCount)
     }
 
+    @Test fun markdownEntitiesSurviveSendAndEditUpdates() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.single())
+        fun formatted(kind: String) = td("formattedText", "text" to "😀hello", "entities" to JSONArray().put(
+            td("textEntity", "offset" to 2, "length" to 5, "type" to td(kind))))
+        client.parseMarkdown = {
+            assertEquals("😀||hello||", it.getString("text"))
+            formatted("textEntityTypeSpoiler")
+        }
+        client.send("😀||hello||")
+        val request = wire.last { it.type == "sendMessage" }
+        val content = td("messageText", "text" to request.getJSONObject("input_message_content").getJSONObject("text"))
+        reply(request, msg(7).put("is_outgoing", true).put("content", content))
+        val sent = client.screen.messages.single()
+        assertEquals(MessageStyle(2, 7, "textEntityTypeSpoiler"), sent.styles.single())
+        assertNotNull(sent.editSource)
+        client.receive(td("updateMessageContent", "chat_id" to 1, "message_id" to 7,
+            "new_content" to td("messageText", "text" to formatted("textEntityTypeBlockQuote"))))
+        val updated = client.screen.messages.single()
+        assertEquals("textEntityTypeBlockQuote", updated.styles.single().type)
+        assertTrue(updated.editSource!!.contains("textEntityTypeBlockQuote"))
+    }
+
     @Test fun textBurstDoesNotWaitForPreviousTdlibResponse() {
         auth("Ready"); chat(1, "10"); client.open(client.screen.chats.single())
         client.send("one"); client.send("two")
@@ -333,6 +355,15 @@ class SessionTest {
         assertEquals(next, client.screen.activePlayback)
         client.receive(td("updateDeleteMessages", "chat_id" to 1L, "message_ids" to JSONArray().put(3)))
         assertNull(client.screen.audioStep(next, 1, false))
+        client.jumpToPlayback(first)
+        assertEquals(2L, client.screen.selected?.id)
+        client.jumpToPlayback(next)
+        assertEquals(1L, client.screen.selected?.id)
+        val history = wire.last { it.type == "getChatHistory" }
+        assertEquals(2L, history.getLong("from_message_id"))
+        reply(history, td("messages", "messages" to JSONArray().put(msg(2))))
+        assertEquals(2L, client.screen.jumpTarget)
+        assertEquals(next, client.screen.activePlayback)
         client.playback(null)
         assertFalse(next.valid(client.screen))
         assertTrue(client.screen.playbackQueue.isEmpty())

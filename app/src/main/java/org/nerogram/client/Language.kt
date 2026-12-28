@@ -252,6 +252,8 @@ internal fun Context.ui(text: String): String {
         "置顶" -> "Pin"
         "已置顶" -> "Pinned"
         "%d 条未读消息" -> "%d unread messages"
+        "跳转到消息" -> "Go to message"
+        "显示剧透" -> "Reveal spoiler"
         "已读" -> "Read"
         "未读" -> "Unread"
         "标记为未读" -> "Marked as unread"

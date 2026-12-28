@@ -209,7 +209,8 @@ internal class Timeline {
             if (sender?.type == "messageSenderUser") sender.optLong("user_id") else 0L,
             raw.optLong("via_bot_user_id"), null, false,
             origin?.chatId ?: 0L, origin?.messageId ?: 0L, origin?.userId ?: 0L,
-            raw.optInt("edit_date") > 0, content.messageStyles(text))
+            raw.optInt("edit_date") > 0, content.messageStyles(text),
+            if (raw.optBoolean("is_outgoing")) content.editSource() else null)
     }
 
     private data class ForwardOrigin(val label: String, val chatId: Long = 0L,
@@ -377,7 +378,7 @@ internal class Timeline {
                 fun Message.updated() = if (this.id == messageId) copy(text = bodyText, links = content.messageLinks(bodyText),
                     captionAbove = content.optBoolean("show_caption_above_media"),
                     attachment = if (shareable || selfDestruct) content.attachment() else null,
-                    styles = content.messageStyles(bodyText),
+                    styles = content.messageStyles(bodyText), editSource = if (outgoing) content.editSource() else null,
                     pinTargetId = if (content.type == "messagePinMessage") content.optLong("message_id") else 0L) else this
                 val changed = screen.shared[messageId]?.updated()
                 return screen.copy(messages = screen.messages.map { it.updated() },

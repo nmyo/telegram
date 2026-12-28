@@ -211,6 +211,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
             loadOlder()
         }
     }
+    override fun jumpToPlayback(key: PlaybackKey) { actions.add { jumpToPlayback(key) } }
     override fun jumpToMessage(chatId: Long, messageId: Long) { actions.add { jumpToMessage(chatId, messageId) } }
     override fun clearJumpTarget() { actions.add { clearJumpTarget() } }
     override fun sendCommand(account: Int, conversationId: Long, chatId: Long, command: String) {

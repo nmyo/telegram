@@ -58,7 +58,7 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0, val sponsored: SponsoredMessage? = null,
     val unreadDivider: Boolean = false, val forwardChatId: Long = 0, val forwardMessageId: Long = 0,
     val forwardUserId: Long = 0, val edited: Boolean = false,
-    val styles: List<MessageStyle> = emptyList())
+    val styles: List<MessageStyle> = emptyList(), val editSource: String? = null)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
@@ -221,6 +221,7 @@ interface Client {
     fun back()
     fun loadOlder()
     fun jumpToMessage(chatId: Long, messageId: Long)
+    fun jumpToPlayback(key: PlaybackKey)
     fun clearJumpTarget()
     fun send(text: String, failed: () -> Unit)
     fun sendFiles(account: Int, conversation: Long, chatId: Long, files: List<OutgoingFile>, caption: String)

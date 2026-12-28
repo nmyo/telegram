@@ -52,6 +52,16 @@ private fun webUrl(raw: String): String? {
     return url
 }
 
+internal fun JSONObject.editSource(): String? = if (type == "messageText")
+    optJSONObject("text")?.takeIf { (it.optJSONArray("entities")?.length() ?: 0) > 0 }?.toString() else null
+
+internal fun Message.markdownForEdit(): String {
+    val source = editSource ?: return text
+    val query = td("getMarkdownText", "text" to JSONObject(source))
+    val result = org.drinkless.tdlib.JsonClient.execute(query.toString()) ?: return text
+    return JSONObject(result).takeIf { it.type == "formattedText" }?.optString("text") ?: text
+}
+
 data class MessageStyle(val start: Int, val end: Int, val type: String)
 
 internal fun JSONObject.messageStyles(body: String): List<MessageStyle> {
@@ -69,6 +79,7 @@ internal fun JSONObject.messageStyles(body: String): List<MessageStyle> {
             val kind = entity.optJSONObject("type")?.type ?: continue
             when (kind) {
                 "textEntityTypeBold", "textEntityTypeItalic", "textEntityTypeUnderline", "textEntityTypeStrikethrough",
+                "textEntityTypeSpoiler", "textEntityTypeBlockQuote", "textEntityTypeExpandableBlockQuote",
                 "textEntityTypeCode", "textEntityTypePre", "textEntityTypePreCode" ->
                     add(MessageStyle(base + start, base + start + length, kind))
             }
@@ -190,8 +201,13 @@ internal fun Message.bubbleContent(): Message {
 internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modifier, mention: (MessageLink) -> Unit) {
     val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
-    val links = remember(m.text, m.links) {
-        m.links.filter { it.start >= 0 && it.end > it.start && it.end <= m.text.length &&
+    var revealed by remember(m.id, m.text, m.styles) { mutableStateOf(false) }
+    val spoilers = remember(m.styles, m.text, revealed) {
+        if (revealed) emptyList() else m.styles.filter { it.type == "textEntityTypeSpoiler" &&
+            it.start >= 0 && it.end in (it.start + 1)..m.text.length }.map { MessageLink(it.start, it.end, "") }
+    }
+    val links = remember(m.text, m.links, spoilers) {
+        spoilers + m.links.filter { link -> spoilers.none { it.start < link.end && it.end > link.start } }.filter { it.start >= 0 && it.end > it.start && it.end <= m.text.length &&
             (it.isCommand || it.isTag || it.userId > 0 || publicHandle.matches(it.url) || webUrl(it.url) == it.url) }
     }
     val text = remember(m.text, m.styles, links, accent) {
@@ -204,11 +220,18 @@ internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modi
                     "textEntityTypeItalic" -> SpanStyle(fontStyle = FontStyle.Italic)
                     "textEntityTypeUnderline" -> SpanStyle(textDecoration = TextDecoration.Underline)
                     "textEntityTypeStrikethrough" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                    "textEntityTypeSpoiler" -> continue
+                    "textEntityTypeBlockQuote", "textEntityTypeExpandableBlockQuote" ->
+                        SpanStyle(color = accent, background = accent.copy(alpha = .12f))
                     else -> SpanStyle(fontFamily = FontFamily.Monospace)
                 }
                 addStyle(span, s.start, s.end)
             }
-            for (link in links) addStyle(SpanStyle(color = accent, textDecoration = TextDecoration.Underline), link.start, link.end)
+            for (link in links) {
+                val span = if (link in spoilers) SpanStyle(color = accent, background = accent)
+                    else SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
+                addStyle(span, link.start, link.end)
+            }
         }
     }
     if (links.isEmpty()) {
@@ -223,12 +246,12 @@ internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modi
             Toast.makeText(context, context.ui("无法打开链接"), Toast.LENGTH_SHORT).show()
         }
     }
-    val activate by rememberUpdatedState<(MessageLink) -> Unit>({ if (it.hidden) pending = it else open(it) })
+    val activate by rememberUpdatedState<(MessageLink) -> Unit>({ if (it in spoilers) revealed = true else if (it.hidden) pending = it else open(it) })
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     // Leave down and moves to the bubble's long press and the scrolling parent.
     Text(text, modifier.semantics {
         customActions = links.map { link ->
-            CustomAccessibilityAction(m.text.substring(link.start, link.end)) { activate(link); true }
+            CustomAccessibilityAction(if (link in spoilers) context.ui("显示剧透") else m.text.substring(link.start, link.end)) { activate(link); true }
         }
     }.pointerInput(m.id, text, links) {
         awaitEachGesture {

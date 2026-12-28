@@ -49,21 +49,22 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
     val state by client.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).clip(CircleShape)
-            .background(colors.surfaceContainer).padding(4.dp).selectableGroup()) {
+        Row(Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 320.dp)
+            .fillMaxWidth(.84f).padding(vertical = 3.dp).clip(CircleShape)
+            .background(colors.surfaceContainer).padding(2.dp).selectableGroup()) {
             destinations.forEach { (panel, label, icons) ->
                 val selected = current == panel
                 val tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
-                Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(CircleShape)
+                Column(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
                     .background(if (selected) colors.secondaryContainer else colors.surfaceContainer)
                     .selectable(selected, role = Role.Tab) { if (!selected) client.showPanel(panel) }
-                    .padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                    .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
                     val icon = if (selected) icons.second else icons.first
                     if (panel == Panel.PROFILE) {
                         Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
-                            Modifier.size(24.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
-                    } else Icon(painterResource(icon), null, Modifier.size(24.dp), tint)
+                            Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
+                    } else Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
                     Text(LocalContext.current.ui(label), color = tint, style = MaterialTheme.typography.labelMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

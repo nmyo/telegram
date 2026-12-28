@@ -310,7 +310,7 @@ internal fun PeerProfile(client: Client, pictures: Pictures, account: Int, initi
                     }
                 }
             }
-            MiniAudio(client, (context.applicationContext as NeroApp).transfers.player, account)
+            MiniAudio(client, (context.applicationContext as NeroApp).transfers.player, account, close)
             LazyVerticalGrid(GridCells.Fixed(3), state = grid, horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!search) item(span = full) {

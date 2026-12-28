@@ -47,23 +47,40 @@ private fun Track(a: Attachment, modifier: Modifier, selected: Boolean = false) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int) {
+private fun PlaybackMenu(client: Client, id: PlaybackKey, dismiss: () -> Unit, close: () -> Unit) {
+    val ctx = LocalContext.current
+    DropdownMenu(expanded = true, onDismissRequest = dismiss) {
+        DropdownMenuItem(text = { Text(ctx.ui("跳转到消息")) }, onClick = {
+            dismiss()
+            if (client.state.value.activePlayback == id) {
+                close()
+                client.jumpToPlayback(id)
+            }
+        })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int, onJump: () -> Unit = {}) {
     val id = playback.key ?: return
     val a = playback.item ?: return
     if (id.account != account || a.kind == MediaKind.VIDEO) return
     val ctx = LocalContext.current
+    var menu by remember(id) { mutableStateOf(false) }
     var expanded by remember(account) { mutableStateOf(false) }
     if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.78f)) {
-            AudioPanel(client, playback) { expanded = false }
+            AudioPanel(client, playback, { expanded = false }, onJump)
         }
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().clickable {
+        if (menu) PlaybackMenu(client, id, { menu = false }, onJump)
+        Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }, onClick = {
             if (id.valid(client.state.value)) expanded = true
-        }.padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        }).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(playback::toggle) {
                 Icon(painterResource(if (playback.playing) R.drawable.ic_media_pause else R.drawable.ic_media_play),
                     ctx.ui(if (playback.playing) "暂停" else "播放"), Modifier.size(32.dp), MaterialTheme.colorScheme.primary)
@@ -76,7 +93,7 @@ internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int) {
 }
 
 @Composable
-internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Unit) {
+internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Unit, onJump: () -> Unit = {}) {
     val id = playback.key ?: return
     val player = playback.engine ?: return
     val a = playback.item ?: return
@@ -87,6 +104,7 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val index = queue.indexOfFirst { it.id == id.message }
+    var menu by remember(id) { mutableStateOf(false) }
     val wrap = playback.loop == Player.REPEAT_MODE_ALL
     LaunchedEffect(index) { if (index >= 0) list.scrollToItem(index) }
     Surface(Modifier.fillMaxSize(), color = colors.surfaceContainerLow) {
@@ -106,7 +124,9 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
                                 val media = m.attachment ?: return@items
                                 val selected = id.message == m.id
                                 val play = { if (selected) playback.toggle() else playback.start(id.copy(message = m.id, fileId = media.fileId)) }
-                                Row(Modifier.fillMaxWidth().clickable(onClick = play).padding(10.dp),
+                                val click = if (selected) Modifier.combinedClickable(onLongClick = { menu = true }, onClick = play)
+                                    else Modifier.clickable(onClick = play)
+                                Row(Modifier.fillMaxWidth().then(click).padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     AudioButton(selected && playback.playing, play)
                                     Track(media, Modifier.weight(1f).padding(horizontal = 10.dp), selected)
@@ -117,7 +137,11 @@ internal fun AudioPanel(client: Client, playback: MediaPlayback, back: () -> Uni
                             }
                         }
                     }
-                    Track(a, Modifier.padding(start = 12.dp, top = 20.dp))
+                    Box {
+                        Track(a, Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true },
+                            onClick = playback::toggle).padding(start = 12.dp, top = 20.dp))
+                        if (menu) PlaybackMenu(client, id, { menu = false }) { back(); onJump() }
+                    }
                     if (playback.failed || player.playerError != null) Text(ctx.ui("播放失败，文件可能已损坏或不支持此格式"), color = colors.error)
                     key(id) { Timeline(player, true) {} }
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly,

@@ -1246,6 +1246,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    fun jumpToPlayback(key: PlaybackKey) {
+        if (screen.activePlayback != key || !key.valid(screen) || key.message <= 0 ||
+            screen.playbackQueue.none { it.id == key.message && it.attachment?.fileId == key.fileId }) return
+        if (screen.selected?.id == key.chat && !screen.loadingHistory) jumpToMessage(key.chat, key.message)
+        else openForward(key.chat, key.message, 0)
+    }
+
     fun jumpToMessage(chatId: Long, messageId: Long) {
         val chat = screen.selected ?: return
         if (chat.id != chatId || messageId == 0L || screen.loadingHistory) return
@@ -1264,6 +1271,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             }
             val around = (0 until batch.length()).map {
                 store.message(batch.getJSONObject(it), chat.kind == ChatKind.SECRET)
+            }
+            if (around.none { it.id == messageId }) {
+                screen = screen.copy(error = "无法读取该消息")
+                return@request
             }
             screen = screen.copy(messages = around.sortedBy { it.id }, hasOlder = true, jumpTarget = messageId,
                 sponsoredAtLatest = false)

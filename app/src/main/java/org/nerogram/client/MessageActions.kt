@@ -80,6 +80,10 @@ internal class MessageActions(
         val chat = session.current()?.selected ?: return
         val actions = linkedMapOf<String, () -> Unit>()
         val content = message.bubbleContent()
+        state.activePlayback?.takeIf { it.chat == id && it.message == message.id && it.fileId == message.attachment?.fileId &&
+            message.attachment.kind in listOf(MediaKind.AUDIO, MediaKind.VOICE) }?.let { key ->
+            actions[ui("跳转到消息")] = { client.jumpToPlayback(key) }
+        }
         actions[ui("回复")] = { session.messageInput(message, false) }
         actions[ui("转发")] = { session.forwardTo(message.id) }
         if (content.text.isNotBlank()) actions[ui("复制文本")] = {
@@ -119,7 +123,7 @@ internal class MessageActions(
 
     private fun Session.messageInput(message: Message, editing: Boolean) {
         textPrompt(ui(if (editing) "编辑消息" else "回复消息"), ui(if (editing) "编辑消息" else "输入回复…"),
-            ui(if (editing) "保存" else "发送"), if (editing) message.text else "",
+            ui(if (editing) "保存" else "发送"), if (editing) message.markdownForEdit() else "",
             validate = { value ->
                 val now = current()
                 val latest = now?.messages?.find { it.id == message.id }
