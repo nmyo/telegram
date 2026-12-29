@@ -8,6 +8,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionTest {
+    @Test fun badgeUsesMainUnmutedTotalEvenBeforeChatPagesArrive() {
+        fun count(list: String, n: Int) = client.receive(td("updateUnreadMessageCount",
+            "chat_list" to td(list), "unread_count" to n + 8, "unread_unmuted_count" to n))
+        count("chatListMain", 102)
+        auth("Ready")
+        count("chatListArchive", 22)
+        count("chatListFolder", 1)
+        assertEquals(102, client.screen.notificationCount)
+        count("chatListMain", 0)
+        assertEquals(0, client.screen.notificationCount)
+    }
+
     private val wire = mutableListOf<JSONObject>()
     private val client = Session({ td("setTdlibParameters") }) { wire.add(it) }
     private fun auth(step: String) = client.receive(td("updateAuthorizationState",
@@ -1284,6 +1296,21 @@ class SessionTest {
         assertTrue(wire.last().getBoolean("enable"))
         reply(wire.last(), td("error"))
         assertEquals("error", result)
+    }
+
+    @Test fun activeProxyCanBeManagedFromHomeUntilDisabled() {
+        fun option(id: Int) = client.receive(td("updateOption", "name" to "enabled_proxy_id",
+            "value" to if (id == 0) td("optionValueEmpty") else td("optionValueInteger", "value" to id.toString())))
+        option(7)
+        auth("Ready")
+        assertTrue(client.screen.proxyEnabled)
+        client.proxy(1, td("getProxies")) { }
+        assertEquals("getProxies", wire.last().type)
+        option(0)
+        assertFalse(client.screen.proxyEnabled)
+        val size = wire.size
+        client.proxy(1, td("getProxies")) { fail() }
+        assertEquals(size, wire.size)
     }
 
     @Test fun proxyOperationsStayWithinAccountAndIgnoreStaleReplies() {

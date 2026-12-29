@@ -25,6 +25,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,7 +46,7 @@ internal fun proxySave(id: Int, proxy: JSONObject, enabled: Boolean): JSONObject
     td(if (id == 0) "addProxy" else "editProxy", "proxy" to proxy, "enable" to enabled,
         "comment" to "NeroGram").apply { if (id != 0) put("proxy_id", id) }
 
-// TDLib owns the per-account proxy and credentials; never duplicate them in app preferences.
+// Native SOCKS5 stays in TDLib; imported profiles are encrypted separately by Xray.
 internal fun Activity.proxySettings(client: Client, account: Int): Popup = { dismiss ->
     key(client, account) { ProxyDialog(client, account, dismiss) }
 }
@@ -52,6 +55,14 @@ internal fun Activity.proxySettings(client: Client, account: Int): Popup = { dis
 @Composable
 private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val xray = (application as NeroApp).xray
+    var imported by remember { mutableStateOf(false) }
+    var url by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf("") }
+    var nodes by remember { mutableStateOf(emptyList<ProxyNode>()) }
+    var index by remember { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var editable by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
     var id by remember { mutableIntStateOf(0) }
@@ -66,7 +77,6 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         client.proxy(account, query) { reply.complete(it) }
         val response = withTimeoutOrNull(15000) { reply.await() }
         if (response == null) status = ui("代理请求超时，请重试")
-        editable = response != null || query.type == "pingProxy"
         return response
     }
 
@@ -78,48 +88,91 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
             status = ui("读取代理失败，请重新打开")
             return@LaunchedEffect
         }
+        val profile = try { withContext(Dispatchers.IO) { xray.load(account) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { status = ui("读取代理失败，请重新打开"); return@LaunchedEffect }
+        imported = profile.imported
+        nodes = profile.nodes
+        index = profile.index
+        url = profile.url
+        editable = true
         status = ""
         val saved = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
             .firstOrNull { it.optString("comment") == "NeroGram" } ?: return@LaunchedEffect
+        id = saved.optInt("id")
+        enabled = saved.optBoolean("is_enabled")
+        if (imported) return@LaunchedEffect
         val proxy = saved.optJSONObject("proxy") ?: return@LaunchedEffect
         val type = proxy.optJSONObject("type") ?: return@LaunchedEffect
         if (type.type != "proxyTypeSocks5") return@LaunchedEffect
-        id = saved.optInt("id")
-        enabled = saved.optBoolean("is_enabled")
         host = proxy.optString("server")
         port = proxy.optString("port")
         user = type.optString("username")
         password = type.optString("password")
     }
 
+    fun refresh(remote: Boolean) {
+        if (!editable) return
+        editable = false
+        status = ui("正在导入…")
+        scope.launch {
+            try {
+                val previous = nodes.getOrNull(index)?.label
+                val list = withContext(Dispatchers.IO) { if (remote) subscription(url) else parseNodes(input) }
+                index = list.indexOfFirst { it.label == previous }.coerceAtLeast(0)
+                nodes = list
+                input = ""
+                status = ui("已导入，保存后生效") + " · " + list.size
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = ui("导入失败，请检查订阅或节点格式") }
+            finally { editable = true }
+        }
+    }
+
     fun submit(test: Boolean) {
         if (!editable) return
-        val proxy = socks5(host, port, user, password)
-        if (proxy == null) {
-            status = ui("请检查服务器、端口（1–65535）和认证信息")
+        val node = if (imported) nodes.getOrNull(index) else null
+        val outbound = node?.outbound
+        val direct = if (imported) node?.native else socks5(host, port, user, password)
+        if (direct == null && outbound == null && (test || enabled || !imported)) {
+            status = ui(if (imported) "请先导入节点" else "请检查服务器、端口（1–65535）和认证信息")
             return
         }
         editable = false
+        saving = !test
         scope.launch {
-            if (test) {
-                status = ui("正在测试 Telegram 连接…")
-                val reply = request(td("pingProxy", "proxy" to proxy)) ?: return@launch
-                status = if (reply.type == "seconds") ui("连接成功") + " · " +
-                    (reply.optDouble("seconds") * 1000).toLong() + " ms" else ui("连接失败，请检查代理配置")
-            } else {
-                status = ui("正在保存…")
-                val reply = request(proxySave(id, proxy, enabled)) ?: return@launch
-                if (reply.type == "ok" || reply.type == "addedProxy") {
-                    dismiss()
-                    Toast.makeText(this@ProxyDialog, ui("已保存"), Toast.LENGTH_SHORT).show()
-                } else status = ui("保存失败，请检查代理配置")
-            }
+            var process: Process? = null
+            try {
+                status = ui(if (test) "正在测试 Telegram 连接…" else "正在保存…")
+                val bridge = if (outbound != null && (enabled || test)) withContext(Dispatchers.IO) {
+                    xray.bridge().also { process = xray.start(outbound, it) }
+                } else null
+                val proxy = direct ?: bridge
+                if (test) {
+                    val reply = request(td("pingProxy", "proxy" to requireNotNull(proxy))) ?: return@launch
+                    status = if (reply.type == "seconds") ui("连接成功") + " · " +
+                        (reply.optDouble("seconds") * 1000).toLong() + " ms" else ui("连接失败，请检查代理配置")
+                } else {
+                    val query = if (proxy == null) td("disableProxy") else proxySave(id, proxy, enabled)
+                    val reply = request(query) ?: return@launch
+                    if (reply.type == "ok" || reply.type == "addedProxy") {
+                        withContext(Dispatchers.IO) {
+                            xray.save(account, ProxyProfile(url, nodes, index, imported, bridge), process)
+                            process = null
+                        }
+                        dismiss()
+                        Toast.makeText(this@ProxyDialog, ui("已保存"), Toast.LENGTH_SHORT).show()
+                    } else status = ui("保存失败，请检查代理配置")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = ui("不支持的节点或 Xray 启动失败") }
+            finally { process?.destroy(); editable = true; saving = false }
         }
     }
 
     AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text("SOCKS5") },
+        onDismissRequest = { if (!saving) dismiss() },
+        title = { Text(ui("代理设置")) },
         text = {
             CompositionLocalProvider(LocalSaveableStateRegistry provides null, LocalAutofillManager provides null) {
                 InterceptPlatformTextInput(interceptor = { request, next ->
@@ -136,10 +189,34 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                             Text(ui("启用代理"), Modifier.weight(1f))
                             Switch(enabled, onCheckedChange = null, enabled = editable)
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!imported, { imported = false; status = "" }, { Text("SOCKS5") }, enabled = editable)
+                            FilterChip(imported, { imported = true; status = "" }, { Text("Xray / MTProxy") }, enabled = editable)
+                        }
+                        if (imported) {
+                            ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Password) { url = it }
+                            TextButton({ refresh(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
+                            ProxyField(ui("节点链接或 Xray JSON"), input, editable, KeyboardType.Password) { input = it }
+                            Text("VLESS · REALITY · SS · SOCKS · HTTP · MTProxy", style = MaterialTheme.typography.bodySmall)
+                            TextButton({ refresh(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
+                            if (nodes.isNotEmpty()) Box {
+                                val node = nodes[index]
+                                OutlinedButton({ expanded = true }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+                                    Text("${index + 1}/${nodes.size} · ${node.label} ▾", maxLines = 2)
+                                }
+                                DropdownMenu(expanded, { expanded = false }, Modifier.heightIn(max = 320.dp)) {
+                                    nodes.forEachIndexed { i, item ->
+                                        DropdownMenuItem({ Text("${i + 1} · ${item.label}", maxLines = 2) },
+                                            { index = i; expanded = false; status = "" })
+                                    }
+                                }
+                            }
+                        } else {
                         ProxyField(ui("服务器"), host, editable, KeyboardType.Uri) { host = it }
                         ProxyField(ui("端口"), port, editable, KeyboardType.Number) { port = it }
                         ProxyField(ui("用户名（可选）"), user, editable, KeyboardType.Text) { user = it }
                         ProxyField(ui("密码（可选）"), password, editable, KeyboardType.Password) { password = it }
+                        }
                         Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                 }
@@ -147,7 +224,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         },
         dismissButton = {
             TextButton(onClick = { submit(true) }, enabled = editable) { Text(ui("测试连接")) }
-            TextButton(onClick = dismiss) { Text(ui("取消")) }
+            TextButton(onClick = dismiss, enabled = !saving) { Text(ui("取消")) }
         },
         confirmButton = { TextButton(onClick = { submit(false) }, enabled = editable) { Text(ui("保存")) } }
     )

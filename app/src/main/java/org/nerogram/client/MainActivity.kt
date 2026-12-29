@@ -393,6 +393,7 @@ class MainActivity : ComponentActivity() {
     private fun Chats(state: Screen, searching: Boolean) {
         val folders = remember(state.folders, folderRevision) { state.orderedFolders() }
         ChatListScreen(client, pictures, memory, state.query.takeIf { searching }, compact, folders, motionEnabled(),
+            proxy = { dialog = proxySettings(client, state.account) },
             onFolderOrder = { account, original, moved -> saveFolders(account, Panel.CHATS, original, moved) }, actions = ::chatActions, report = { bot.reportAdFlow(1, 0, 0, it) })
     }
 

@@ -60,7 +60,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun proxy(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {
         if (screen.account != account || loggingOut || nextAccount != null ||
-            !(inSettings() || screen.auth == Auth.PHONE || screen.auth.canEditPhone) ||
+            !(inSettings() || (screen.auth == Auth.READY && screen.panel == Panel.CHATS && screen.selected == null && screen.proxyEnabled) ||
+                screen.auth == Auth.PHONE || screen.auth.canEditPhone) ||
             query.type !in setOf("getProxies", "pingProxy", "addProxy", "editProxy", "disableProxy")) return
         val page = generation
         request(query) { result ->
@@ -246,6 +247,16 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             pending.remove(key)?.invoke(event)
             return
         }
+        if (event.type == "updateOption" && event.optString("name") == "enabled_proxy_id") {
+            screen = screen.copy(proxyEnabled = (event.optJSONObject("value")?.optLong("value") ?: 0) > 0)
+            return
+        }
+        if (event.type == "updateUnreadMessageCount") {
+            if (event.optJSONObject("chat_list")?.type == "chatListMain") {
+                screen = screen.copy(notificationCount = event.optInt("unread_unmuted_count").coerceAtLeast(0))
+            }
+            return
+        }
         if (event.type == "updateConnectionState") {
             val connection = when (event.optJSONObject("state")?.type) {
                 "connectionStateWaitingForNetwork" -> Connection.WAITING
@@ -417,7 +428,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         clearDownloads()
         pending.clear()
         loginRequest = null
-        screen = Screen(auth = auth, connection = screen.connection, hint = hint, phone = phone, loginCode = code,
+        screen = Screen(auth = auth, connection = screen.connection, proxyEnabled = screen.proxyEnabled,
+            notificationCount = if (auth == Auth.READY) screen.notificationCount else 0, hint = hint, phone = phone, loginCode = code,
             editingPhone = keepEditing && auth.canEditPhone,
             previews = screen.previews, timestamps = screen.timestamps,
             account = screen.account)

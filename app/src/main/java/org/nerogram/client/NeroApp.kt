@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class NeroApp : Application() {
+    internal val xray by lazy { Xray(this) }
     internal val appLock by lazy { AppLock(this) }
     internal val network by lazy { NetworkMonitor(this) }
     internal val transfers by lazy { Transfers(this) }
@@ -57,7 +58,7 @@ class NeroApp : Application() {
             }
             edit.putBoolean("accountIndex", true).apply()
         }
-        client = TdClient(prefs, notices, network, transfers, filesDir) { account ->
+        client = TdClient(prefs, notices, network, transfers, filesDir, xray) { account ->
             val suffix = if (account == 1) "" else "-$account"
             td("setTdlibParameters",
                 "database_directory" to noBackupFilesDir.resolve("td$suffix").absolutePath,
@@ -73,7 +74,7 @@ class NeroApp : Application() {
 }
 
 // One owner for TDLib's process-wide receive queue. All session mutations are serialized here.
-private class TdClient(private val prefs: android.content.SharedPreferences, private val notices: Notices, private val network: NetworkMonitor, private val transfers: Transfers, private val filesDir: java.io.File, parameters: (Int) -> JSONObject) : Client {
+private class TdClient(private val prefs: android.content.SharedPreferences, private val notices: Notices, private val network: NetworkMonitor, private val transfers: Transfers, private val filesDir: java.io.File, private val xray: Xray, parameters: (Int) -> JSONObject) : Client {
     private val screens = MutableStateFlow(Screen())
     override val state = screens.asStateFlow()
     private val actions = ConcurrentLinkedQueue<Session.() -> Unit>()
@@ -91,6 +92,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                 JsonClient.execute(td("setLogVerbosityLevel", "new_verbosity_level" to 0).toString())
                 var account = prefs.getInt("account", 1).coerceIn(1, 3)
                 do {
+                    xray.switch(account)
                     val id = JsonClient.createClientId()
                     val session = Session({ parameters(account) }) { JsonClient.send(id, it.toString()) }
                     session.parseMarkdown = { source ->
@@ -151,6 +153,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                         session.trimCache()
                     }
                     transfers.downloads(false)
+                    xray.switch(0, session.loggingOut)
                     MediaProvider.clear()
                     clearActions()
                     val next = session.nextAccount ?: if (session.loggingOut) prefs.accounts().firstOrNull()?.slot else null
@@ -166,6 +169,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
             } catch (_: Exception) {
                 screens.value = Screen(auth = Auth.CLOSED, error = "连接已停止，请重新启动应用")
             } finally {
+                xray.switch(0)
                 transfers.downloads(false)
             }
         }

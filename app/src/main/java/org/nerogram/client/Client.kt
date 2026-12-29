@@ -142,6 +142,8 @@ enum class Connection(val title: String?) {
 }
 
 data class Screen(
+    val proxyEnabled: Boolean = false,
+    val notificationCount: Int = 0,
     val activePlayback: PlaybackKey? = null,
     val playbackQueue: List<Message> = emptyList(),
     val connection: Connection = Connection.CONNECTING,

@@ -2,6 +2,9 @@ package org.nerogram.client
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import org.nerogram.client.ui.contacts.contactInitial
 import androidx.compose.foundation.background
@@ -64,6 +67,18 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
                     if (panel == Panel.PROFILE) {
                         Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
                             Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
+                    } else if (panel == Panel.CHATS && state.notificationCount > 0) {
+                        Box(Modifier.size(22.dp)) {
+                            Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint)
+                            Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                                .offset(x = 13.dp, y = (-2).dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
+                                .background(Color(0xFF168CDE), CircleShape)
+                                .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainer, CircleShape)
+                                .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                Text(if (state.notificationCount > 99) "99+" else state.notificationCount.toString(),
+                                    color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
+                            }
+                        }
                     } else Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
                     Text(LocalContext.current.ui(label), color = tint, style = MaterialTheme.typography.labelMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -42,7 +42,7 @@ import org.nerogram.client.ui.contacts.contactInitial
 internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemory, query: String?,
                             compact: Boolean, folders: List<ChatFolder>, motionEnabled: Boolean,
                             onFolderOrder: (account: Int, original: List<ChatFolder>, moved: List<ChatFolder>) -> Unit,
-                            actions: (Chat) -> Unit, report: (Long) -> Unit) {
+                            proxy: () -> Unit, actions: (Chat) -> Unit, report: (Long) -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val search = query != null
@@ -77,6 +77,12 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                             ?: context.applicationInfo.loadLabel(context.packageManager).toString()
                         AnimatedContent(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(it) }
                     }, actions = {
+                        if (state.proxyEnabled) IconButton(proxy) {
+                            val ready = state.connection == Connection.READY
+                            Icon(painterResource(if (ready) R.drawable.ic_proxy_ready else R.drawable.ic_proxy_pending),
+                                context.ui("代理设置") + " · " + context.ui(if (ready) "已连接" else "连接中…"),
+                                tint = if (ready) colors.primary else colors.onSurfaceVariant)
+                        }
                         IconButton({ client.showPanel(Panel.SEARCH) }) {
                             Icon(painterResource(R.drawable.ic_menu_search), context.ui("搜索"))
                         }

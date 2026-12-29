@@ -16,6 +16,13 @@ class AppUpdatesTest {
         assertTrue(runCatching { parseTdVersion("project(Other VERSION 1.8.73 LANGUAGES C)") }.isFailure)
     }
 
+    @Test fun checksumIsBoundToTheExactAsset() {
+        val hash = "af".repeat(32)
+        assertEquals(hash, expectedDigest("$hash  $tag.apk\n", "$tag.apk"))
+        assertThrows(IllegalArgumentException::class.java) { expectedDigest("$hash  other.apk", "$tag.apk") }
+        assertThrows(IllegalArgumentException::class.java) { expectedDigest("abc  $tag.apk", "$tag.apk") }
+    }
+
     @Test fun comparesNumericComponents() {
         val update = parseRelease(release(url))
         assertEquals(url, update.download)

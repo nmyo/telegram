@@ -5,9 +5,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
+import android.content.Intent
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
+import java.security.MessageDigest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.drinkless.tdlib.JsonClient
 import java.net.HttpURLConnection
@@ -57,8 +63,63 @@ private fun latestFromRedirect(): Release {
         val location = connection.getHeaderField("Location") ?: error("Missing release URL")
         val tag = location.removePrefix("$RELEASES/tag/")
         require(tag.matches(Regex("nerogram-v[0-9]{1,9}([.][0-9]{1,9}){2}")))
-        return Release(tag.removePrefix("nerogram-v"), location)
+        return Release(tag.removePrefix("nerogram-v"), "$RELEASES/download/$tag/$tag.apk")
     } finally { connection.disconnect() }
+}
+
+internal fun expectedDigest(line: String, name: String): String {
+    val parts = line.trim().split(Regex("\\s+"))
+    require(parts.size == 2 && parts[1] == name && parts[0].matches(Regex("[a-fA-F0-9]{64}")))
+    return parts[0].lowercase()
+}
+
+private fun <T> fetch(url: String, read: (HttpURLConnection) -> T): T {
+    val connection = URL(url).openConnection() as HttpURLConnection
+    try {
+        connection.connectTimeout = 10000
+        connection.readTimeout = 30000
+        connection.setRequestProperty("Accept-Encoding", "identity")
+        check(connection.responseCode == 200 && connection.url.protocol == "https")
+        return read(connection)
+    } finally { connection.disconnect() }
+}
+
+private val downloadLock = Mutex()
+private suspend fun downloadApk(cache: File, release: Release, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+    downloadLock.withLock {
+        val name = release.download.substringAfterLast('/')
+        val expected = fetch(release.download + ".sha256") { connection ->
+            connection.inputStream.bufferedReader().use { expectedDigest(it.readLine(), name) }
+        }
+        val dir = cache.resolve("updates").apply { mkdirs() }
+        val target = dir.resolve(name)
+        val partial = dir.resolve("download.part")
+        val digest = MessageDigest.getInstance("SHA-256")
+        fetch(release.download) { connection ->
+            val size = connection.contentLengthLong
+            require(size in 1..256L * 1024 * 1024)
+            partial.outputStream().use { out ->
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        check(total <= size)
+                        out.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        progress((total * 100 / size).toInt())
+                    }
+                    check(total == size)
+                }
+            }
+        }
+        check(digest.digest().joinToString("") { "%02x".format(it) } == expected)
+        check(partial.renameTo(target))
+        target
+    }
 }
 
 internal fun parseTdVersion(cmake: String): String = requireNotNull(
@@ -80,12 +141,14 @@ private suspend fun upstreamTdVersion() = withContext(Dispatchers.IO) {
 @Composable
 internal fun CheckUpdates() {
     val ctx = LocalContext.current
-    val browser = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Release?>(null) }
     var failed by remember { mutableStateOf(false) }
-    var noBrowser by remember { mutableStateOf(false) }
+    var download by remember { mutableStateOf<Job?>(null) }
+    var progress by remember { mutableIntStateOf(0) }
+    var apk by remember { mutableStateOf<File?>(null) }
+    var problem by remember { mutableStateOf("") }
     val core = remember {
         val response = JsonClient.execute(td("getOption", "name" to "version").toString())
         response?.let { JSONObject(it).optString("value") }.orEmpty().ifBlank { "—" }
@@ -113,21 +176,50 @@ internal fun CheckUpdates() {
     }
     if (!busy && (failed || result != null)) {
         val update = result?.takeIf { it.newerThan(current) }
-        fun dismiss() { result = null; failed = false; noBrowser = false }
+        fun dismiss() {
+            download?.cancel()
+            download = null
+            result = null
+            failed = false
+            apk = null
+            problem = ""
+        }
         AlertDialog(onDismissRequest = ::dismiss,
             title = { Text(ctx.ui(when { failed -> "检查更新失败"; update != null -> "发现新版本"; else -> "没有可用更新" })) },
             text = { Text(when {
-                noBrowser -> ctx.ui("无法打开浏览器") + "\n$RELEASES/latest"
-                failed -> ctx.ui("无法从 GitHub 获取版本信息，请稍后重试或查看发布页。")
+                problem.isNotEmpty() -> ctx.ui(problem)
+                download != null -> ctx.ui("正在下载更新…") + " $progress%"
+                failed -> ctx.ui("无法从 GitHub 获取版本信息，请稍后重试。")
                 else -> ctx.ui("当前版本") + "：$current\nGitHub：${result?.version}"
             } + "\n\nTDLib · " + ctx.ui("当前版本") + "：$core\n" +
                 (revision?.let { "Git: $it\n" } ?: "") +
                 ctx.ui("官方最新版本") + "：" + (upstream ?: ctx.ui("获取失败")) +
                 "\n" + ctx.ui("核心随应用一起更新")) },
-            confirmButton = { TextButton({
-                try { browser.openUri(update?.download ?: "$RELEASES/latest"); dismiss() }
-                catch (_: IllegalArgumentException) { noBrowser = true }
-            }) { Text(ctx.ui(if (update?.download?.endsWith(".apk") != true) "查看发布页" else "下载更新")) } },
-            dismissButton = { TextButton(::dismiss) { Text(ctx.ui("关闭")) } })
+            confirmButton = {
+                if (update != null && download == null) TextButton({
+                    problem = ""
+                    val file = apk
+                    if (file == null) {
+                        progress = 0
+                        download = scope.launch {
+                            try { apk = downloadApk(ctx.cacheDir, update) { progress = it } }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { problem = "下载或校验失败，请重试" }
+                            finally { if (isActive) download = null }
+                        }
+                    } else try {
+                        if (!ctx.packageManager.canRequestPackageInstalls()) {
+                            problem = "请允许安装未知应用，返回后点击安装更新"
+                            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                android.net.Uri.parse("package:${ctx.packageName}")))
+                        } else {
+                            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".updates", file)
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        }
+                    } catch (_: Exception) { problem = "无法启动安装程序" }
+                }) { Text(ctx.ui(if (apk == null) "下载更新" else "安装更新")) }
+            },
+            dismissButton = { TextButton(::dismiss) { Text(ctx.ui(if (download == null) "关闭" else "取消")) } })
     }
 }
