@@ -77,7 +77,7 @@ private class BubbleScope(
 internal fun MessageBubble(
     client: Client, pictures: Pictures, id: Long, group: List<Message>, timestamps: Boolean, chat: Chat,
     highlight: Long, onTag: (String) -> Unit, onMention: (Message) -> Unit,
-    selection: Set<Long>, toggle: (List<Long>) -> Unit, finish: () -> Unit, onMenu: (Message) -> Unit, onButton: (Message, MessageButton) -> Unit, onCommand: (String) -> Unit
+    selection: Set<Long>, toggle: (List<Long>) -> Unit, onMenu: (Message) -> Unit, onButton: (Message, MessageButton) -> Unit, onCommand: (String) -> Unit
 ) {
     val first = group.firstOrNull() ?: return
     val context = LocalContext.current
@@ -107,8 +107,6 @@ internal fun MessageBubble(
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
     val background = when { clear -> Color.Transparent; first.outgoing -> colors.secondaryContainer; else -> colors.surface }
     val width = LocalConfiguration.current.screenWidthDp - 60
-    Column(Modifier.fillMaxWidth()) {
-    if (active && selection.first() in ids) Reactions(client, id, selection.first(), finish)
     Row(Modifier.fillMaxWidth().background(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent),
         verticalAlignment = Alignment.Bottom) {
     if (choosing) {
@@ -144,7 +142,6 @@ internal fun MessageBubble(
         }
     }
     if (choosing && !group.isVisualAlbum()) Box(Modifier.matchParentSize().clickable { toggle(ids) })
-    }
     }
     }
 }
@@ -221,17 +218,30 @@ private fun BubbleScope.Album(group: List<Message>) {
     val (above, below) = captions.partition { it.first.captionAbove }
     val status = stamp(group)
     Column(flash(group.any { it.id == highlight }).fillMaxWidth().padding(3.dp)) {
-        Header(group.first(), false, album = true)
-        above.forEach { (m, content) -> AlbumCaption(m, content, "") }
+        val ids = group.map { it.id }
+        val selecting = selection.isNotEmpty()
+        @Composable fun groupTarget(content: @Composable () -> Unit) {
+            Box {
+                content()
+                if (selecting) Box(Modifier.matchParentSize().combinedClickable(
+                    onLongClick = { toggle(ids) }, onClick = { toggle(ids) }))
+            }
+        }
+        groupTarget { Column {
+            Header(group.first(), false, album = true)
+            above.forEach { (m, content) -> AlbumCaption(m, content, "") }
+        } }
         Box {
             Layout(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(maxOf(3.dp, radius - 3.dp)))
                 .background(MaterialTheme.colorScheme.outlineVariant), content = {
                 group.forEach { m -> key(m.id) {
                     Box(Modifier.fillMaxSize()) {
-                        Preview(m, Modifier.fillMaxSize(), album = true)
-                        if (selection.isNotEmpty()) Box(Modifier.matchParentSize().clickable(role = Role.Checkbox) { toggle(listOf(m.id)) }
-                            .semantics { selected = m.id in selection; contentDescription = activity.ui("选择消息") }) {
-                            SelectionMark(m.id in selection, Modifier.align(Alignment.TopEnd).padding(5.dp))
+                        groupTarget { Preview(m, Modifier.fillMaxSize(), album = true) }
+                        if (selecting) Box(Modifier.align(Alignment.TopEnd).size(40.dp)
+                            .clickable(role = Role.Checkbox) { toggle(listOf(m.id)) }
+                            .semantics { selected = m.id in selection; contentDescription = activity.ui("选择附件") },
+                            contentAlignment = Alignment.Center) {
+                            SelectionMark(m.id in selection)
                         }
                     }
                 } }
@@ -247,7 +257,9 @@ private fun BubbleScope.Album(group: List<Message>) {
             }
             if (below.isEmpty()) Stamp(status, true, Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 4.dp))
         }
-        below.forEachIndexed { i, (m, content) -> AlbumCaption(m, content, if (i == below.lastIndex) status else "") }
+        groupTarget { Column {
+            below.forEachIndexed { i, (m, content) -> AlbumCaption(m, content, if (i == below.lastIndex) status else "") }
+        } }
     }
 }
 

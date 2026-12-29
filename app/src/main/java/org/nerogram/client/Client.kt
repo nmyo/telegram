@@ -269,8 +269,6 @@ interface Client {
     fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?)
     fun vote(chatId: Long, messageId: Long, ballot: PollBallot, choices: List<Int>)
     fun sponsorLink(url: String, fallback: () -> Unit)
-    fun reactionOptions(chatId: Long, messageId: Long, done: (List<String>) -> Unit)
-    fun react(chatId: Long, messageId: Long, emoji: String)
     fun switchAccount(account: Int)
     fun proxy(account: Int, query: org.json.JSONObject, done: (org.json.JSONObject) -> Unit)
     fun setting(account: Int, query: org.json.JSONObject, done: (org.json.JSONObject) -> Unit)

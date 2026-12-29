@@ -14,8 +14,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 internal fun Set<Long>.toggleMessages(ids: List<Long>): Set<Long> = when {
     containsAll(ids) -> this - ids.toSet()
@@ -63,19 +61,6 @@ internal fun SelectionFooter(reply: (() -> Unit)?, forward: (() -> Unit)?) {
         }
         FilledTonalButton({ forward?.invoke() }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = forward != null) {
             Icon(painterResource(R.drawable.ic_forward_selection), null); Spacer(Modifier.width(8.dp)); Text(ctx.ui("转发"))
-        }
-    }
-}
-
-@Composable
-internal fun Reactions(client: Client, chat: Long, message: Long, finish: () -> Unit) {
-    var options by remember(chat, message) { mutableStateOf(emptyList<String>()) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(chat, message) { client.reactionOptions(chat, message) { scope.launch { options = it } } }
-    if (options.isEmpty()) return
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
-            options.forEach { emoji -> IconButton({ client.react(chat, message, emoji); finish() }) { Text(emoji, fontSize = 24.sp) } }
         }
     }
 }

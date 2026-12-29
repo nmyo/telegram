@@ -851,6 +851,17 @@ class SessionTest {
         assertTrue(both.toggleMessages(album).isEmpty())
     }
 
+    @Test fun togglingAlbumKeepsOtherBubblesSelected() {
+        val album = listOf(10L, 11L, 12L)
+        val other = setOf(9L)
+        val all = other.toggleMessages(album)
+        assertEquals(setOf(9L, 10L, 11L, 12L), all)
+        val partial = all.toggleMessages(listOf(11L))
+        assertEquals(setOf(9L, 10L, 12L), partial)
+        assertEquals(all, partial.toggleMessages(album))
+        assertEquals(other, all.toggleMessages(album))
+    }
+
     @Test fun batchRequiresEveryPermissionAndCurrentConversation() {
         auth("Ready"); chat(1, "10"); chat(2, "5"); client.open(client.screen.chats.first())
         for (id in 3L..4L) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)))

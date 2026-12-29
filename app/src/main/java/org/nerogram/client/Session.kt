@@ -1644,30 +1644,6 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         action(td("setPollAnswer", "chat_id" to chatId, "message_id" to messageId, "option_ids" to JSONArray(choices.sorted())))
     }
 
-    fun reactionOptions(chatId: Long, messageId: Long, done: (List<String>) -> Unit) {
-        if (screen.selected?.id != chatId || screen.selected?.kind == ChatKind.SECRET) return done(emptyList())
-        val page = generation
-        request(td("getMessageAvailableReactions", "chat_id" to chatId, "message_id" to messageId, "row_size" to 7)) { res ->
-            if (page != generation) return@request
-            val options = linkedSetOf<String>()
-            for (key in listOf("top_reactions", "recent_reactions", "popular_reactions")) {
-                val list = res.optJSONArray(key) ?: continue
-                for (i in 0 until list.length()) {
-                    val item = list.optJSONObject(i) ?: continue
-                    val type = item.optJSONObject("type") ?: continue
-                    if (!item.optBoolean("needs_premium") && type.type == "reactionTypeEmoji") options.add(type.optString("emoji"))
-                }
-            }
-            done(options.filter(String::isNotBlank))
-        }
-    }
-
-    fun react(chatId: Long, messageId: Long, emoji: String) {
-        if (screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
-        action(td("addMessageReaction", "chat_id" to chatId, "message_id" to messageId,
-            "reaction_type" to td("reactionTypeEmoji", "emoji" to emoji), "is_big" to false, "update_recent_reactions" to true))
-    }
-
     fun delete(chatId: Long, messageId: Long) {
         val chat = screen.selected ?: return
         if (chat.id != chatId || screen.messages.none { it.id == messageId }) return

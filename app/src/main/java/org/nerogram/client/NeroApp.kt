@@ -306,10 +306,6 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         actions.add { vote(chatId, messageId, ballot, choices) }
     }
     override fun sponsorLink(url: String, fallback: () -> Unit) { actions.add { sponsorLink(url, fallback) } }
-    override fun reactionOptions(chatId: Long, messageId: Long, done: (List<String>) -> Unit) {
-        actions.add { reactionOptions(chatId, messageId, done) }
-    }
-    override fun react(chatId: Long, messageId: Long, emoji: String) { actions.add { react(chatId, messageId, emoji) } }
     override fun delete(chatId: Long, messageId: Long) { actions.add { delete(chatId, messageId) } }
     override fun switchAccount(account: Int) { actions.add { switchAccount(account) } }
     override fun proxy(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {

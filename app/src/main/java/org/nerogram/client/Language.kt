@@ -17,6 +17,7 @@ internal fun Context.ui(text: String): String {
         "已选择 %d 项" -> "%d selected"
         "选择消息" -> "Select message"
         "选择相册" -> "Select album"
+        "选择附件" -> "Select attachment"
         "最多选择 100 项" -> "Select up to 100 items"
         "删除所选 %d 项？" -> "Delete %d selected messages?"
         "为我删除所选 %d 项？" -> "Delete %d selected messages for me?"

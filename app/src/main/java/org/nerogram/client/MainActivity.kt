@@ -763,7 +763,7 @@ class MainActivity : ComponentActivity() {
                     visible = { visible = it }, report = { bot.reportAdFlow(0, id, it.id, 0) }) { group, timestamps, highlight ->
                     MessageBubble(client, pictures, id, group, timestamps, chat, highlight,
                         { groupProfile(chat, jump, it) }, { if (canSend(id)) draft.mention(it.senderUsername) },
-                        selection, ::toggle, cancel, ::more, { msg, button -> bot.pressButton(id, msg, button) },
+                        selection, ::toggle, ::more, { msg, button -> bot.pressButton(id, msg, button) },
                         { actions.sendCommand(id, state.account, state.conversationId, it) })
                 }
             }
