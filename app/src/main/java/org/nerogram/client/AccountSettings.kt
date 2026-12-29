@@ -29,7 +29,7 @@ internal fun JSONArray.withPrivacyBase(base: String): JSONArray {
     return updated.put(td(base))
 }
 
-internal class AccountSettings(private val host: Activity, private val client: Client, private val account: Int,
+internal class AccountSettings(private val host: MainActivity, private val client: Client, private val account: Int,
                                private val show: (Popup) -> Unit) {
     fun send(query: JSONObject, next: (JSONObject) -> Unit = {
         Toast.makeText(host, host.ui("已保存"), Toast.LENGTH_SHORT).show()
@@ -62,23 +62,7 @@ internal class AccountSettings(private val host: Activity, private val client: C
     }
 
     fun pick(title: String, labels: List<String>, selected: Int? = null, choice: (Int) -> Unit) {
-        show { dismiss ->
-            SettingsDialog(title, dismiss) {
-                Column(if (selected == null) Modifier else Modifier.selectableGroup()) {
-                    labels.forEachIndexed { i, label ->
-                        val choose = { dismiss(); choice(i) }
-                        val input = if (selected == null) Modifier.clickable(onClick = choose)
-                            else Modifier.selectable(i == selected, role = Role.RadioButton, onClick = choose)
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(input),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (selected != null) RadioButton(i == selected, onClick = null,
-                                modifier = Modifier.padding(end = 16.dp))
-                            Text(host.ui(label))
-                        }
-                    }
-                }
-            }
-        }
+        host.buttons(ButtonMenu(host.ui(title), labels.map { host.ui(it) }, selected = selected, choose = choice))
     }
     private val privacy = linkedMapOf(
         "手机号码" to "ShowPhoneNumber", "通过号码找到我" to "AllowFindingByPhoneNumber",

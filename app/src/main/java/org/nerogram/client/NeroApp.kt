@@ -299,6 +299,17 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun reply(chatId: Long, messageId: Long, text: String) { actions.add { reply(chatId, messageId, text) } }
     override fun forward(chatId: Long, messageId: Long, targetId: Long) { actions.add { forward(chatId, messageId, targetId) } }
     override fun edit(chatId: Long, messageId: Long, text: String) { actions.add { edit(chatId, messageId, text) } }
+    override fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?) {
+        actions.add { selectedAction(chatId, conversation, ids, target) }
+    }
+    override fun vote(chatId: Long, messageId: Long, ballot: PollBallot, choices: List<Int>) {
+        actions.add { vote(chatId, messageId, ballot, choices) }
+    }
+    override fun sponsorLink(url: String, fallback: () -> Unit) { actions.add { sponsorLink(url, fallback) } }
+    override fun reactionOptions(chatId: Long, messageId: Long, done: (List<String>) -> Unit) {
+        actions.add { reactionOptions(chatId, messageId, done) }
+    }
+    override fun react(chatId: Long, messageId: Long, emoji: String) { actions.add { react(chatId, messageId, emoji) } }
     override fun delete(chatId: Long, messageId: Long) { actions.add { delete(chatId, messageId) } }
     override fun switchAccount(account: Int) { actions.add { switchAccount(account) } }
     override fun proxy(account: Int, query: JSONObject, done: (JSONObject) -> Unit) {

@@ -58,12 +58,12 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0, val sponsored: SponsoredMessage? = null,
     val unreadDivider: Boolean = false, val forwardChatId: Long = 0, val forwardMessageId: Long = 0,
     val forwardUserId: Long = 0, val edited: Boolean = false,
-    val styles: List<MessageStyle> = emptyList(), val editSource: String? = null)
+    val styles: List<MessageStyle> = emptyList(), val editSource: String? = null, val poll: PollBallot? = null)
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
 data class SponsoredMessage(val id: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val buttonText: String = "", val isRecommended: Boolean = false, val canBeReported: Boolean = false, val additionalInfo: String = "",
-    val body: Message? = null, val avatar: Int = 0, val accent: Int = -1)
+    val body: Message? = null, val avatar: Int = 0, val accent: Int = -1, val videoWithSound: Boolean = false)
 data class SponsoredChat(val uniqueId: Long, val chatId: Long, val chat: Chat?, val sponsorInfo: String = "", val additionalInfo: String = "")
 data class VideoAdvertisement(val uniqueId: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val additionalInfo: String = "", val canBeReported: Boolean = false, val minDuration: Int = 0, val maxDuration: Int = 0, val avatar: Int = 0)
 data class VideoAdvertisements(val items: List<VideoAdvertisement> = emptyList(), val startDelay: Int = 5, val betweenDelay: Int = 15)
@@ -190,6 +190,7 @@ data class Screen(
     val panel: Panel = Panel.CHATS,
     val people: List<Person> = emptyList(),
     val results: List<Chat> = emptyList(),
+    val personalResults: Int = 0,
     val profile: Person? = null,
     val ownAvatar: Portrait? = null,
     val memberCount: Int = 0, val onlineCount: Int = 0,
@@ -265,6 +266,11 @@ interface Client {
     fun forward(chatId: Long, messageId: Long, targetId: Long)
     fun edit(chatId: Long, messageId: Long, text: String)
     fun delete(chatId: Long, messageId: Long)
+    fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?)
+    fun vote(chatId: Long, messageId: Long, ballot: PollBallot, choices: List<Int>)
+    fun sponsorLink(url: String, fallback: () -> Unit)
+    fun reactionOptions(chatId: Long, messageId: Long, done: (List<String>) -> Unit)
+    fun react(chatId: Long, messageId: Long, emoji: String)
     fun switchAccount(account: Int)
     fun proxy(account: Int, query: org.json.JSONObject, done: (org.json.JSONObject) -> Unit)
     fun setting(account: Int, query: org.json.JSONObject, done: (org.json.JSONObject) -> Unit)

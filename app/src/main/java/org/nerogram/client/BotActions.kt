@@ -63,23 +63,8 @@ internal class BotActions(val host: MainActivity, val client: Client, val show: 
                                 item.optString("text") to item.optString("id")
                             }
                             if (choices.isEmpty()) return@runOnUiThread
-                            show { dismiss ->
-                                AlertDialog(
-                                    onDismissRequest = dismiss,
-                                    title = { Text(host.ui(result.optString("title").ifBlank { "举报广告" })) },
-                                    text = {
-                                        Column(Modifier.verticalScroll(rememberScrollState())) {
-                                            choices.forEach { (label, id) ->
-                                                Text(label, Modifier.fillMaxWidth().clickable {
-                                                    dismiss()
-                                                    send(id)
-                                                }.padding(vertical = 14.dp))
-                                            }
-                                        }
-                                    },
-                                    confirmButton = { TextButton(onClick = dismiss) { Text(host.ui("取消")) } }
-                                )
-                            }
+                            host.buttons(ButtonMenu(host.ui(result.optString("title").ifBlank { "举报广告" }),
+                                choices.map { it.first }) { send(choices[it].second) })
                         }
                         else -> notice(result.errorMessage() ?: host.ui("举报失败"))
                     }

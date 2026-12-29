@@ -827,7 +827,11 @@ class SessionTest {
         val photo = td("messagePhoto", "photo" to td("photo", "sizes" to JSONArray().put(size(50)).put(size(5))))
         for (id in 1L..2L) client.receive(td("updateNewMessage", "message" to msg(id)
             .put("content", photo).put("can_be_saved", id == 1L)))
-        assertNull(client.screen.messages.last().attachment)
+        val protected = client.screen.messages.last()
+        assertFalse(protected.shareable)
+        assertEquals(50, protected.attachment?.fileId)
+        assertEquals(0, protected.attachment?.previewId)
+        assertTrue(protected.attachment!!.spoiler)
         assertEquals(50, client.screen.messages.first().attachment?.fileId)
         client.download(50)
         assertEquals("downloadFile", wire.last().type)
@@ -835,6 +839,50 @@ class SessionTest {
         assertTrue(client.screen.messages.first().attachment!!.downloading)
         reply(wire.last(), td("file", "id" to 50, "local" to td("localFile", "is_downloading_completed" to true, "path" to "/photo")))
         assertEquals("/photo", client.screen.messages.first().attachment?.path)
+    }
+
+    @Test fun albumCanBeSelectedAndToggledOneTileAtATime() {
+        val album = listOf(3L, 4L)
+        val both = emptySet<Long>().toggleMessages(album)
+        assertEquals(setOf(3L, 4L), both)
+        val partial = both.toggleMessages(listOf(3L))
+        assertEquals(setOf(4L), partial)
+        assertEquals(both, partial.toggleMessages(album))
+        assertTrue(both.toggleMessages(album).isEmpty())
+    }
+
+    @Test fun batchRequiresEveryPermissionAndCurrentConversation() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); client.open(client.screen.chats.first())
+        for (id in 3L..4L) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)))
+        val page = client.screen.conversationId
+        fun forward() = client.selectedAction(1, page, listOf(4, 3, 4), 2)
+        fun grant(allowed: Boolean) = td("messageProperties", "can_be_forwarded" to allowed)
+        forward()
+        wire.takeLast(2).forEachIndexed { i, q -> reply(q, grant(i == 0)) }
+        assertTrue(wire.none { it.type == "forwardMessages" })
+        forward()
+        wire.takeLast(2).reversed().forEach { reply(it, grant(true)) }
+        assertEquals("[3,4]", wire.last().getJSONArray("message_ids").toString())
+        forward()
+        val requests = wire.takeLast(2)
+        client.back()
+        requests.forEach { reply(it, grant(true)) }
+        assertEquals(1, wire.count { it.type == "forwardMessages" })
+    }
+
+    @Test fun pollRejectsClosedDuplicateAndInvalidChoices() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        val options = JSONArray().put(td("pollOption")).put(td("pollOption"))
+        val poll = td("poll", "id" to "123", "options" to options)
+        client.receive(td("updateNewMessage", "message" to msg(3).put("content", td("messagePoll", "poll" to poll))))
+        val ballot = client.screen.messages.last().poll!!
+        assertFalse(ballot.accepts(listOf(0, 1)))
+        assertFalse(ballot.copy(multiple = true).accepts(listOf(1, 1)))
+        assertFalse(ballot.copy(enabled = false).accepts(listOf(1)))
+        assertFalse(ballot.accepts(listOf(2)))
+        client.vote(1, 3, ballot, listOf(1))
+        assertEquals("setPollAnswer", wire.last().type)
+        assertEquals("[1]", wire.last().getJSONArray("option_ids").toString())
     }
 
     @Test fun messageActionsCheckPermissionsAndIgnoreLateApproval() {

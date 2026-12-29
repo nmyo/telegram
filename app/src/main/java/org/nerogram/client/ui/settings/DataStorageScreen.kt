@@ -57,8 +57,9 @@ internal fun DataStorageScreen(
     val limitLabels = limits.map { if (it == 0) ui("不限制") else "${it}G" }
     val cacheSize = state.cacheBytes?.let { Formatter.formatFileSize(context, it) } ?: ui("未知")
 
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = Modifier
+        modifier = Modifier.weight(1f)
             .fillMaxSize()
             .background(colors.background),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -126,6 +127,7 @@ internal fun DataStorageScreen(
         )
     }
 
+    }
     pendingLimitIndex?.let { index ->
         AlertDialog(
             onDismissRequest = { pendingLimitIndex = null },

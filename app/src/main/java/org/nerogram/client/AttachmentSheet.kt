@@ -61,7 +61,7 @@ private fun Context.thumbnail(item: GalleryItem): ImageBitmap? {
 }
 
 @Composable
-internal fun AttachmentSheet(choose: (MediaKind, Uri?) -> Unit, preview: (MediaKind, List<Uri>) -> Unit, close: () -> Unit) {
+internal fun AttachmentPanel(choose: (MediaKind, Uri?) -> Unit, preview: (MediaKind, List<Uri>) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val permissions = remember {
         when {
@@ -100,11 +100,13 @@ internal fun AttachmentSheet(choose: (MediaKind, Uri?) -> Unit, preview: (MediaK
     val colors = MaterialTheme.colorScheme
     val height = (LocalConfiguration.current.screenHeightDp * .60f).dp
     fun pick(kind: MediaKind, directory: Uri? = null) { close(); choose(kind, directory) }
-    SheetPanel(close) {
+    androidx.activity.compose.BackHandler { close() }
+    Surface(color = colors.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().height(height)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(context.ui("发送附件（最多 %d MiB）").format(AttachmentPicker.LIMIT_MIB),
                     Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                TextButton(close) { Text(context.ui("取消")) }
                 if (selected.isNotEmpty()) Button({ close(); preview(tab, selected) }) {
                     Text("${context.ui("下一步")}  ${selected.size}/10")
                 } else TextButton({ pick(tab) }) {

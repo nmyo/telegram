@@ -96,13 +96,17 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
                         Icon(painterResource(R.drawable.ic_profile_qr), context.ui("二维码"))
                     }
                     Box(Modifier.align(Alignment.TopEnd)) {
-                        FilledTonalIconButton({ menu = true }) {
+                        FilledTonalIconButton({ menu = !menu }) {
                             Icon(painterResource(R.drawable.ic_chat_menu), context.ui("更多"))
                         }
-                        DropdownMenu(menu, { menu = false }) {
-                            if (handle.isNotEmpty()) DropdownMenuItem({ Text(context.ui("分享")) }, { menu = false; share() })
-                            val avatar = me.avatar ?: state.ownAvatar
-                            if (avatar != null) DropdownMenuItem({ Text(context.ui("复制头像")) }, {
+                    }
+                }
+                if (menu) {
+                    androidx.activity.compose.BackHandler { menu = false }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (handle.isNotEmpty()) FilledTonalButton({ menu = false; share() }) { Text(context.ui("分享")) }
+                        val avatar = me.avatar ?: state.ownAvatar
+                        if (avatar != null) FilledTonalButton({
                                 menu = false
                                 scope.launch {
                                     try {
@@ -115,10 +119,9 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
                                     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                     catch (_: Exception) { Toast.makeText(context, context.ui("复制失败"), Toast.LENGTH_SHORT).show() }
                                 }
-                            })
-                            DropdownMenuItem({ Text(context.ui("编辑姓名")) }, { menu = false; edit(true) }, enabled = enabled)
-                            DropdownMenuItem({ Text(context.ui("设置公开用户名")) }, { menu = false; username() }, enabled = enabled)
-                        }
+                            }) { Text(context.ui("复制头像")) }
+                        FilledTonalButton({ menu = false; edit(true) }, enabled = enabled) { Text(context.ui("编辑姓名")) }
+                        FilledTonalButton({ menu = false; username() }, enabled = enabled) { Text(context.ui("设置公开用户名")) }
                     }
                 }
                 if (!enabled) LinearProgressIndicator(Modifier.fillMaxWidth())

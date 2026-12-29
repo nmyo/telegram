@@ -75,8 +75,9 @@ internal fun ChatSettingsScreen(
     val densityLabels = listOf(ui("舒适"), ui("紧凑"))
     val sizeLabels = listOf(14, 16, 18, 20, 22).map { "$it sp" }
 
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
     Box(
-        modifier = Modifier
+        modifier = Modifier.weight(1f)
             .fillMaxSize()
             .background(colors.background)
     ) {
@@ -189,5 +190,6 @@ internal fun ChatSettingsScreen(
                 if (index != current.selected) current.onSelect(index)
             }
         )
+    }
     }
 }

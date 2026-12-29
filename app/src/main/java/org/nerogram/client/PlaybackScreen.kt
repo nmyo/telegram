@@ -45,11 +45,11 @@ import kotlin.math.roundToInt
 private data class AdOptions(val title: String, val choices: List<Pair<String, String>>)
 
 @Composable
-private fun VideoAds(client: Client, pictures: Pictures, id: PlaybackKey, playing: Boolean, modifier: Modifier) {
+private fun VideoAds(client: Client, pictures: Pictures, id: PlaybackKey, playing: Boolean, modifier: Modifier, hidden: Boolean) {
     val active by rememberUpdatedState(playing && androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused)
     var visible by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
-    if (url.isNotBlank()) SponsorLink(url) { url = "" }
+    if (url.isNotBlank()) SponsorLink(client, url) { url = "" }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var current by remember { mutableStateOf<VideoAdvertisement?>(null) }
@@ -117,6 +117,7 @@ private fun VideoAds(client: Client, pictures: Pictures, id: PlaybackKey, playin
             dismiss = null
         }
     }
+    if (hidden) return
     current?.let { ad -> key(ad.uniqueId) {
         Surface(onClick = {
             client.clickVideoAd(ad.uniqueId, ad.sponsorUrl)
@@ -278,6 +279,8 @@ internal fun PlaybackScreen(
     val context = LocalContext.current
     val motion = context.motionEnabled()
     var placeholder by remember { mutableStateOf<Pair<PlaybackKey, Bitmap>?>(null) }
+    var adPlaying by remember(id, player) { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
     key(id, player) {
         val g = remember(small) { GalleryGesture() }
         var bitmap by remember { mutableStateOf(placeholder?.takeIf { it.first == id }?.second) }
@@ -447,8 +450,13 @@ internal fun PlaybackScreen(
                     }
                 }
             }
-            if (!small && video && !ended) VideoAds(client, pictures, id, playing && ready, Modifier.align(Alignment.TopCenter).padding(12.dp))
+            SideEffect { adPlaying = playing && ready && !ended }
         }
+    }
+    if (video) key(id.account, id.chat) {
+        val source = remember { id }
+        VideoAds(client, pictures, source, adPlaying && !small, Modifier.align(Alignment.TopCenter).padding(12.dp), small)
+    }
     }
 }
 

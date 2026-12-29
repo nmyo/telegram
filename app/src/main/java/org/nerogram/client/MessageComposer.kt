@@ -107,9 +107,12 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
                     }
                 }
             }
-            if (!secret) IconButton(attach, enabled = enabled) {
+            FilledTonalIconButton({
+                keyboard?.hide()
+                attach()
+            }, enabled = enabled) {
                 Icon(painterResource(R.drawable.ic_chat_clip), ctx.ui(if (copying) "正在准备附件" else "附件"),
-                    Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+                    Modifier.size(24.dp))
             }
             val active = enabled && draft.value.text.isNotBlank()
             IconButton(send, enabled = active) {

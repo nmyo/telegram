@@ -32,7 +32,7 @@ internal fun ProtectedMedia(client: Client, pictures: Pictures, chat: Long, mess
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var failed by remember { mutableStateOf(false) }
-    var held by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(!message.selfDestruct) }
     var opened by remember { mutableStateOf(false) }
     val video = item.kind == MediaKind.VIDEO
     val photo = item.kind == MediaKind.PHOTO
@@ -46,7 +46,7 @@ internal fun ProtectedMedia(client: Client, pictures: Pictures, chat: Long, mess
     LaunchedEffect(Unit) {
         client.state.first { state -> state.account != account || state.selected?.id != chat || state.auth != Auth.READY ||
             (!(opened && message.selfDestructImmediately) && state.messages.none {
-                it.id == message.id && it.attachment?.fileId == item.fileId && it.selfDestruct
+                it.id == message.id && it.attachment?.fileId == item.fileId && it.selfDestruct == message.selfDestruct
             }) }
         close()
     }
@@ -79,7 +79,8 @@ internal fun ProtectedMedia(client: Client, pictures: Pictures, chat: Long, mess
             when {
                 failed -> Text(context.ui("加载失败"), color = Color.White)
                 image == null && engine == null -> CircularProgressIndicator()
-                else -> Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                else -> Box(Modifier.fillMaxSize().pointerInput(message.selfDestruct) {
+                    if (!message.selfDestruct) return@pointerInput
                     detectTapGestures(onPress = {
                         held = true
                         try { tryAwaitRelease() } finally { held = false; close() }

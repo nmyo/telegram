@@ -1038,6 +1038,33 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     private var mentionRequest = 0L
+    fun sponsorLink(url: String, fallback: () -> Unit) {
+        val page = generation
+        val ticket = ++mentionRequest
+        fun current() = screen.auth == Auth.READY && page == generation && ticket == mentionRequest
+        request(td("getInternalLinkType", "link" to url)) { link ->
+            if (!current()) return@request
+            when (link.type) {
+                "internalLinkTypePublicChat", "internalLinkTypeBotStart" -> {
+                    val handle = link.optString("chat_username").ifBlank { link.optString("bot_username") }
+                    request(td("searchPublicChat", "username" to handle)) { chat ->
+                        if (current()) {
+                            if (chat.type == "chat") open(store.readChat(chat)) else fallback()
+                        }
+                    }
+                }
+                "internalLinkTypeMessage" -> request(td("getMessageLinkInfo", "url" to link.optString("url"))) { info ->
+                    if (current()) {
+                        val id = info.optLong("chat_id")
+                        if (id != 0L) openForward(id, info.optJSONObject("message")?.optLong("id") ?: 0L, 0L)
+                        else fallback()
+                    }
+                }
+                else -> fallback()
+            }
+        }
+    }
+
     fun openMention(chatId: Long, link: MessageLink) {
         if (screen.auth != Auth.READY || screen.selected?.id != chatId) return
         val query = when {
@@ -1100,7 +1127,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                         sponsor?.optString("url").orEmpty(), sponsor?.optString("info").orEmpty(),
                         m.optString("button_text"), m.optBoolean("is_recommended"),
                         m.optBoolean("can_be_reported"), m.optString("additional_info"),
-                        body, sponsor.sponsorAvatar(), m.optInt("accent_color_id", -1))
+                        body, sponsor.sponsorAvatar(), m.optInt("accent_color_id", -1),
+                        m.optJSONObject("content")?.type == "messageVideo")
                 }
                 screen = screen.copy(sponsoredMessages = ads,
                     sponsoredMessagesBetween = result.optInt("messages_between", 0).coerceAtLeast(0))
@@ -1200,7 +1228,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         val page = ++generation
         val term = query.trim()
         screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(),
-            sponsoredChats = emptyList(), error = null)
+            sponsoredChats = emptyList(), personalResults = 0, error = null)
         if (term.isEmpty()) return
         // TDLib supplies updateNewChat before referring to a previously unknown chat ID.
         val adsTicket = ++searchAdsRequest
@@ -1248,6 +1276,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 groups[index].addAll(response.ids("chat_ids").mapNotNull(store::chat))
                 remaining--
                 screen = screen.copy(results = groups.flatten().distinctBy { it.id }, searching = remaining > 0,
+                    personalResults = (groups[0] + groups[1]).distinctBy { it.id }.size,
                     error = if (remaining == 0 && successes == 0) response.errorMessage() else null)
             }
         }
@@ -1544,7 +1573,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun permitted(chatId: Long, messageId: Long, permission: String, query: JSONObject) {
         fun known() = screen.messages.any { it.id == messageId } || screen.pinnedMessages.any { it.id == messageId }
-        if (screen.selected?.kind == ChatKind.SECRET || screen.selected?.id != chatId || !known()) return
+        if (screen.selected?.id != chatId || !known()) return
+        if (screen.selected?.kind == ChatKind.SECRET && (permission != "can_be_replied" ||
+            screen.selected?.secretState != SecretState.READY)) return
         val page = generation
         request(td("getMessageProperties", "chat_id" to chatId, "message_id" to messageId)) { props ->
             if (page != generation || !known()) return@request
@@ -1574,6 +1605,67 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (text.isBlank() || screen.messages.none { it.id == messageId && it.editableText }) return
         permitted(chatId, messageId, "can_be_edited", td("editMessageText", "chat_id" to chatId,
             "message_id" to messageId, "input_message_content" to textContent(text)))
+    }
+
+    fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?) {
+        val chat = screen.selected ?: return
+        val chosen = ids.distinct().sorted()
+        if (chosen.size !in 1..100 || chosen.first() <= 0 || chat.id != chatId) return
+        val page = generation
+        fun valid() = generation == page && screen.auth == Auth.READY && screen.conversationId == conversation &&
+            screen.selected?.id == chatId && (target == null || chat.kind != ChatKind.SECRET &&
+            screen.chats.any { it.id == target && it.kind != ChatKind.SECRET }) &&
+            screen.messages.count { it.id in chosen && (target == null || !it.selfDestruct && it.shareable) } == chosen.size
+        val personal = chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET
+        val permission = when {
+            target != null -> "can_be_forwarded"
+            personal -> "can_be_deleted_only_for_self"
+            else -> "can_be_deleted_for_all_users"
+        }
+        if (!valid()) return
+        var remaining = chosen.size
+        var denied = false
+        for (id in chosen) request(td("getMessageProperties", "chat_id" to chatId, "message_id" to id)) { result ->
+            if (denied || page != generation) return@request
+            if (!result.optBoolean(permission)) {
+                denied = true
+                screen = screen.copy(error = result.errorMessage() ?: "此消息不支持该操作")
+            } else if (--remaining == 0 && valid()) {
+                val batch = JSONArray(chosen)
+                action(if (target == null) td("deleteMessages", "chat_id" to chatId, "message_ids" to batch, "revoke" to !personal)
+                    else td("forwardMessages", "from_chat_id" to chatId, "chat_id" to target, "message_ids" to batch))
+            }
+        }
+    }
+
+    fun vote(chatId: Long, messageId: Long, ballot: PollBallot, choices: List<Int>) {
+        if (screen.selected?.id != chatId || screen.messages.find { it.id == messageId }?.poll != ballot ||
+            !ballot.accepts(choices)) return
+        action(td("setPollAnswer", "chat_id" to chatId, "message_id" to messageId, "option_ids" to JSONArray(choices.sorted())))
+    }
+
+    fun reactionOptions(chatId: Long, messageId: Long, done: (List<String>) -> Unit) {
+        if (screen.selected?.id != chatId || screen.selected?.kind == ChatKind.SECRET) return done(emptyList())
+        val page = generation
+        request(td("getMessageAvailableReactions", "chat_id" to chatId, "message_id" to messageId, "row_size" to 7)) { res ->
+            if (page != generation) return@request
+            val options = linkedSetOf<String>()
+            for (key in listOf("top_reactions", "recent_reactions", "popular_reactions")) {
+                val list = res.optJSONArray(key) ?: continue
+                for (i in 0 until list.length()) {
+                    val item = list.optJSONObject(i) ?: continue
+                    val type = item.optJSONObject("type") ?: continue
+                    if (!item.optBoolean("needs_premium") && type.type == "reactionTypeEmoji") options.add(type.optString("emoji"))
+                }
+            }
+            done(options.filter(String::isNotBlank))
+        }
+    }
+
+    fun react(chatId: Long, messageId: Long, emoji: String) {
+        if (screen.selected?.id != chatId || screen.messages.none { it.id == messageId }) return
+        action(td("addMessageReaction", "chat_id" to chatId, "message_id" to messageId,
+            "reaction_type" to td("reactionTypeEmoji", "emoji" to emoji), "is_big" to false, "update_recent_reactions" to true))
     }
 
     fun delete(chatId: Long, messageId: Long) {
@@ -1660,7 +1752,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     fun sendSticker(chatId: Long, sticker: FavoriteSticker) {
-        if (sticker !in screen.stickers) return
+        if (sticker !in screen.stickers || screen.selected?.kind == ChatKind.SECRET) return
         val input = td("inputSticker", "sticker" to td("inputFileId", "id" to sticker.fileId),
             "width" to sticker.width, "height" to sticker.height)
         sendContent(chatId, td("inputMessageSticker", "sticker" to input, "emoji" to sticker.emoji))
@@ -1762,7 +1854,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun sendRequest(chatId: Long, query: JSONObject) {
         if (screen.selected?.id != chatId || screen.sending) return
         val chat = screen.selected ?: return
-        if (chat.kind == ChatKind.SECRET) {
+        if (chat.kind == ChatKind.SECRET && chat.secretState != SecretState.READY) {
             screen = screen.copy(error = "秘密聊天尚未就绪或不支持此附件")
             return
         }

@@ -146,38 +146,6 @@ internal fun SettingsChoiceDialog(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
-        text = {
-            Column(modifier = Modifier.selectableGroup()) {
-                options.forEachIndexed { index, label ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .selectable(
-                                selected = index == selected,
-                                role = Role.RadioButton,
-                                onClick = { onSelect(index) }
-                            )
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = index == selected, onClick = null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(context.ui("取消")) }
-        },
-        containerColor = colors.surface,
-        titleContentColor = colors.onSurface,
-        textContentColor = colors.onSurfaceVariant
-    )
+    org.nerogram.client.ActionButtons(
+        org.nerogram.client.ButtonMenu(title, options, selected = selected, choose = onSelect), onDismiss)
 }

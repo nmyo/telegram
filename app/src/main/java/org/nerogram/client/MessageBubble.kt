@@ -29,6 +29,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.semantics.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Date
 
@@ -45,7 +46,7 @@ private class BubbleScope(
     val timestamps: Boolean, val highlight: Long, val onMention: (Message) -> Unit,
     val menu: (Message) -> Unit, val link: (MessageLink) -> Unit,
     val radius: Dp, val style: TextStyle, val thumbnails: Boolean,
-    val account: Int, val kind: ChatKind, val chat: Chat
+    val account: Int, val kind: ChatKind, val chat: Chat, val selection: Set<Long>, val toggle: (List<Long>) -> Unit
 ) {
     fun thumbnail(a: Attachment) = if (a.spoiler || !thumbnails) 0 else a.previewId
 
@@ -59,7 +60,7 @@ private class BubbleScope(
 
     fun open(m: Message, album: Boolean = false) {
         val a = m.attachment ?: return
-        if (m.selfDestruct) return activity.protectedMedia(id, m)
+        if (!m.shareable || m.selfDestruct) return activity.protectedMedia(id, m)
         when {
             album -> viewMedia(activity, client, id, m)
             a.kind == MediaKind.PHOTO -> viewPhoto(activity, client, id, m)
@@ -76,7 +77,7 @@ private class BubbleScope(
 internal fun MessageBubble(
     client: Client, pictures: Pictures, id: Long, group: List<Message>, timestamps: Boolean, chat: Chat,
     highlight: Long, onTag: (String) -> Unit, onMention: (Message) -> Unit,
-    onMenu: (Message) -> Unit, onButton: (Message, MessageButton) -> Unit, onCommand: (String) -> Unit
+    selection: Set<Long>, toggle: (List<Long>) -> Unit, finish: () -> Unit, onMenu: (Message) -> Unit, onButton: (Message, MessageButton) -> Unit, onCommand: (String) -> Unit
 ) {
     val first = group.firstOrNull() ?: return
     val context = LocalContext.current
@@ -88,8 +89,12 @@ internal fun MessageBubble(
     val size = 14 + prefs.getInt("size", 0).coerceIn(0, 4) * 2
     val colors = MaterialTheme.colorScheme
     val kind = chat.kind
+    val ids = group.map { it.id }
+    val choosing = selection.isNotEmpty()
+    val checked = ids.all { it in selection }
+    val active = ids.any { it in selection }
     val scope = BubbleScope(activity, client, pictures, id, timestamps, highlight, onMention,
-        { if (kind != ChatKind.SECRET) onMenu(it) }, { link ->
+        { if (ids.all { key -> key > 0 }) toggle(ids) else onMenu(it) }, { link ->
             when {
                 link.isCommand -> onCommand(link.url)
                 link.isTag -> onTag(link.url)
@@ -97,12 +102,22 @@ internal fun MessageBubble(
             }
         }, radius, MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = (size + 5).sp,
             color = if (first.outgoing) colors.onSecondaryContainer else colors.onSurface),
-        context.loadThumbnails(), client.state.value.account, kind, chat)
+        context.loadThumbnails(), client.state.value.account, kind, chat, selection, toggle)
     val clear = group.size == 1 && first.bubbleContent().isBareAttachment() &&
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
     val background = when { clear -> Color.Transparent; first.outgoing -> colors.secondaryContainer; else -> colors.surface }
     val width = LocalConfiguration.current.screenWidthDp - 60
-    Column(Modifier.fillMaxWidth().padding(start = if (first.outgoing) 42.dp else 0.dp,
+    Column(Modifier.fillMaxWidth()) {
+    if (active && selection.first() in ids) Reactions(client, id, selection.first(), finish)
+    Row(Modifier.fillMaxWidth().background(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent),
+        verticalAlignment = Alignment.Bottom) {
+    if (choosing) {
+        val label = context.ui(if (ids.size > 1) "选择相册" else "选择消息")
+        Box(Modifier.width(36.dp).height(46.dp).clickable(role = Role.Checkbox) { toggle(ids) }
+            .semantics { contentDescription = label; selected = checked }, contentAlignment = Alignment.Center) { SelectionMark(checked) }
+    }
+    Box(Modifier.weight(1f)) {
+    Column(Modifier.fillMaxWidth().padding(start = if (first.outgoing && !choosing) 42.dp else 0.dp,
         end = if (first.outgoing) 0.dp else 42.dp, top = 4.dp),
         horizontalAlignment = if (first.outgoing) Alignment.End else Alignment.Start) {
         val card = if (group.size > 1) Modifier.width(width.coerceIn(120, 320).dp) else Modifier
@@ -114,7 +129,7 @@ internal fun MessageBubble(
                 }
             }
         }
-        for (message in group) for (buttons in message.buttons) {
+        if (!choosing) for (message in group) for (buttons in message.buttons) {
             if (buttons.isEmpty()) continue
             Row(Modifier.width(width.coerceIn(140, 300).dp).padding(top = 4.dp)) {
                 for (button in buttons) {
@@ -127,6 +142,10 @@ internal fun MessageBubble(
                 }
             }
         }
+    }
+    if (choosing && !group.isVisualAlbum()) Box(Modifier.matchParentSize().clickable { toggle(ids) })
+    }
+    }
     }
 }
 
@@ -208,7 +227,13 @@ private fun BubbleScope.Album(group: List<Message>) {
             Layout(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(maxOf(3.dp, radius - 3.dp)))
                 .background(MaterialTheme.colorScheme.outlineVariant), content = {
                 group.forEach { m -> key(m.id) {
-                    Preview(m, Modifier.fillMaxSize(), album = true)
+                    Box(Modifier.fillMaxSize()) {
+                        Preview(m, Modifier.fillMaxSize(), album = true)
+                        if (selection.isNotEmpty()) Box(Modifier.matchParentSize().clickable(role = Role.Checkbox) { toggle(listOf(m.id)) }
+                            .semantics { selected = m.id in selection; contentDescription = activity.ui("选择消息") }) {
+                            SelectionMark(m.id in selection, Modifier.align(Alignment.TopEnd).padding(5.dp))
+                        }
+                    }
                 } }
             }) { children, constraints ->
                 val tiles = albumTiles(group.map { it.attachment!! }, constraints.maxWidth, 2.dp.roundToPx())
@@ -317,7 +342,7 @@ private fun BubbleScope.content(m: Message): Message {
 
 @Composable
 private fun BubbleScope.Part(m: Message, joinedTop: Boolean, joinedBottom: Boolean) {
-    val content = content(m)
+    val content = content(m).let { if (m.poll == null) it else it.copy(text = it.text.substringBefore("\n• ")) }
     val a = content.attachment
     val joined = joinedTop || joinedBottom
     val compact = content.isBareAttachment() && (a?.visual() == true || a?.kind == MediaKind.STICKER)
@@ -341,6 +366,7 @@ private fun BubbleScope.Part(m: Message, joinedTop: Boolean, joinedBottom: Boole
         .padding(start = inset.dp, end = inset.dp, top = if (joinedTop) 1.dp else vertical,
             bottom = if (joinedBottom) 1.dp else vertical)) {
         Header(m, joinedTop)
+        m.poll?.let { poll -> PollOptions(poll) { client.vote(id, m.id, poll, it) } }
         if (above && content.text.isNotBlank()) MessageText(content, style, body.padding(bottom = 4.dp), link)
         if (visual) Preview(m, Modifier.align(Alignment.CenterHorizontally).width(width.dp)
             .aspectRatio(size.first.toFloat() / size.second), status = if (overlay) status else "")

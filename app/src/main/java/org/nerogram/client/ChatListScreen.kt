@@ -123,12 +123,17 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
             slideInHorizontally(tween(duration)) { direction * it } togetherWith
                 slideOutHorizontally(tween(duration)) { -direction * it }
         }) { current ->
-            val chats = current.chats
+            val chats = if (search) data else current.chats
             LazyColumn(Modifier.fillMaxSize(), state = current.scroll,
                 contentPadding = PaddingValues(bottom = 12.dp)) {
+                val split = if (search) state.personalResults.coerceIn(0, chats.size) else 0
+                if (split > 0) items(chats.take(split), key = { it.id }) { chat ->
+                    ChatListItem(chat, pictures, state.account, compact, state.previews, chat.isMuted(state.mutedScopes),
+                        swipe = Modifier, onLongPress = { actions(chat) }, onOpen = { client.open(chat) })
+                }
                 if (search) items(state.sponsoredChats, key = { "ad:${it.uniqueId}" }) { ad ->
                     ListItem(headlineContent = { Text(context.ui("赞助") + " · " + (ad.chat?.title ?: context.ui("赞助聊天"))) },
-                        supportingContent = { Text(listOf(ad.sponsorInfo, ad.additionalInfo).filter(String::isNotBlank).joinToString(" · ")) },
+                        supportingContent = { SponsorInfo(ad.sponsorInfo, ad.additionalInfo) },
                         modifier = Modifier.adVisibility { visible ->
                             if (visible && viewedAds.add(ad.uniqueId)) client.viewSponsoredChat(ad.uniqueId)
                         }.combinedClickable(onLongClick = { report(ad.uniqueId) },
@@ -146,7 +151,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         Text(context.ui(label), color = colors.onSurfaceVariant)
                     }
                 }
-                items(chats, key = { it.id }) { chat ->
+                items(if (split == 0) chats else chats.drop(split), key = { it.id }) { chat ->
                     ChatListItem(chat, pictures, state.account, compact, state.previews, chat.isMuted(state.mutedScopes),
                         swipe = if (search || swipeMode != 1) Modifier else Modifier.pointerInput(chat.id, chat.pinned) {
                             var distance = 0f

@@ -88,6 +88,11 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf<Page?>(null)
     private var rendered by mutableStateOf<Screen?>(null)
     private var dialog by mutableStateOf<Popup?>(null)
+    private var buttonMenu by mutableStateOf<ButtonMenu?>(null)
+    internal fun buttons(menu: ButtonMenu) {
+        hideKeyboard()
+        buttonMenu = menu
+    }
     private var returnSearch: Popup? = null
     private var profile by mutableStateOf<(@Composable () -> Unit)?>(null)
     private var portrait by mutableStateOf<Pair<Int, String>?>(null)
@@ -176,7 +181,9 @@ class MainActivity : ComponentActivity() {
                     else -> Chats(state, current.panel == Panel.SEARCH)
                 }
             }
-            if (current.auth == Auth.READY && current.chat == null && current.panel != Panel.SEARCH && settingsPath == null)
+            val menu = buttonMenu
+            if (menu != null) ActionButtons(menu) { buttonMenu = null }
+            else if (current.auth == Auth.READY && current.chat == null && current.panel != Panel.SEARCH && settingsPath == null)
                 MainNavigation(current.panel, client, pictures)
         }
         profile?.let { content ->
@@ -269,6 +276,7 @@ class MainActivity : ComponentActivity() {
             if (pendingSave != null && pendingSave?.chatId != id) pendingSave = null
             if (page != null || key.panel != Panel.SEARCH || id != null) hideKeyboard()
             dialog = null
+            buttonMenu = null
             returnSearch = null
             if (key.panel != Panel.SETTINGS) { memory.settingsTitle = null; memory.fromProfile = false }
             settingsPath = memory.settingsTitle
@@ -344,6 +352,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun navigate(target: String?) {
+        buttonMenu = null
         memory.settingsTitle = target
         settingsPath = target
         when (target?.substringAfterLast('/')) {
@@ -521,7 +530,11 @@ class MainActivity : ComponentActivity() {
         canSend(id) && pick == null && (!command || copying == null)
 
     internal fun protectedMedia(id: Long, message: Message) {
-        if (!message.selfDestruct || message.outgoing || message.attachment == null) return
+        if (message.shareable || message.selfDestruct && message.outgoing || message.attachment == null) return
+        if (message.attachment.kind !in listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE)) {
+            Toast.makeText(this, ui("不支持安全预览此文件"), Toast.LENGTH_SHORT).show()
+            return
+        }
         dialog = { close -> ProtectedMedia(client, pictures, id, message, close) }
     }
 
@@ -534,7 +547,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun actionSheet(title: String, items: List<String>, choose: (Int) -> Unit) {
-        dialog = { close -> ActionSheet(title, items, -1, choose, close) }
+        buttons(ButtonMenu(title, items, choose = choose))
     }
 
     private fun chooseFile(id: Long, kind: MediaKind, directory: Uri? = null) {
@@ -695,8 +708,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        var attachments by remember(state.conversationId) { mutableStateOf(false) }
+        var responding by remember(state.conversationId) { mutableStateOf<Message?>(null) }
+        var selection by remember(state.conversationId) { mutableStateOf(emptySet<Long>()) }
+        val selected = if (selection.isEmpty()) emptyList() else state.messages.filter { it.id in selection }
+        val ids = selected.map { it.id }
+        val choosing = ids.isNotEmpty()
+        LaunchedEffect(ids) { if (ids.size != selection.size) selection = ids.toSet() }
+        val cancel = { buttonMenu = null; selection = emptySet<Long>() }
+        BackHandler(choosing, cancel)
+        fun toggle(batch: List<Long>) {
+            buttonMenu = null
+            attachments = false
+            val next = selection.toggleMessages(batch)
+            if (next.size > 100) Toast.makeText(this, ui("最多选择 100 项"), Toast.LENGTH_SHORT).show()
+            else {
+                if (selection.isEmpty()) hideKeyboard()
+                selection = next
+            }
+        }
+        val forward: (() -> Unit)? = if (choosing && selected.all { it.shareable && !it.selfDestruct })
+            ({ actions.selected(id, ids, true, cancel) }) else null
+        val single = selected.singleOrNull()
+        val reply = single ?: selected.firstOrNull()?.takeIf { first -> first.albumId != 0L && selected.all { it.albumId == first.albumId } }
+        fun beginReply(message: Message) {
+            cancel()
+            responding = message
+        }
+        fun more(message: Message) = actions.messageMenu(id, message, ::beginReply)
         Column(Modifier.fillMaxSize()) {
-            ConversationBar(client, id, pictures, ::goBack, { file, title -> if (file > 0) portrait = file to title },
+            if (choosing) SelectionBar(ids.size, cancel, forward, { actions.selected(id, ids, false, cancel) },
+                single?.let { m -> { more(m) } })
+            else ConversationBar(client, id, pictures, ::goBack, { file, title -> if (file > 0) portrait = file to title },
                 { groupProfile(it, jump) }, { actions.chatMenu(id, jump) }) {
                 confirm(ui("结束秘密聊天？"), ui("双方将无法在此会话继续发送消息。"), ui("结束")) { client.closeSecret(id) }
             }
@@ -709,12 +752,32 @@ class MainActivity : ComponentActivity() {
                     visible = { visible = it }, report = { bot.reportAdFlow(0, id, it.id, 0) }) { group, timestamps, highlight ->
                     MessageBubble(client, pictures, id, group, timestamps, chat, highlight,
                         { groupProfile(chat, jump, it) }, { if (canSend(id)) draft.mention(it.senderUsername) },
-                        { actions.messageMenu(id, it) }, { msg, button -> bot.pressButton(id, msg, button) },
+                        selection, ::toggle, cancel, ::more, { msg, button -> bot.pressButton(id, msg, button) },
                         { actions.sendCommand(id, state.account, state.conversationId, it) })
                 }
             }
-            if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
-            else key(state.account, id) {
+            if (buttonMenu != null) return@Column
+            else if (choosing) SelectionFooter(if (reply != null && canSend(id)) ({ beginReply(reply) }) else null, forward)
+            else if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
+            else if (responding != null) {
+                val target = responding!!
+                ReplyPanel(target, { responding = null }) { text ->
+                    if (canSubmitMessage(id, false) && client.state.value.messages.any { it.id == target.id }) {
+                        client.reply(id, target.id, text)
+                        responding = null
+                    } else Toast.makeText(this@MainActivity, ui("暂时无法提交，请稍后重试"), Toast.LENGTH_SHORT).show()
+                }
+            } else if (attachments) {
+                AttachmentPanel({ kind, directory ->
+                    if (canSend(id) && pick == null) chooseFile(id, kind, directory)
+                }, { kind, uris ->
+                    if (canSend(id) && pick == null) {
+                        val target = Pick(id, kind, -1)
+                        pick = target
+                        handleSelection(target, uris)
+                    }
+                }, { attachments = false })
+            } else key(state.account, id) {
                 var expanded by remember { mutableStateOf(false) }
                 val focus = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboard = LocalSoftwareKeyboardController.current
@@ -727,15 +790,7 @@ class MainActivity : ComponentActivity() {
                     expanded = !expanded
                 }, {
                     expanded = false
-                    dialog = { close -> AttachmentSheet({ kind, directory ->
-                        if (canSend(id) && pick == null) chooseFile(id, kind, directory)
-                    }, { kind, uris ->
-                        if (canSend(id) && pick == null) {
-                            val target = Pick(id, kind, -1)
-                            pick = target
-                            handleSelection(target, uris)
-                        }
-                    }, close) }
+                    attachments = true
                 }, ::chooseCommand, ::botMenu, ::submitMessage)
                 if (expanded) EmojiPanel(state, draft, pictures, client, { gif ->
                     val current = client.state.value

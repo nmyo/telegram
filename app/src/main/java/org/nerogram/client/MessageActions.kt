@@ -34,11 +34,9 @@ internal class MessageActions(
         }
 
         fun sheet(title: String, items: List<String>, destructive: Int = -1, choose: (Int) -> Unit) {
-            show { dismiss ->
-                ActionSheet(title, items, destructive, { index ->
-                    if (current() != null) choose(index)
-                }, dismiss)
-            }
+            host.buttons(ButtonMenu(title, items, destructive) { index ->
+                if (current() != null) choose(index)
+            })
         }
 
         fun confirm(title: String, label: String, body: String? = null, action: (Chat) -> Unit) {
@@ -74,7 +72,7 @@ internal class MessageActions(
         }
     }
 
-    fun messageMenu(id: Long, message: Message) {
+    fun messageMenu(id: Long, message: Message, reply: (Message) -> Unit) {
         val state = client.state.value
         val session = Session(id, state.account, state.conversationId)
         val chat = session.current()?.selected ?: return
@@ -84,9 +82,9 @@ internal class MessageActions(
             message.attachment.kind in listOf(MediaKind.AUDIO, MediaKind.VOICE) }?.let { key ->
             actions[ui("跳转到消息")] = { client.jumpToPlayback(key) }
         }
-        actions[ui("回复")] = { session.messageInput(message, false) }
-        if (!message.selfDestruct) actions[ui("转发")] = { session.forwardTo(message.id) }
-        if (content.text.isNotBlank()) actions[ui("复制文本")] = {
+        if (chat.kind != ChatKind.CHANNEL || chat.canSend) actions[ui("回复")] = { reply(message) }
+        if (message.shareable && !message.selfDestruct) actions[ui("转发")] = { session.forwardTo(message.id) }
+        if (message.shareable && !message.selfDestruct && content.text.isNotBlank()) actions[ui("复制文本")] = {
             host.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
                 ClipData.newPlainText(message.sender.ifBlank { ui("消息") }, content.text))
             notice(ui("已复制文本"))
@@ -101,8 +99,8 @@ internal class MessageActions(
                 }
             }
         }
-        if (message.outgoing && message.editableText) {
-            actions[ui("编辑")] = { session.messageInput(message, true) }
+        if (chat.kind != ChatKind.SECRET && message.outgoing && message.editableText) {
+            actions[ui("编辑")] = { session.editMessage(message) }
         }
         if (chat.kind != ChatKind.SECRET && message.id > 0) {
             val pinned = state.pinnedMessages.any { it.id == message.id }
@@ -121,20 +119,19 @@ internal class MessageActions(
         session.sheet(ui("消息操作"), actions.keys.toList(), actions.size - 1) { actions.values.elementAt(it)() }
     }
 
-    private fun Session.messageInput(message: Message, editing: Boolean) {
-        textPrompt(ui(if (editing) "编辑消息" else "回复消息"), ui(if (editing) "编辑消息" else "输入回复…"),
-            ui(if (editing) "保存" else "发送"), if (editing) message.markdownForEdit() else "",
+    private fun Session.editMessage(message: Message) {
+        textPrompt(ui("编辑消息"), ui("编辑消息"), ui("保存"), message.markdownForEdit(),
             validate = { value ->
                 val now = current()
                 val latest = now?.messages?.find { it.id == message.id }
                 when {
                     value.isBlank() -> ui("请输入消息内容")
                     now == null || !host.canSubmitMessage(id, false) ||
-                        (editing && latest != null && (!latest.outgoing || !latest.editableText)) -> ui("暂时无法提交，请稍后重试")
+                        latest == null || !latest.outgoing || !latest.editableText -> ui("暂时无法提交，请稍后重试")
                     else -> null
                 }
             }) { text ->
-            if (editing) client.edit(id, message.id, text) else client.reply(id, message.id, text)
+            client.edit(id, message.id, text)
         }
     }
 
@@ -161,7 +158,22 @@ internal class MessageActions(
         }
     }
 
-    private fun Session.forwardTo(messageId: Long) {
+
+
+    fun selected(id: Long, ids: List<Long>, forward: Boolean, finish: () -> Unit) {
+        val state = client.state.value
+        val session = Session(id, state.account, state.conversationId)
+        val chat = session.current()?.selected ?: return
+        if (forward) return session.forwardTo(ids.first(), ids, finish)
+        val personal = chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET
+        val title = ui(if (personal) "为我删除所选 %d 项？" else "删除所选 %d 项？").format(ids.size)
+        session.confirm(title, ui(if (personal) "仅为我删除" else "删除")) {
+            client.selectedAction(id, state.conversationId, ids, null)
+            finish()
+        }
+    }
+
+    private fun Session.forwardTo(messageId: Long, ids: List<Long>? = null, finish: () -> Unit = {}) {
         val targets = current()?.chats?.filter { it.id != id && it.kind != ChatKind.SECRET } ?: return
         if (targets.isEmpty()) return notice(ui("列表中没有其他会话"))
         val labels = targets.map { chat ->
@@ -174,9 +186,13 @@ internal class MessageActions(
         }
         sheet(ui("转发到"), labels) { index ->
             val target = targets[index]
-            if (host.canSubmitMessage(id, false) && current()?.chats?.any {
+            if (current()?.chats?.any {
                     it.id == target.id && it.kind != ChatKind.SECRET
-                } == true) client.forward(id, messageId, target.id)
+                } == true) {
+                if (ids == null) client.forward(id, messageId, target.id)
+                else client.selectedAction(id, conversation, ids, target.id)
+                finish()
+            }
             else notice(ui("暂时无法转发，请重试"))
         }
     }

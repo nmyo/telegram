@@ -199,15 +199,16 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                             ProxyField(ui("节点链接或 Xray JSON"), input, editable, KeyboardType.Password) { input = it }
                             Text("VLESS · REALITY · SS · SOCKS · HTTP · MTProxy", style = MaterialTheme.typography.bodySmall)
                             TextButton({ refresh(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
-                            if (nodes.isNotEmpty()) Box {
+                            if (nodes.isNotEmpty()) Column {
                                 val node = nodes[index]
-                                OutlinedButton({ expanded = true }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton({ expanded = !expanded }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
                                     Text("${index + 1}/${nodes.size} · ${node.label} ▾", maxLines = 2)
                                 }
-                                DropdownMenu(expanded, { expanded = false }, Modifier.heightIn(max = 320.dp)) {
-                                    nodes.forEachIndexed { i, item ->
-                                        DropdownMenuItem({ Text("${i + 1} · ${item.label}", maxLines = 2) },
-                                            { index = i; expanded = false; status = "" })
+                                if (expanded) androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                                    items(nodes.size) { i ->
+                                        FilledTonalButton({ index = i; expanded = false; status = "" }, Modifier.fillMaxWidth(), enabled = editable) {
+                                            Text("${i + 1} · ${nodes[i].label}", maxLines = 2)
+                                        }
                                     }
                                 }
                             }

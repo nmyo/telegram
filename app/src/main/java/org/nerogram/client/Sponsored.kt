@@ -41,7 +41,7 @@ internal fun Modifier.adVisibility(change: (Boolean) -> Unit) = composed {
 }
 
 @Composable
-internal fun SponsorLink(url: String, clear: () -> Unit) {
+internal fun SponsorLink(client: Client, url: String, clear: () -> Unit) {
     val context = LocalContext.current
     val target = webUrl(url)
     fun launch() {
@@ -50,11 +50,27 @@ internal fun SponsorLink(url: String, clear: () -> Unit) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addCategory(Intent.CATEGORY_BROWSABLE)) }
             .onFailure { Toast.makeText(context, context.ui("无法打开链接"), Toast.LENGTH_SHORT).show() }
     }
-    if (target == null || Uri.parse(target).host in setOf("t.me", "telegram.me", "telegram.org")) {
-        LaunchedEffect(url) { launch() }
+    val host = target?.let { Uri.parse(it).host?.lowercase() }
+    if (host == null) {
+        LaunchedEffect(url) { clear() }
+    } else if (listOf("telegram.org", "telegram.me", "telegram.dog", "t.me", "telegra.ph", "graph.org", "fragment.com", "telesco.pe", "te.legra.ph").any { host == it || host.endsWith(".$it") }) {
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(url) { client.sponsorLink(url) { scope.launch { launch() } } }
     } else AlertDialog(onDismissRequest = clear, title = { Text(context.ui("打开链接")) }, text = { Text(target) },
         confirmButton = { TextButton(::launch) { Text(context.ui("打开")) } },
         dismissButton = { TextButton(clear) { Text(context.ui("取消")) } })
+}
+
+@Composable
+internal fun SponsorInfo(sponsor: String, additional: String) {
+    val info = listOf(sponsor, additional).filter(String::isNotBlank).joinToString("\n")
+    if (info.isBlank()) return
+    var show by remember(info) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val label = context.ui("赞助商信息")
+    TextButton({ show = true }) { Text(label) }
+    if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text(label) },
+        text = { Text(info) }, confirmButton = { TextButton({ show = false }) { Text(context.ui("关闭")) } })
 }
 
 @Composable
@@ -75,11 +91,11 @@ internal fun Sponsor(client: Client, pictures: Pictures, chat: Long, ad: Sponsor
     LaunchedEffect(visible, readable) { if (visible && readable) viewed() }
     val accent = listOf(0xffcc4444, 0xffcc7200, 0xff9966cc, 0xff358841, 0xff008888, 0xff277cca, 0xffbb4884)
         .getOrNull(ad.accent)?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
-    fun open(isMedia: Boolean = false) {
+    fun open(isMedia: Boolean = false, link: String = ad.sponsorUrl) {
         client.clickSponsored(chat, ad.id, isMedia, fullscreen)
-        url = ad.sponsorUrl
+        url = link
     }
-    if (url.isNotBlank()) SponsorLink(url) { url = "" }
+    if (url.isNotBlank()) SponsorLink(client, url) { url = "" }
     if (fullscreen && media != null) Dialog({ fullscreen = false }, DialogProperties(usePlatformDefaultWidth = false)) {
         val player = remember { ExoPlayer.Builder(ctx).build() }
         val scope = rememberCoroutineScope()
@@ -108,17 +124,21 @@ internal fun Sponsor(client: Client, pictures: Pictures, chat: Long, ad: Sponsor
                         color = accent, style = MaterialTheme.typography.titleSmall)
                 }
                 if (media != null) Box(Modifier.fillMaxWidth().height(150.dp).clickable {
-                    if (media.kind == MediaKind.VIDEO) fullscreen = true else open(true)
+                    if (ad.videoWithSound) {
+                        client.clickSponsored(chat, ad.id, true, false)
+                        fullscreen = true
+                    } else open(true)
                 }, contentAlignment = Alignment.Center) {
                     SponsorImage(pictures, if (media.kind == MediaKind.PHOTO) media.fileId else media.previewId,
                         Modifier.fillMaxSize(), 640)
                     if (media.kind == MediaKind.VIDEO) Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_media_play),
                         ctx.ui("播放"), Modifier.size(42.dp), tint = Color.White)
                 }
-                if (ad.body != null) MessageText(ad.body.copy(sponsored = ad), MaterialTheme.typography.bodyMedium) { open() }
+                if (ad.body != null) MessageText(ad.body.copy(sponsored = ad), MaterialTheme.typography.bodyMedium) { link ->
+                    open(link = webUrl(link.url) ?: ad.sponsorUrl)
+                }
                 else Text(ad.text)
-                val info = listOf(ad.sponsorName, ad.additionalInfo).filter(String::isNotBlank).joinToString(" · ")
-                if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodySmall)
+                SponsorInfo(ad.sponsorName, ad.additionalInfo)
             }
             Row {
                 TextButton({ open() }, Modifier.weight(1f)) { Text(ad.buttonText.ifBlank { ctx.ui("打开") }, color = accent) }
