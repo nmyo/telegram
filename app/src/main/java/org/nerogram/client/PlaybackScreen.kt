@@ -299,7 +299,7 @@ internal fun PlaybackScreen(
                 if (client.state.value.account != id.account) return@LaunchedEffect
                 val full = pictures.load(id.fileId, 2048)
                 if (client.state.value.account == id.account) {
-                    if (full == null) Toast.makeText(context, context.ui("图片加载失败，请重试"), Toast.LENGTH_SHORT).show()
+                    if (full == null) error = true
                     else { bitmap = full; ready = true }
                 }
             }
@@ -387,9 +387,9 @@ internal fun PlaybackScreen(
                             }
                         }
                     }
-                    val posterAlpha by animateFloatAsState(if (error || ready || bitmap == null) 0f else 1f,
+                    val posterAlpha by animateFloatAsState(if (error || video && ready || bitmap == null) 0f else 1f,
                         tween(if (motion && !error) 240 else 0), label = "poster")
-                    LaunchedEffect(ready, posterAlpha) { if (ready && posterAlpha == 0f) bitmap = null }
+                    LaunchedEffect(ready, posterAlpha) { if (video && ready && posterAlpha == 0f) bitmap = null }
                     bitmap?.let {
                         Photo(it, Modifier.graphicsLayer {
                             alpha = posterAlpha
@@ -397,7 +397,7 @@ internal fun PlaybackScreen(
                             translationX = g.pan.x; translationY = g.pan.y
                         })
                     }
-                    if (buffering && !error) CircularProgressIndicator()
+                    if ((buffering || photo && !ready && bitmap == null) && !error) CircularProgressIndicator()
                 }
                 if (g.next != null) Box(Modifier.fillMaxSize().offset {
                     IntOffset(g.x.roundToInt() - g.direction * screenWidth, 0)
@@ -407,7 +407,7 @@ internal fun PlaybackScreen(
                         Modifier.size(44.dp), tint = Color.White)
                 }
             }
-            if (error) Text(context.ui("播放失败，文件可能已损坏或不支持此格式"), Modifier.padding(16.dp),
+            if (error) Text(context.ui(if (photo) "图片加载失败，请重试" else "播放失败，文件可能已损坏或不支持此格式"), Modifier.padding(16.dp),
                 color = if (visual) Color.White else MaterialTheme.colorScheme.onBackground)
             if (!small && (chrome || controlsAlpha > 0f)) Box(Modifier.fillMaxSize().graphicsLayer { alpha = controlsAlpha }) {
                 PlaybackIcon(R.drawable.ic_player_back, context.ui("返回"), Modifier.padding(8.dp), back)
@@ -426,8 +426,9 @@ internal fun PlaybackScreen(
                     val label = context.ui(if (pauseIcon) "暂停" else "播放")
                     if (video) {
                         Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = frameGap),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            color = Color.Transparent, contentColor = Color.White) {
+                            Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = .55f)))).padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Skip(player, -10000, show)
                                     PlaybackIcon(icon, label, Modifier, toggle)
@@ -453,7 +454,8 @@ internal fun PlaybackScreen(
 
 @Composable
 private fun PlaybackIcon(icon: Int, label: String, modifier: Modifier, click: () -> Unit) {
-    FilledTonalIconButton(onClick = click, modifier = modifier) {
+    IconButton(onClick = click, modifier = modifier, colors = IconButtonDefaults.iconButtonColors(
+        containerColor = Color.Black.copy(alpha = .24f), contentColor = Color.White)) {
         Icon(painterResource(icon), label, Modifier.fillMaxSize(.6f))
     }
 }
@@ -467,8 +469,11 @@ private fun Skip(player: Player, delta: Long, show: () -> Unit) {
             player.seekTo((player.currentPosition + delta).coerceIn(0L, duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
             show()
         }
-    }, modifier = Modifier.semantics { contentDescription = label }) { Text(if (delta < 0) "-10s" else "+10s") }
+    }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White), modifier = Modifier.semantics { contentDescription = label }) { Text(if (delta < 0) "-10s" else "+10s") }
 }
+
+internal fun remainingClock(duration: Long, position: Long): String =
+    if (duration <= 0) "--:--" else "-" + playbackClock(duration - position.coerceIn(0L, duration))
 
 internal fun playbackClock(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
@@ -492,18 +497,29 @@ internal fun Timeline(player: Player, audio: Boolean, compact: Boolean = false, 
             delay(if (player.isPlaying) 200 else 500)
         }
     }
-    val elapsed = playbackClock(seeking?.let { (duration * it).toLong() } ?: position)
-    val total = playbackClock(duration)
+    val target = seeking?.let { (duration * it.toDouble()).toLong() } ?: position
+    val elapsed = playbackClock(target)
+    val remaining = remainingClock(duration, target)
+    val videoPlayer = if (audio) null else player as? androidx.media3.exoplayer.ExoPlayer
+    DisposableEffect(videoPlayer) {
+        onDispose { videoPlayer?.setScrubbingModeEnabled(false) }
+    }
     val style = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp) else MaterialTheme.typography.labelMedium
-    val color = MaterialTheme.colorScheme.onSurface
+    val color = if (audio) MaterialTheme.colorScheme.onSurface else Color.White
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (compact) Text("$elapsed / $total", Modifier.padding(end = 5.dp), style = style, maxLines = 1)
-        else if (!audio) Text(elapsed, style = style)
+        if (compact || !audio) Text(elapsed, color = color, style = style, maxLines = 1)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             val progress = seeking ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            val accent = MaterialTheme.colorScheme.primary
+            val accent = if (audio) MaterialTheme.colorScheme.primary else Color.White
             Slider(value = progress, modifier = Modifier.fillMaxWidth().height(if (compact) 20.dp else 48.dp),
-                onValueChange = { seeking = it; drag(true) }, enabled = enabled,
+                onValueChange = { fraction ->
+                    if (seeking == null) {
+                        drag(true)
+                        videoPlayer?.setScrubbingModeEnabled(true)
+                    }
+                    seeking = fraction
+                    videoPlayer?.seekTo((duration * fraction.toDouble()).toLong())
+                }, enabled = enabled,
                 thumb = {
                     Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                         if (enabled) Box(Modifier.size(if (seeking == null) 11.dp else 16.dp).background(accent, CircleShape))
@@ -516,15 +532,16 @@ internal fun Timeline(player: Player, audio: Boolean, compact: Boolean = false, 
                     }
                 },
                 onValueChangeFinished = {
-                    seeking?.let { if (duration > 0) { position = (duration * it).toLong(); player.seekTo(position) } }
+                    videoPlayer?.setScrubbingModeEnabled(false)
+                    seeking?.let { if (duration > 0) { position = (duration * it.toDouble()).toLong(); player.seekTo(position) } }
                     seeking = null
                     drag(false)
                 })
         }
-        if (!audio) Text(total, style = style)
+        if (compact || !audio) Text(remaining, color = color, style = style, maxLines = 1)
     }
     if (audio && !compact) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(elapsed, color = color, style = style)
-        Text(total, color = color, style = style)
+        Text(remaining, color = color, style = style)
     }
 }

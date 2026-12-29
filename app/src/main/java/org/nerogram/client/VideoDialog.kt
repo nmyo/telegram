@@ -81,7 +81,7 @@ class PlaybackActivity : ComponentActivity() {
         val ratio = if (size != null && size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else 16f / 9
         return PictureInPictureParams.Builder().apply {
             setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000))
-            if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(video && playback.active)
+            if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(false)
         }.build()
     }
     private fun updatePip() {
@@ -90,10 +90,6 @@ class PlaybackActivity : ComponentActivity() {
     private fun pip() {
         if (supportsPip && !isInPictureInPictureMode && !isFinishing && video)
             runCatching { enterPictureInPictureMode(params()) }
-    }
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && playback.active) pip()
     }
     override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(active, config)

@@ -1397,6 +1397,31 @@ class SessionTest {
         assertTrue(client.screen.shared.isEmpty())
     }
 
+    @Test fun searchJumpWaitsForHistoryAndUsesLatestSelection() {
+        auth("Ready")
+        chat(1, "2")
+        client.open(client.screen.chats.first())
+        client.jumpToMessage(1, 4)
+        client.jumpToMessage(1, 2)
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(8))))
+        assertEquals(2L, wire.last().getLong("from_message_id"))
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(2))))
+        assertEquals(2L, client.screen.jumpTarget)
+    }
+
+    @Test fun earlierSearchReplyCannotReplaceLaterJump() {
+        auth("Ready")
+        chat(1, "2")
+        client.open(client.screen.chats.first())
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(8))))
+        client.jumpToMessage(1, 4)
+        val stale = wire.last()
+        client.jumpToMessage(1, 8)
+        reply(stale, td("messages", "messages" to JSONArray().put(msg(4))))
+        assertEquals(8L, client.screen.jumpTarget)
+        assertEquals(8L, client.screen.messages.single().id)
+    }
+
     @Test fun historyStopsWhenOverlappingPagesStopAdvancing() {
         auth("Ready")
         chat(1, "2")

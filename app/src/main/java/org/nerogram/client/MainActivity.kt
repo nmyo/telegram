@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf<Page?>(null)
     private var rendered by mutableStateOf<Screen?>(null)
     private var dialog by mutableStateOf<Popup?>(null)
+    private var returnSearch: Popup? = null
     private var profile by mutableStateOf<(@Composable () -> Unit)?>(null)
     private var portrait by mutableStateOf<Pair<Int, String>?>(null)
     private var settingsPath by mutableStateOf<String?>(null)
@@ -97,7 +98,13 @@ class MainActivity : ComponentActivity() {
     private val bot by lazy { BotActions(this, client) { dialog = it } }
     private val actions by lazy {
         MessageActions(this, client, { dialog = it }, ::saveAttachment) { chat, jump ->
-            dialog = { close -> ChatSearch(client, chat, jump, close) }
+            returnSearch = null
+            val search = ChatSearchState()
+            dialog = { close -> ChatSearch(client, chat, search, { target ->
+                returnSearch = dialog
+                close()
+                jump(target)
+            }, close) }
         }
     }
     // Never retain a picker result or a copy job across Activity instances.
@@ -220,6 +227,12 @@ class MainActivity : ComponentActivity() {
 
     private fun goBack() {
         if (profile != null) { profile = null; return }
+        returnSearch?.let {
+            hideKeyboard()
+            dialog = it
+            returnSearch = null
+            return
+        }
         if (settingsPath == "账号" && memory.fromProfile) {
             memory.fromProfile = false
             client.showPanel(Panel.PROFILE)
@@ -256,6 +269,7 @@ class MainActivity : ComponentActivity() {
             if (pendingSave != null && pendingSave?.chatId != id) pendingSave = null
             if (page != null || key.panel != Panel.SEARCH || id != null) hideKeyboard()
             dialog = null
+            returnSearch = null
             if (key.panel != Panel.SETTINGS) { memory.settingsTitle = null; memory.fromProfile = false }
             settingsPath = memory.settingsTitle
             page = key

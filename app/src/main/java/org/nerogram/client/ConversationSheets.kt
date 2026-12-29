@@ -87,6 +87,7 @@ private fun ChatSearchField(query: String, change: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(focus) {
+        if (query.isNotEmpty()) return@LaunchedEffect
         focus.requestFocus()
         keyboard?.show()
     }
@@ -122,41 +123,55 @@ private fun ChatSearchField(query: String, change: (String) -> Unit) {
     }
 }
 
+internal class ChatSearchState {
+    var query by mutableStateOf("")
+    var completedQuery: String? = null
+    var results by mutableStateOf(emptyList<Message>())
+    val list = androidx.compose.foundation.lazy.LazyListState()
+}
+
 @Composable
-internal fun ChatSearch(client: Client, chatId: Long, jump: (Long) -> Unit, close: () -> Unit) {
+internal fun ChatSearch(client: Client, chatId: Long, search: ChatSearchState, jump: (Long) -> Unit, close: () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val account = remember(client, chatId) { client.state.value.account }
     if (!state.inChat(account, chatId)) return
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val dismiss = { keyboard?.hide(); close() }
-    var query by remember(client, chatId) { mutableStateOf("") }
-    var results by remember(client, chatId) { mutableStateOf(emptyList<Message>()) }
+    val query = search.query
+    val results = search.results
     var searching by remember(client, chatId) { mutableStateOf(false) }
     var completed by remember(client, chatId) { mutableStateOf(false) }
     LaunchedEffect(client, chatId, query) {
         val term = query.trim()
+        if (term == search.completedQuery) {
+            completed = true
+            return@LaunchedEffect
+        }
+        search.completedQuery = null
+        search.results = emptyList()
+        search.list.scrollToItem(0)
         delay(300)
         if (!client.state.value.inChat(account, chatId)) return@LaunchedEffect
         searching = term.isNotEmpty()
         completed = false
         if (!searching) {
-            results = emptyList()
             return@LaunchedEffect
         }
         val found = suspendCancellableCoroutine<List<Message>> { continuation ->
             client.searchChatMessages(chatId, term, 0L) { messages, _ -> continuation.resume(messages) }
         }
         if (client.state.value.inChat(account, chatId)) {
-            results = found
+            search.results = found
+            search.completedQuery = term
             completed = true
             searching = false
         }
     }
-    ConversationSheet(dismiss, { ChatSearchField(query) { query = it } }) {
-        MessageResults(results, onClick = { message ->
+    ConversationSheet(dismiss, { ChatSearchField(query) { search.query = it } }) {
+        MessageResults(results, list = search.list, onClick = { message ->
             if (client.state.value.inChat(account, chatId)) {
-                dismiss()
+                keyboard?.hide()
                 jump(message.id)
             }
         })
@@ -241,6 +256,7 @@ private fun Context.resultMeta(message: Message, pinned: Boolean, preview: Strin
 @Composable
 private fun MessageResults(
     messages: List<Message>, pictures: Pictures? = null, unpin: ((Message) -> Unit)? = null,
+    list: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     onClick: (Message) -> Unit
 ) {
     val context = LocalContext.current
@@ -248,7 +264,7 @@ private fun MessageResults(
     val inset = remember(context) {
         if (context.getSharedPreferences("appearance", Context.MODE_PRIVATE).getInt("density", 0) == 1) 68.dp else 78.dp
     }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
         itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
             if (index > 0) HorizontalDivider(Modifier.padding(start = inset), thickness = 0.dp)
             Row(Modifier.fillMaxWidth().clickable { onClick(message) }

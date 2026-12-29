@@ -9,6 +9,13 @@ class ConversationRowsTest {
     private val channel = Screen(selected = Chat(8, "news", "", 2, 0, ChatKind.CHANNEL),
         messages = listOf(first) + album, sponsoredMessages = listOf(SponsoredMessage(99, "ad", "example")))
 
+    @Test fun remainingTimeUsesPreviewPositionAndDoesNotGoNegative() {
+        assertEquals("--:--", remainingClock(0, 1000))
+        assertEquals("-1:00:01", remainingClock(3602000, 1000))
+        assertEquals("-0:30", remainingClock(90000, 60000))
+        assertEquals("-0:00", remainingClock(90000, 90001))
+    }
+
     @Test fun unreadCountCountsMessagesWithoutSplittingAlbumOrCountingAds() {
         val rows = channel.copy(unreadCount = 2).timelineRows()
         assertEquals(listOf(first), rows.first())

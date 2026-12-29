@@ -15,7 +15,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -61,11 +60,6 @@ private fun Context.thumbnail(item: GalleryItem): ImageBitmap? {
     }?.asImageBitmap()
 }
 
-private val options = listOf(
-    Triple("相册", R.drawable.ic_menu_gallery, MediaKind.PHOTO),
-    Triple("文件", R.drawable.ic_menu_agenda, MediaKind.DOCUMENT)
-)
-
 @Composable
 internal fun AttachmentSheet(choose: (MediaKind, Uri?) -> Unit, preview: (MediaKind, List<Uri>) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
@@ -84,13 +78,23 @@ internal fun AttachmentSheet(choose: (MediaKind, Uri?) -> Unit, preview: (MediaK
         onPauseOrDispose { }
     }
     val allowed = remember(refresh) { permissions.any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } }
-    var selected by remember { mutableStateOf(emptyList<Uri>()) }
+    var gallery by remember { mutableStateOf(emptyList<Uri>()) }
+    var documents by remember { mutableStateOf(emptyList<Uri>()) }
+    val selected = if (tab == MediaKind.DOCUMENT) documents else gallery
+    fun toggle(uri: Uri) {
+        val next = when {
+            uri in selected -> selected - uri
+            selected.size < 10 -> selected + uri
+            else -> return
+        }
+        if (tab == MediaKind.DOCUMENT) documents = next else gallery = next
+    }
     val media by produceState<List<GalleryItem>?>(null, refresh) {
         value = null
         val items = if (!allowed) emptyList() else withContext(Dispatchers.IO) {
             runCatching { recentMedia(context) }.getOrDefault(emptyList())
         }
-        selected = selected.filter { uri -> items.any { it.uri == uri } }
+        gallery = gallery.filter { uri -> items.any { it.uri == uri } }
         value = items
     }
     val colors = MaterialTheme.colorScheme
@@ -98,16 +102,18 @@ internal fun AttachmentSheet(choose: (MediaKind, Uri?) -> Unit, preview: (MediaK
     fun pick(kind: MediaKind, directory: Uri? = null) { close(); choose(kind, directory) }
     SheetPanel(close) {
         Column(Modifier.fillMaxWidth().height(height)) {
-            if (tab == MediaKind.DOCUMENT) FilePanel(Modifier.weight(1f), refresh,
-                browse = { pick(MediaKind.DOCUMENT, it) }, open = { close(); preview(MediaKind.DOCUMENT, listOf(it)) })
-            else Column(Modifier.weight(1f)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(context.ui("发送附件（最多 %d MiB）").format(AttachmentPicker.LIMIT_MIB),
-                        Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                    if (selected.isNotEmpty()) Button({ close(); preview(MediaKind.PHOTO, selected) }) {
-                        Text("${context.ui("下一步")}  ${selected.size}/10")
-                    } else TextButton({ pick(MediaKind.PHOTO) }) { Text(context.ui("系统相册")) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(context.ui("发送附件（最多 %d MiB）").format(AttachmentPicker.LIMIT_MIB),
+                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                if (selected.isNotEmpty()) Button({ close(); preview(tab, selected) }) {
+                    Text("${context.ui("下一步")}  ${selected.size}/10")
+                } else TextButton({ pick(tab) }) {
+                    Text(context.ui(if (tab == MediaKind.PHOTO) "系统相册" else "查看全部文件"))
                 }
+            }
+            if (tab == MediaKind.DOCUMENT) FilePanel(Modifier.weight(1f), refresh, documents,
+                browse = { pick(MediaKind.DOCUMENT, it) }, toggle = ::toggle)
+            else Column(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     val items = media
                     when {
@@ -123,27 +129,26 @@ internal fun AttachmentSheet(choose: (MediaKind, Uri?) -> Unit, preview: (MediaK
                             items(items, key = { it.uri.toString() }) { item ->
                                 val position = selected.indexOf(item.uri) + 1
                                 GalleryCell(item, position, position > 0 || selected.size < 10) {
-                                    selected = if (position > 0) selected - item.uri else selected + item.uri
+                                    toggle(item.uri)
                                 }
                             }
                         }
                     }
                 }
             }
-            Surface(Modifier.align(Alignment.CenterHorizontally).padding(8.dp), shape = CircleShape, color = colors.surfaceContainerHigh) {
-                Row(Modifier.widthIn(max = 240.dp).fillMaxWidth().padding(4.dp).selectableGroup()) {
-                    options.forEach { (title, icon, kind) ->
-                        val active = kind == tab
-                        Surface(selected = active, onClick = { tab = kind }, modifier = Modifier.weight(1f).semantics { role = Role.Tab }, shape = CircleShape,
-                            color = if (active) colors.secondaryContainer else Color.Transparent,
-                            contentColor = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant) {
-                            Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(painterResource(icon), null, Modifier.size(22.dp))
-                                Text(context.ui(title), style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
+            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                @Composable fun action(title: String, icon: Int, kind: MediaKind, count: Int = 0) {
+                    FilledTonalButton(onClick = { if (kind == MediaKind.AUDIO) pick(kind) else tab = kind },
+                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp),
+                        colors = if (tab == kind) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()) {
+                        Icon(painterResource(icon), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(context.ui(title) + if (count > 0) " $count" else "")
                     }
                 }
+                action("相册", R.drawable.ic_menu_gallery, MediaKind.PHOTO, gallery.size)
+                action("文件", R.drawable.ic_menu_agenda, MediaKind.DOCUMENT, documents.size)
+                action("音频", R.drawable.ic_audio, MediaKind.AUDIO)
             }
         }
     }
@@ -165,7 +170,7 @@ private fun recentFiles(context: Context): List<RecentFile> {
 }
 
 @Composable
-private fun FilePanel(modifier: Modifier, refresh: Int, browse: (Uri?) -> Unit, open: (Uri) -> Unit) {
+private fun FilePanel(modifier: Modifier, refresh: Int, selected: List<Uri>, browse: (Uri?) -> Unit, toggle: (Uri) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val files by produceState(emptyList<RecentFile>(), refresh) {
@@ -175,37 +180,31 @@ private fun FilePanel(modifier: Modifier, refresh: Int, browse: (Uri?) -> Unit, 
         "com.android.externalstorage.documents", "primary:$path")
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp)) {
         item {
-            Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
-                Column {
-                    FileRow(context.ui("内部存储"), context.ui("浏览设备和云端文件"), R.drawable.ic_menu_agenda,
-                        colors.primaryContainer, colors.onPrimaryContainer) { browse(location("")) }
-                    HorizontalDivider(Modifier.padding(start = 68.dp), color = colors.outlineVariant)
-                    FileRow(context.ui("下载"), context.ui("选择下载目录中的文件"), R.drawable.ic_download,
-                        colors.tertiaryContainer, colors.onTertiaryContainer) { browse(location("Download")) }
-                }
+            if (selected.isEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ browse(location("")) }, Modifier.weight(1f)) { Text(context.ui("内部存储")) }
+                OutlinedButton({ browse(location("Download")) }, Modifier.weight(1f)) { Text(context.ui("下载")) }
             }
-        }
-        item {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(context.ui("最近文件"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                TextButton({ browse(null) }) { Text(context.ui("查看全部文件")) }
-            }
+            Text(context.ui("最近文件"), Modifier.padding(12.dp), style = MaterialTheme.typography.titleSmall)
         }
         items(files.size, key = { files[it].uri.toString() }) { index ->
             val file = files[index]
-            Surface(color = colors.surfaceContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(bottom = 3.dp)) {
+            val position = selected.indexOf(file.uri) + 1
+            Surface(color = if (position > 0) colors.secondaryContainer else colors.surfaceContainer,
+                shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(bottom = 3.dp)) {
                 FileRow(file.name, android.text.format.Formatter.formatShortFileSize(context, file.bytes),
-                    R.drawable.ic_menu_agenda, colors.secondaryContainer, colors.onSecondaryContainer) { open(file.uri) }
+                    R.drawable.ic_menu_agenda, colors.secondaryContainer, colors.onSecondaryContainer, position, position > 0 || selected.size < 10) { toggle(file.uri) }
             }
         }
     }
 }
 
 @Composable
-private fun FileRow(title: String, subtitle: String, icon: Int, background: Color, tint: Color, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = click).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+private fun FileRow(title: String, subtitle: String, icon: Int, background: Color, tint: Color, position: Int, enabled: Boolean, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Checkbox, onClick = click).semantics { selected = position > 0 }.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Icon(painterResource(icon), null, Modifier.size(40.dp).background(background, CircleShape).padding(9.dp), tint)
+        if (position > 0) Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, CircleShape), Alignment.Center) {
+            Text(position.toString(), color = MaterialTheme.colorScheme.onPrimary)
+        } else Icon(painterResource(icon), null, Modifier.size(40.dp).background(background, CircleShape).padding(9.dp), tint)
         Column(Modifier.weight(1f)) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

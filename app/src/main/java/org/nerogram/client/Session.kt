@@ -959,6 +959,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     }
 
     private fun closeConversation() {
+        pendingJump = 0L
         sharedLoads.clear()
         loadedIndices.clear()
         generation++
@@ -1254,6 +1255,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (chat.markedUnread) write(td("toggleChatIsMarkedAsUnread", "chat_id" to chatId, "is_marked_as_unread" to false))
     }
 
+    private var pendingJump = 0L
+    private var jumpRequest = 0L
+
     fun loadOlder() {
         val chat = screen.selected ?: return
         if (screen.loadingHistory || !screen.hasOlder) return
@@ -1264,6 +1268,11 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             "offset" to 0, "limit" to 40, "only_local" to false)) { result ->
             if (page != generation) return@request
             screen = screen.copy(loadingHistory = false, error = result.errorMessage())
+            if (pendingJump != 0L) {
+                val target = pendingJump
+                pendingJump = 0L
+                jumpToMessage(chat.id, target)
+            }
             val batch = result.optJSONArray("messages") ?: return@request
             val older = (0 until batch.length()).map { store.message(batch.getJSONObject(it), chat.kind == ChatKind.SECRET) }
             screen = screen.copy(messages = (screen.messages + older).distinctBy { it.id }.sortedBy { it.id },
@@ -1332,15 +1341,21 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun jumpToMessage(chatId: Long, messageId: Long) {
         val chat = screen.selected ?: return
-        if (chat.id != chatId || messageId == 0L || screen.loadingHistory) return
+        if (chat.id != chatId || messageId == 0L) return
+        val token = ++jumpRequest
+        pendingJump = 0L
         if (screen.messages.any { it.id == messageId }) {
             screen = screen.copy(jumpTarget = messageId)
+            return
+        }
+        if (screen.loadingHistory) {
+            pendingJump = messageId
             return
         }
         val page = generation
         request(td("getChatHistory", "chat_id" to chatId, "from_message_id" to messageId,
             "offset" to -20, "limit" to 40, "only_local" to false)) { result ->
-            if (page != generation || screen.selected?.id != chatId) return@request
+            if (page != generation || token != jumpRequest || screen.selected?.id != chatId) return@request
             val batch = result.optJSONArray("messages")
             if (batch == null) {
                 screen = screen.copy(error = result.errorMessage() ?: "无法读取该消息")
