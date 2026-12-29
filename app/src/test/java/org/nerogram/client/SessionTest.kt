@@ -1286,6 +1286,19 @@ class SessionTest {
         assertEquals("2.1B", unreadLabel(Int.MAX_VALUE))
     }
 
+    @Test fun timedMuteAndUnmutePreserveChatSettings() {
+        auth("Ready")
+        chat(1, "100")
+        val target = client.screen.chats.single().copy(notificationSettings = td("chatNotificationSettings", "show_preview" to false))
+        for (seconds in listOf(3600, 28800, Int.MAX_VALUE, 0)) {
+            if (seconds == 0) client.muteChat(target, false) else client.muteChat(target, true, seconds)
+            assertEquals("setChatNotificationSettings", wire.last().type)
+            val settings = wire.last().getJSONObject("notification_settings")
+            assertEquals(seconds, settings.getInt("mute_for"))
+            assertFalse(settings.getBoolean("show_preview"))
+        }
+    }
+
     @Test fun unreadBadgeTracksManualMarkAndMuteOverrides() {
         auth("Ready")
         chat(1, "100")

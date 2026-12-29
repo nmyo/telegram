@@ -52,7 +52,6 @@ private fun JumpButton(client: Client, id: PlaybackKey, close: () -> Unit) {
     }) { Icon(painterResource(R.drawable.ic_menu_revert), LocalContext.current.ui("跳转到消息")) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int, onJump: () -> Unit = {}) {
     val id = playback.key ?: return
@@ -60,10 +59,7 @@ internal fun MiniAudio(client: Client, playback: MediaPlayback, account: Int, on
     if (id.account != account || a.kind == MediaKind.VIDEO) return
     val ctx = LocalContext.current
     var expanded by remember(account) { mutableStateOf(false) }
-    if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        sheetGesturesEnabled = false, dragHandle = null,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    if (expanded) FloatingPanel({ expanded = false }) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(.78f)) {
             AudioPanel(client, playback, { expanded = false }, onJump)
         }

@@ -88,6 +88,16 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf<Page?>(null)
     private var rendered by mutableStateOf<Screen?>(null)
     private var dialog by mutableStateOf<Popup?>(null)
+    internal var menuAnchor: androidx.compose.ui.unit.IntOffset? = null
+        private set
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            menuAnchor = androidx.compose.ui.unit.IntOffset(event.x.toInt(), event.y.toInt())
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     private var buttonMenu by mutableStateOf<ButtonMenu?>(null)
     internal fun buttons(menu: ButtonMenu) {
         hideKeyboard()
@@ -181,11 +191,10 @@ class MainActivity : ComponentActivity() {
                     else -> Chats(state, current.panel == Panel.SEARCH)
                 }
             }
-            val menu = buttonMenu
-            if (menu != null) ActionButtons(menu) { buttonMenu = null }
-            else if (current.auth == Auth.READY && current.chat == null && current.panel != Panel.SEARCH && settingsPath == null)
+            if (current.auth == Auth.READY && current.chat == null && current.panel != Panel.SEARCH && settingsPath == null)
                 MainNavigation(current.panel, client, pictures)
         }
+        buttonMenu?.let { menu -> ActionButtons(menu) { buttonMenu = null } }
         profile?.let { content ->
             BackHandler { profile = null }
             Surface(Modifier.fillMaxSize().pageEntrance(content)) { Box(Modifier.safeDrawingPadding()) { content() } }
@@ -422,7 +431,9 @@ class MainActivity : ComponentActivity() {
         actions.add { client.muteChat(current, !muted) }
         items.add(ui(if (current.pinned) "取消置顶" else "置顶"))
         actions.add { client.pin(current.id, !current.pinned) }
-        actionSheet(current.title.ifBlank { ui("未命名会话") }, items) { actions[it]() }
+        buttons(ButtonMenu(current.title.ifBlank { ui("未命名会话") }, items, icons = listOf(
+            R.drawable.ic_dialog_email, if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications,
+            R.drawable.ic_chat_pin)) { actions[it]() })
     }
 
 
@@ -756,8 +767,7 @@ class MainActivity : ComponentActivity() {
                         { actions.sendCommand(id, state.account, state.conversationId, it) })
                 }
             }
-            if (buttonMenu != null) return@Column
-            else if (choosing) SelectionFooter(if (reply != null && canSend(id)) ({ beginReply(reply) }) else null, forward)
+            if (choosing) SelectionFooter(if (reply != null && canSend(id)) ({ beginReply(reply) }) else null, forward)
             else if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
             else if (responding != null) {
                 val target = responding!!
@@ -781,7 +791,6 @@ class MainActivity : ComponentActivity() {
                 var expanded by remember { mutableStateOf(false) }
                 val focus = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboard = LocalSoftwareKeyboardController.current
-                BackHandler(expanded) { expanded = false }
                 MessageComposer(state, draft, copying != null, expanded, {
                     if (!expanded) {
                         focus.clearFocus()
@@ -792,21 +801,23 @@ class MainActivity : ComponentActivity() {
                     expanded = false
                     attachments = true
                 }, ::chooseCommand, ::botMenu, ::submitMessage)
-                if (expanded) EmojiPanel(state, draft, pictures, client, { gif ->
-                    val current = client.state.value
-                    if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
-                        canSend(id) && pick == null && gif in current.savedGifs) {
-                        expanded = false
-                        client.sendGif(id, gif)
-                    }
-                }, {
-                    canSend(id) && pick == null
-                }) { sticker ->
-                    val current = client.state.value
-                    if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
-                        canSend(id) && pick == null && sticker in current.stickers) {
-                        expanded = false
-                        client.sendSticker(id, sticker)
+                if (expanded) EmojiSheet({ expanded = false }) {
+                    EmojiPanel(state, draft, pictures, client, { gif ->
+                        val current = client.state.value
+                        if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
+                            canSend(id) && pick == null && gif in current.savedGifs) {
+                            expanded = false
+                            client.sendGif(id, gif)
+                        }
+                    }, {
+                        canSend(id) && pick == null
+                    }) { sticker ->
+                        val current = client.state.value
+                        if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
+                            canSend(id) && pick == null && sticker in current.stickers) {
+                            expanded = false
+                            client.sendSticker(id, sticker)
+                        }
                     }
                 }
             }

@@ -455,6 +455,8 @@ internal fun Context.ui(text: String): String {
         "选择应用打开附件" -> "Choose an app to open the attachment"
         "收到新消息" -> "New message"
         "未读消息" -> "Unread messages"
+        "清空历史记录" -> "Clear history"
+        "删除并屏蔽" -> "Delete and block"
         "静音" -> "Mute"
         "取消静音" -> "Unmute"
         "已登录账号" -> "Signed-in account"

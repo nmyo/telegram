@@ -70,7 +70,6 @@ internal fun EditFields(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PreviewSend(
     uris: List<Uri>,
@@ -80,13 +79,10 @@ internal fun PreviewSend(
 ) {
     val context = LocalContext.current
     var caption by rememberSaveable(uris, kind) { mutableStateOf("") }
-    ModalBottomSheet(
-        onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
+    FloatingPanel(close) {
         Column(
             Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

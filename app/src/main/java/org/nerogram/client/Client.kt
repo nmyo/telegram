@@ -250,7 +250,7 @@ interface Client {
     fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String, done: (JSONObject) -> Unit)
     fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
     fun closeWebApp(launchId: Long) {}
-    fun muteChat(chat: Chat, muted: Boolean) {}
+    fun muteChat(chat: Chat, muted: Boolean, seconds: Int = Int.MAX_VALUE) {}
     fun markChatRead(chat: Chat) {}
     fun markChatUnread(chat: Chat) {}
     fun startSecret(person: Person)

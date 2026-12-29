@@ -33,8 +33,8 @@ internal class MessageActions(
                 it.selected?.id == id
         }
 
-        fun sheet(title: String, items: List<String>, destructive: Int = -1, choose: (Int) -> Unit) {
-            host.buttons(ButtonMenu(title, items, destructive) { index ->
+        fun sheet(title: String, items: List<String>, destructive: Int = -1, icons: List<Int> = emptyList(), submenu: Int = -1, choose: (Int) -> Unit) {
+            host.buttons(ButtonMenu(title, items, destructive, icons = icons, submenu = submenu) { index ->
                 if (current() != null) choose(index)
             })
         }
@@ -116,7 +116,20 @@ internal class MessageActions(
                 client.delete(id, message.id)
             }
         }
-        session.sheet(ui("消息操作"), actions.keys.toList(), actions.size - 1) { actions.values.elementAt(it)() }
+        val icons = actions.keys.map { label ->
+            when (label) {
+                ui("回复") -> R.drawable.ic_reply_selection
+                ui("转发") -> R.drawable.ic_forward_selection
+                ui("复制文本") -> R.drawable.ic_profile_copy
+                ui("保存到本地") -> R.drawable.ic_menu_save
+                ui("下载") -> R.drawable.ic_download
+                ui("编辑") -> R.drawable.ic_menu_edit
+                ui("置顶"), ui("取消置顶") -> R.drawable.ic_chat_pin
+                ui("跳转到消息") -> R.drawable.ic_open_in_new
+                else -> R.drawable.ic_menu_delete
+            }
+        }
+        session.sheet(ui("消息操作"), actions.keys.toList(), actions.size - 1, icons) { actions.values.elementAt(it)() }
     }
 
     private fun Session.editMessage(message: Message) {
@@ -208,12 +221,24 @@ internal class MessageActions(
         val chat = session.current()?.selected ?: return
         val muted = chat.isMuted(state.mutedScopes)
         val actions = linkedMapOf<String, () -> Unit>()
-        actions[ui(if (muted) "取消静音" else "静音")] = { session.current()?.selected?.let { client.muteChat(it, !muted) } }
+        actions[ui(if (muted) "取消静音" else "静音")] = {
+            if (muted) session.current()?.selected?.let { client.muteChat(it, false) }
+            else session.sheet(ui("静音"), listOf(ui("静音 1 小时"), ui("静音 8 小时"), ui("关闭通知"))) { index ->
+                session.current()?.selected?.let { client.muteChat(it, true, listOf(3600, 28800, Int.MAX_VALUE)[index]) }
+            }
+        }
         actions[ui("搜索")] = { chatSearch(chatId) { if (session.current() != null) jump(it) } }
         actions[ui("清空历史记录")] = { session.clearHistoryDialog() }
         if (chat.canReport) actions[ui("举报")] = { session.reportChatFlow() }
         actions[ui("删除并屏蔽")] = { session.deleteChatDialog(chat) }
-        session.sheet(chat.title.ifBlank { ui("会话操作") }, actions.keys.toList(), actions.size - 1) {
+        val icons = buildList {
+            add(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications)
+            add(R.drawable.ic_menu_search)
+            add(R.drawable.ic_menu_recent_history)
+            if (chat.canReport) add(R.drawable.ic_menu_info_details)
+            add(R.drawable.ic_menu_delete)
+        }
+        session.sheet(chat.title.ifBlank { ui("会话操作") }, actions.keys.toList(), actions.size - 1, icons, if (muted) -1 else 0) {
             actions.values.elementAt(it)()
         }
     }

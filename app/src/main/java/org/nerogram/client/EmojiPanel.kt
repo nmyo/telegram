@@ -29,6 +29,16 @@ private val groups = mapOf(
     "符号" to "❤️ 🧡 💛 💚 💙 💜 💔 💕 🔥 🎉 🎁 🌹 ✨ ⭐ 🌙 ☀️ 🍀 🚀 ✅ 💯 💗 🤍 🖤 💖 🌈 ⚡ ❄️ 🌊 🌸 🌻 🎂 🎈 🎵 🎮 ⚽ ❓ ❗ ❌ ⭕ ⚠️"
 ).mapValues { it.value.split(' ').distinct() }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EmojiSheet(close: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(onDismissRequest = close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        content()
+    }
+}
+
 @Composable
 internal fun EmojiPanel(state: Screen, draft: MessageDraft, pictures: Pictures, client: Client, sendGif: (SavedGif) -> Unit,
     valid: () -> Boolean, send: (FavoriteSticker) -> Unit) {

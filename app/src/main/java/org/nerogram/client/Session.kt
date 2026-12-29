@@ -539,7 +539,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun privatePeerId(chat: Chat) = chat.peerId.takeIf { it > 0 } ?: chat.id
 
-    fun muteChat(chat: Chat, muted: Boolean) {
+    fun muteChat(chat: Chat, muted: Boolean, seconds: Int = Int.MAX_VALUE) {
         val settings = chat.notificationSettings?.let { JSONObject(it.toString()) } ?: td("chatNotificationSettings",
             "use_default_mute_for" to false, "mute_for" to 0,
             "use_default_sound" to true, "sound" to "",
@@ -551,7 +551,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         settings.remove("@extra")
         settings.remove("@client_id")
         settings.put("use_default_mute_for", false)
-        settings.put("mute_for", if (muted) Int.MAX_VALUE else 0)
+        settings.put("mute_for", if (muted) seconds else 0)
         request(td("setChatNotificationSettings", "chat_id" to chat.id, "notification_settings" to settings)) { result ->
             if (result.type != "ok") screen = screen.copy(error = result.errorMessage() ?: "操作失败")
         }

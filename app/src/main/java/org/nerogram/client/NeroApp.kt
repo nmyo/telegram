@@ -279,7 +279,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
         actions.add { openBotWebApp(chatId, botUserId, url, done) }
     }
     override fun closeWebApp(launchId: Long) { actions.add { closeWebApp(launchId) } }
-    override fun muteChat(chat: Chat, muted: Boolean) { actions.add { muteChat(chat, muted) } }
+    override fun muteChat(chat: Chat, muted: Boolean, seconds: Int) { actions.add { muteChat(chat, muted, seconds) } }
     override fun markChatRead(chat: Chat) { actions.add { markChatRead(chat) } }
     override fun markChatUnread(chat: Chat) { actions.add { markChatUnread(chat) } }
     override fun preferences(previews: Boolean, timestamps: Boolean) {

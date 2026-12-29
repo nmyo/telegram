@@ -60,6 +60,7 @@ private fun Context.thumbnail(item: GalleryItem): ImageBitmap? {
     }?.asImageBitmap()
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AttachmentPanel(choose: (MediaKind, Uri?) -> Unit, preview: (MediaKind, List<Uri>) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
@@ -100,8 +101,9 @@ internal fun AttachmentPanel(choose: (MediaKind, Uri?) -> Unit, preview: (MediaK
     val colors = MaterialTheme.colorScheme
     val height = (LocalConfiguration.current.screenHeightDp * .60f).dp
     fun pick(kind: MediaKind, directory: Uri? = null) { close(); choose(kind, directory) }
-    androidx.activity.compose.BackHandler { close() }
-    Surface(color = colors.surfaceContainerLow) {
+    ModalBottomSheet(onDismissRequest = close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().height(height)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(context.ui("发送附件（最多 %d MiB）").format(AttachmentPicker.LIMIT_MIB),
@@ -140,10 +142,12 @@ internal fun AttachmentPanel(choose: (MediaKind, Uri?) -> Unit, preview: (MediaK
             }
             Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 @Composable fun action(title: String, icon: Int, kind: MediaKind, count: Int = 0) {
+                    val active = tab == kind
                     FilledTonalButton(onClick = { if (kind == MediaKind.AUDIO) pick(kind) else tab = kind },
-                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp),
-                        colors = if (tab == kind) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()) {
-                        Icon(painterResource(icon), null, Modifier.size(18.dp))
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { this.selected = active },
+                        contentPadding = PaddingValues(4.dp),
+                        colors = if (active) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()) {
+                        Icon(painterResource(icon), null, Modifier.size(21.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(context.ui(title) + if (count > 0) " $count" else "")
                     }

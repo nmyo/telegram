@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -107,12 +108,12 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
                     }
                 }
             }
-            FilledTonalIconButton({
+            IconButton({
                 keyboard?.hide()
                 attach()
-            }, enabled = enabled) {
+            }, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onSurfaceVariant)) {
                 Icon(painterResource(R.drawable.ic_chat_clip), ctx.ui(if (copying) "正在准备附件" else "附件"),
-                    Modifier.size(24.dp))
+                    Modifier.size(25.dp).rotate(40f))
             }
             val active = enabled && draft.value.text.isNotBlank()
             IconButton(send, enabled = active) {
