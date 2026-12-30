@@ -51,40 +51,57 @@ private val destinations = listOf(
 internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) {
     val state by client.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
+    BottomPill(tabs = true) {
+        destinations.forEach { (panel, label, icons) ->
+            val selected = current == panel
+            BottomAction(label, selected, Modifier.selectable(selected, role = Role.Tab) {
+                if (!selected) client.showPanel(panel)
+            }) { tint ->
+                val icon = if (selected) icons.second else icons.first
+                if (panel == Panel.PROFILE) {
+                    Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
+                        Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
+                } else if (panel == Panel.CHATS && state.notificationCount > 0) {
+                    Box(Modifier.size(22.dp)) {
+                        Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint)
+                        Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                            .offset(x = 13.dp, y = (-2).dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
+                            .background(Color(0xFF168CDE), CircleShape)
+                            .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainer, CircleShape)
+                            .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                            Text(if (state.notificationCount > 99) "99+" else state.notificationCount.toString(),
+                                color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
+                        }
+                    }
+                } else Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomPill(tabs: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 320.dp)
             .fillMaxWidth(.84f).padding(vertical = 3.dp).clip(CircleShape)
-            .background(colors.surfaceContainer).padding(2.dp).selectableGroup()) {
-            destinations.forEach { (panel, label, icons) ->
-                val selected = current == panel
-                val tint = actionColor(if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
-                Column(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-                    .background(actionColor(if (selected) colors.secondaryContainer else colors.surfaceContainer))
-                    .selectable(selected, role = Role.Tab) { if (!selected) client.showPanel(panel) }
-                    .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
-                    val icon = if (selected) icons.second else icons.first
-                    if (panel == Panel.PROFILE) {
-                        Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
-                            Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
-                    } else if (panel == Panel.CHATS && state.notificationCount > 0) {
-                        Box(Modifier.size(22.dp)) {
-                            Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint)
-                            Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
-                                .offset(x = 13.dp, y = (-2).dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
-                                .background(Color(0xFF168CDE), CircleShape)
-                                .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainer, CircleShape)
-                                .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                                Text(if (state.notificationCount > 99) "99+" else state.notificationCount.toString(),
-                                    color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
-                            }
-                        }
-                    } else Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
-                    Text(LocalContext.current.ui(label), color = tint, style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
+            .background(colors.surfaceContainer).padding(2.dp)
+            .then(if (tabs) Modifier.selectableGroup() else Modifier), content = content)
+    }
+}
+
+@Composable
+private fun RowScope.BottomAction(label: String, highlighted: Boolean, interaction: Modifier,
+    icon: @Composable (Color) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = actionColor(if (highlighted) colors.onSecondaryContainer else colors.onSurfaceVariant)
+    Column(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
+        .background(actionColor(if (highlighted) colors.secondaryContainer else colors.surfaceContainer))
+        .then(interaction).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
+        icon(tint)
+        Text(LocalContext.current.ui(label), color = tint, style = MaterialTheme.typography.labelMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -136,13 +153,12 @@ internal fun ChannelMute(client: Client, id: Long) {
     val state by client.state.collectAsStateWithLifecycle()
     val chat = state.selected?.takeIf { it.id == id && it.kind == ChatKind.CHANNEL && !it.canSend } ?: return
     val muted = chat.isMuted(state.mutedScopes)
-    val colors = MaterialTheme.colorScheme
-    OutlinedButton(onClick = { client.muteChat(chat, !muted) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp).heightIn(min = 48.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surfaceContainer, contentColor = colors.primary)) {
-        Icon(painterResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications), null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(LocalContext.current.ui(if (muted) "取消静音" else "静音"), style = MaterialTheme.typography.labelMedium)
+    BottomPill {
+        BottomAction(if (muted) "取消静音" else "静音", muted, Modifier.clickable(role = Role.Button) {
+            client.muteChat(chat, !muted)
+        }) { tint ->
+            Icon(painterResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications),
+                null, Modifier.size(22.dp), tint)
+        }
     }
 }
