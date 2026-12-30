@@ -62,12 +62,11 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
                     Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
                         Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
                 } else if (panel == Panel.CHATS && state.notificationCount > 0) {
-                    Box(Modifier.size(22.dp)) {
-                        Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint)
-                        Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
-                            .offset(x = 13.dp, y = (-2).dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
+                        Box(Modifier.padding(start = 2.dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
                             .background(Color(0xFF168CDE), CircleShape)
-                            .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainer, CircleShape)
+                            .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainerHigh, CircleShape)
                             .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                             Text(if (state.notificationCount > 99) "99+" else state.notificationCount.toString(),
                                 color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
@@ -83,10 +82,12 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
 private fun BottomPill(tabs: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 320.dp)
-            .fillMaxWidth(.84f).padding(vertical = 3.dp).clip(CircleShape)
-            .background(colors.surfaceContainer).padding(2.dp)
-            .then(if (tabs) Modifier.selectableGroup() else Modifier), content = content)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().padding(vertical = 6.dp)
+                .background(colors.surfaceContainerHigh, MaterialTheme.shapes.extraLarge))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                .then(if (tabs) Modifier.selectableGroup() else Modifier), content = content)
+        }
     }
 }
 
@@ -95,13 +96,18 @@ private fun RowScope.BottomAction(label: String, highlighted: Boolean, interacti
     icon: @Composable (Color) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val tint = actionColor(if (highlighted) colors.onSecondaryContainer else colors.onSurfaceVariant)
-    Column(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-        .background(actionColor(if (highlighted) colors.secondaryContainer else colors.surfaceContainer))
-        .then(interaction).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
-        icon(tint)
-        Text(LocalContext.current.ui(label), color = tint, style = MaterialTheme.typography.labelMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Keep the full touch target while matching the single-line composer silhouette.
+    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).then(interaction),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.matchParentSize().padding(vertical = 8.dp).background(
+            actionColor(if (highlighted) colors.secondaryContainer else Color.Transparent), CircleShape))
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            icon(tint)
+            Text(LocalContext.current.ui(label), Modifier.weight(1f, fill = false), color = tint,
+                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
