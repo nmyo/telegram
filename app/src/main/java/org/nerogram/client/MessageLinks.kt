@@ -5,7 +5,11 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -23,6 +27,35 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
 import org.json.JSONObject
 import java.net.URI
+
+@Composable
+internal fun LinkConfirmation(url: String, cancel: () -> Unit, open: () -> Unit) {
+    val ctx = LocalContext.current
+    val uri = remember(url) { URI(url) }
+    val colors = MaterialTheme.colorScheme
+    androidx.compose.ui.window.Dialog(onDismissRequest = cancel) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerHigh) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(painterResource(R.drawable.ic_open_in_new), null, tint = colors.primary)
+                    Text(ctx.ui("打开链接"), style = MaterialTheme.typography.titleLarge)
+                }
+                Surface(shape = MaterialTheme.shapes.large, color = colors.surface) {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 216.dp).verticalScroll(rememberScrollState()).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(uri.rawAuthority, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr))
+                        if (uri.scheme.equals("http", true)) Text(ctx.ui("此链接未使用 HTTPS"), color = colors.error)
+                        Text(url, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilledTonalButton(cancel, Modifier.weight(1f)) { Text(ctx.ui("取消")) }
+                    Button(open, Modifier.weight(1f)) { Text(ctx.ui("打开")) }
+                }
+            }
+        }
+    }
+}
 
 internal val publicHandle = Regex("@[a-zA-Z][a-zA-Z0-9_]{0,31}")
 internal val botCommand = Regex("/[a-zA-Z0-9_]{1,32}(?:" + publicHandle.pattern + ")?")
@@ -274,12 +307,6 @@ internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modi
         }
     }, style = style, onTextLayout = { layout = it })
     pending?.let { link ->
-        AlertDialog(onDismissRequest = { pending = null }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) { Text(link.url) }
-        }, dismissButton = {
-            TextButton(onClick = { pending = null }) { Text(context.ui("取消")) }
-        }, confirmButton = {
-            TextButton(onClick = { pending = null; open(link) }) { Text(context.ui("打开")) }
-        })
+        LinkConfirmation(link.url, { pending = null }) { pending = null; open(link) }
     }
 }

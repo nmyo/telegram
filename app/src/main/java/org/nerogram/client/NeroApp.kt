@@ -300,7 +300,21 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun pin(chatId: Long, pinned: Boolean) { actions.add { pin(chatId, pinned) } }
     override fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean) { actions.add { pinMessage(chatId, messageId, pinned) } }
     override fun reply(chatId: Long, messageId: Long, text: String) { actions.add { reply(chatId, messageId, text) } }
-    override fun forward(chatId: Long, messageId: Long, targetId: Long) { actions.add { forward(chatId, messageId, targetId) } }
+    override fun forwardChats(folder: Int, term: String, done: (List<Chat>) -> Unit) {
+        actions.add { forwardChats(folder, term, done) }
+    }
+    override fun prepareForward(account: Int, conversation: Long, ids: List<Long>, target: Long) {
+        actions.add { prepareForward(account, conversation, ids, target) }
+    }
+    override fun changeForward(draft: ForwardDraft, next: ForwardDraft?, target: Long) {
+        actions.add { changeForward(draft, next, target) }
+    }
+    override fun sendForward(draft: ForwardDraft, comment: String, accepted: () -> Unit) {
+        actions.add { sendForward(draft, comment, accepted) }
+    }
+    override fun forwardToMany(chatId: Long, conversation: Long, ids: List<Long>, targets: Set<Long>) {
+        actions.add { forwardToMany(chatId, conversation, ids, targets) }
+    }
     override fun edit(chatId: Long, messageId: Long, text: String) { actions.add { edit(chatId, messageId, text) } }
     override fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?) {
         actions.add { selectedAction(chatId, conversation, ids, target) }

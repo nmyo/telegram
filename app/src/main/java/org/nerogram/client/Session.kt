@@ -11,6 +11,8 @@ internal fun td(type: String, vararg fields: Pair<String, Any>) = JSONObject().a
 internal val CACHE_LIMITS = listOf(5, 10, 15, 0)
 internal val JSONObject.type get() = optString("@type")
 
+internal val loginQr = Regex("tg://login[?]token=[A-Za-z0-9_-]{16,512}={0,2}")
+
 /** Single-threaded state machine. Requests carry only an opaque sequence number. */
 internal class Session(private val parameters: () -> JSONObject, private val write: (JSONObject) -> Unit) {
     var screen = Screen()
@@ -29,7 +31,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     private fun remember(user: JSONObject) {
         if (user.type != "user" || user.optLong("id") == 0L) return
         ownId = user.getLong("id")
-        screen = screen.copy(ownAvatar = user.optJSONObject("profile_photo").portrait())
+        screen = screen.copy(selfId = ownId, ownAvatar = user.optJSONObject("profile_photo").portrait())
         identity(AccountInfo.fromUser(screen.account, user))
     }
 
@@ -78,6 +80,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (screen.account != account || loggingOut || nextAccount != null) return
         if (query.type == "setPassword" && (query.optString("new_password").isBlank() ||
                 query.optBoolean("set_recovery_email_address"))) return
+        if (query.type == "confirmQrCodeAuthentication" && !loginQr.matches(query.optString("link"))) return
         if (phoneChange) {
             if (screen.auth != Auth.READY || screen.panel !in setOf(Panel.PROFILE, Panel.SETTINGS) ||
                 screen.selected != null || screen.profile?.id != ownId) return
@@ -90,10 +93,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 "getDefaultMessageAutoDeleteTime", "setDefaultMessageAutoDeleteTime", "getBlockedMessageSenders",
                 "getSuitablePersonalChats", "setPersonalChat", "setBirthdate", "resetAllNotificationSettings",
                 "getChatNotificationSettingsExceptions", "setInactiveSessionTtl", "getChat", "getUser",
-                "deleteSavedCredentials", "deleteSavedOrderInfo", "getActiveSessions")) return
+                "deleteSavedCredentials", "deleteSavedOrderInfo", "confirmQrCodeAuthentication")) return
         val page = generation
         request(query) { result ->
             if (page != generation) return@request
+            if (query.type == "setInactiveSessionTtl" && result.type == "ok")
+                screen = screen.copy(inactiveDays = query.getInt("inactive_session_ttl_days"))
             if (query.type == "checkPhoneNumberCode" && result.type == "ok") showPanel(screen.panel)
             done(result)
         }
@@ -128,7 +133,8 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     item.optString("application_version"), item.optString("ip_address"),
                     item.optString("location"), official, deviceType)
             }.sortedWith(compareByDescending<Device> { it.current }.thenByDescending { it.active }) }
-            screen = screen.copy(devices = devices, loadingDevices = false, error = result.errorMessage())
+            screen = screen.copy(devices = devices, loadingDevices = false, error = result.errorMessage(),
+                inactiveDays = result.optInt("inactive_session_ttl_days", screen.inactiveDays))
         }
     }
 
@@ -984,7 +990,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         generation++
         screen.selected?.let { write(td("closeChat", "chat_id" to it.id)) }
         pinnedRequest++
-        screen = screen.copy(selected = null, shared = emptyMap(), pinnedMessages = emptyList(), botCommands = emptyList(), bot = null, peer = null,
+        screen = screen.copy(forwarding = null, selected = null, shared = emptyMap(), pinnedMessages = emptyList(), botCommands = emptyList(), bot = null, peer = null,
             messages = emptyList(), loadingHistory = false, hasOlder = true, sending = false, error = null,
             typing = emptyMap(), sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0, sponsoredAtLatest = true,
             unreadAnchor = 0, unreadCount = 0)
@@ -999,7 +1005,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         closeConversation()
         val page = generation
         screen = screen.copy(panel = panel, query = "", results = emptyList(), people = emptyList(),
-            devices = null, loadingDevices = false, savingProfile = false, profile = null,
+            devices = null, inactiveDays = 0, loadingDevices = false, savingProfile = false, profile = null,
             firstName = "", lastName = "", bioLoaded = false,
             searching = panel == Panel.SETTINGS || panel == Panel.PROFILE)
         when (panel) {
@@ -1232,8 +1238,12 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     fun search(query: String) {
         if (screen.panel != Panel.SEARCH || screen.selected != null) return
-        val page = ++generation
         val term = query.trim()
+        if (term == screen.query.trim() && screen.error == null) {
+            screen = screen.copy(query = query)
+            return
+        }
+        val page = ++generation
         screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(),
             sponsoredChats = emptyList(), personalResults = 0, error = null)
         if (term.isEmpty()) return
@@ -1614,18 +1624,114 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             "message_id" to messageId, "input_message_content" to textContent(text)))
     }
 
-    fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?) {
+    fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?) =
+        checkedBatch(chatId, conversation, ids, target?.let { setOf(it) })
+
+    fun forwardChats(folder: Int, term: String, done: (List<Chat>) -> Unit) {
+        val list = if (folder == 0) td("chatListMain") else td("chatListFolder", "chat_folder_id" to folder)
+        val query = if (term.isEmpty()) td("getChats", "chat_list" to list, "limit" to 200)
+            else td("searchChats", "query" to term, "limit" to 100)
+        request(query) { done(it.ids("chat_ids").mapNotNull(store::chat)) }
+    }
+
+    fun prepareForward(account: Int, conversation: Long, ids: List<Long>, target: Long) {
+        val source = screen.selected ?: return
+        val wanted = ids.toSortedSet()
+        if (screen.auth != Auth.READY || screen.account != account || screen.conversationId != conversation ||
+            source.kind == ChatKind.SECRET || wanted.size !in 1..100 || wanted.first() <= 0 || screen.sending) return
+        val known = (screen.pinnedMessages + screen.messages).associateBy { it.id }
+        val items = wanted.map { key -> known[key]?.takeIf { it.shareable && !it.selfDestruct } ?: return }
+        routeForward(ForwardDraft(account, source.id, source.title, items), target)
+    }
+
+    private fun routeForward(draft: ForwardDraft, target: Long) {
+        val page = generation
+        val prior = screen.forwarding
+        fun route(chat: Chat?) {
+            if (generation != page || screen.forwarding !== prior || screen.auth != Auth.READY) return
+            if (chat == null || chat.id != target || !chat.acceptsForward) {
+                screen = screen.copy(error = "暂时无法转发，请重试")
+                return
+            }
+            if (screen.selected?.id != target) open(chat)
+            if (screen.forwarding != draft) screen = screen.copy(forwarding = draft)
+        }
+        if (target == ownId && target > 0 && store.chat(target) == null) {
+            request(td("createPrivateChat", "user_id" to target, "force" to false)) {
+                route(if (it.type == "chat") store.readChat(it) else null)
+            }
+        } else route(store.chat(target))
+    }
+
+    fun changeForward(draft: ForwardDraft, next: ForwardDraft?, target: Long) {
+        if (screen.forwarding !== draft || screen.sending || draft.account != screen.account) return
+        if (next == null) screen = screen.copy(forwarding = null)
+        else if (next.items.isNotEmpty() && next == draft.copy(items = draft.items.filter { it in next.items },
+                copy = next.copy, removeCaption = next.removeCaption) && (!next.removeCaption || next.copy))
+            routeForward(next, target)
+    }
+
+    fun sendForward(draft: ForwardDraft, comment: String, accepted: () -> Unit) {
+        val target = screen.selected ?: return
+        val page = generation
+        fun current() = page == generation && screen.forwarding === draft && screen.auth == Auth.READY && screen.account == draft.account
+        if (!current() || screen.sending || !target.acceptsForward) return
+        screen = screen.copy(sending = true, error = null)
+        fun fail(result: JSONObject) {
+            screen = screen.copy(sending = false, error = result.errorMessage() ?: "转发失败")
+        }
+        fun submit() {
+            request(td("forwardMessages", "chat_id" to target.id, "from_chat_id" to draft.source,
+                "message_ids" to JSONArray(draft.items.map { it.id }), "send_copy" to draft.copy,
+                "remove_caption" to draft.removeCaption)) { result ->
+                if (!current()) return@request
+                val sent = result.optJSONArray("messages")
+                val missed = draft.items.filterIndexed { index, _ -> sent?.optJSONObject(index) == null }
+                screen = screen.copy(sending = false, forwarding = if (missed.isEmpty()) null else if (missed.size == draft.items.size) draft else draft.copy(items = missed),
+                    error = if (missed.isEmpty()) null else result.errorMessage() ?: "转发失败")
+            }
+        }
+        var remaining = draft.items.size
+        for (item in draft.items) request(td("getMessageProperties", "chat_id" to draft.source, "message_id" to item.id)) { props ->
+            if (!current() || remaining <= 0) return@request
+            if (!props.optBoolean("can_be_forwarded") || draft.copy && !props.optBoolean("can_be_copied") ||
+                screen.selected?.acceptsForward != true) {
+                remaining = 0
+                fail(props)
+            } else if (--remaining == 0) {
+                if (comment.isBlank()) submit()
+                else request(td("sendMessage", "chat_id" to target.id, "input_message_content" to textContent(comment))) sent@{ result ->
+                    if (!current()) return@sent
+                    if (result.type != "message") fail(result) else { accepted(); submit() }
+                }
+            }
+        }
+    }
+
+    fun forwardToMany(chatId: Long, conversation: Long, ids: List<Long>, targets: Set<Long>) {
+        if (targets.isEmpty()) return
+        if (ownId > 0 && ownId in targets && store.chat(ownId) == null) {
+            request(td("createPrivateChat", "user_id" to ownId, "force" to false)) {
+                if (screen.conversationId != conversation) return@request
+                if (store.chat(ownId) != null) checkedBatch(chatId, conversation, ids, targets)
+                else screen = screen.copy(error = "暂时无法转发，请重试")
+            }
+        } else checkedBatch(chatId, conversation, ids, targets)
+    }
+
+    private fun checkedBatch(chatId: Long, conversation: Long, ids: List<Long>, targets: Set<Long>?) {
         val chat = screen.selected ?: return
-        val chosen = ids.distinct().sorted()
+        val chosen = ids.toSortedSet()
         if (chosen.size !in 1..100 || chosen.first() <= 0 || chat.id != chatId) return
         val page = generation
         fun valid() = generation == page && screen.auth == Auth.READY && screen.conversationId == conversation &&
-            screen.selected?.id == chatId && (target == null || chat.kind != ChatKind.SECRET &&
-            screen.chats.any { it.id == target && it.kind != ChatKind.SECRET }) &&
-            screen.messages.count { it.id in chosen && (target == null || !it.selfDestruct && it.shareable) } == chosen.size
+            screen.selected?.id == chatId && (targets == null || chat.kind != ChatKind.SECRET &&
+            targets.all { store.chat(it)?.canReceiveForward(chatId) == true }) &&
+            (if (targets == null) screen.messages else (screen.messages + screen.pinnedMessages).distinctBy { it.id })
+                .count { it.id in chosen && (targets == null || !it.selfDestruct && it.shareable) } == chosen.size
         val personal = chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET
         val permission = when {
-            target != null -> "can_be_forwarded"
+            targets != null -> "can_be_forwarded"
             personal -> "can_be_deleted_only_for_self"
             else -> "can_be_deleted_for_all_users"
         }
@@ -1639,8 +1745,14 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 screen = screen.copy(error = result.errorMessage() ?: "此消息不支持该操作")
             } else if (--remaining == 0 && valid()) {
                 val batch = JSONArray(chosen)
-                action(if (target == null) td("deleteMessages", "chat_id" to chatId, "message_ids" to batch, "revoke" to !personal)
-                    else td("forwardMessages", "from_chat_id" to chatId, "chat_id" to target, "message_ids" to batch))
+                if (targets == null) action(td("deleteMessages", "chat_id" to chatId, "message_ids" to batch, "revoke" to !personal))
+                else for (target in targets) request(td("forwardMessages", "from_chat_id" to chatId,
+                    "chat_id" to target, "message_ids" to batch)) sent@{ response ->
+                    if (generation != page) return@sent
+                    val sent = response.optJSONArray("messages")
+                    if (sent == null || sent.length() != chosen.size || chosen.indices.any { sent.optJSONObject(it) == null })
+                        screen = screen.copy(error = response.errorMessage() ?: "转发失败")
+                }
             }
         }
     }

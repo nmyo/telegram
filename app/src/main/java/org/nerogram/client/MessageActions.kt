@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 internal class MessageActions(
     val host: MainActivity,
     val client: Client,
+    val pictures: Pictures,
     val show: (Popup) -> Unit,
     val saveAttachment: (Long, Message, Attachment) -> Unit,
     val chatSearch: (Long, (Long) -> Unit) -> Unit
@@ -205,26 +206,18 @@ internal class MessageActions(
     }
 
     private fun Session.forwardTo(messageId: Long, ids: List<Long>? = null, finish: () -> Unit = {}) {
-        val targets = current()?.chats?.filter { it.id != id && it.kind != ChatKind.SECRET } ?: return
-        if (targets.isEmpty()) return notice(ui("列表中没有其他会话"))
-        val labels = targets.map { chat ->
-            val prefix = when (chat.kind) {
-                ChatKind.GROUP -> ui("[群组] ")
-                ChatKind.CHANNEL -> ui("[频道] ")
-                else -> ""
+        val state = current() ?: return
+        val messages = ids ?: listOf(messageId)
+        show { dismiss ->
+            ForwardSheet(client, state, pictures, id, dismiss) { recipients ->
+                dismiss()
+                if (current() == null) notice(ui("暂时无法转发，请重试"))
+                else {
+                    if (recipients.size == 1) client.prepareForward(account, conversation, messages, recipients.first())
+                    else client.forwardToMany(id, conversation, messages, recipients)
+                    finish()
+                }
             }
-            (if (chat.pinned) "[${ui("置顶")}] " else "") + prefix + chat.title.ifBlank { ui("未命名会话") }
-        }
-        sheet(ui("转发到"), labels) { index ->
-            val target = targets[index]
-            if (current()?.chats?.any {
-                    it.id == target.id && it.kind != ChatKind.SECRET
-                } == true) {
-                if (ids == null) client.forward(id, messageId, target.id)
-                else client.selectedAction(id, conversation, ids, target.id)
-                finish()
-            }
-            else notice(ui("暂时无法转发，请重试"))
         }
     }
 

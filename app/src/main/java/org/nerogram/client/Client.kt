@@ -25,6 +25,9 @@ data class Chat(val id: Long, val title: String, val preview: String, val unread
     val canDeleteForAll: Boolean = false, val canReport: Boolean = false, val lastMessageId: Long = 0,
     val usesBotAvatar: Boolean = false, val lastReadOutbox: Long = 0, val lastOutgoing: Boolean = false)
 
+internal val Chat.acceptsForward get() = kind != ChatKind.SECRET && canSend
+internal fun Chat.canReceiveForward(source: Long) = id != source && acceptsForward
+
 internal fun Chat.receipt(id: Long = lastMessageId, outgoing: Boolean = lastOutgoing): String = when {
     !outgoing || id <= 0 || kind == ChatKind.CHANNEL -> ""
     id <= lastReadOutbox -> "✓✓"
@@ -143,7 +146,12 @@ enum class Connection(val title: String?) {
     WAITING("等待网络…"), PROXY("正在连接代理…"), CONNECTING("连接中…"), UPDATING("刷新中…"), READY(null)
 }
 
+data class ForwardDraft(val account: Int, val source: Long, val title: String, val items: List<Message>,
+    val copy: Boolean = false, val removeCaption: Boolean = false)
+
 data class Screen(
+    val forwarding: ForwardDraft? = null,
+    val selfId: Long = 0,
     val proxyEnabled: Boolean = false,
     val notificationCount: Int = 0,
     val activePlayback: PlaybackKey? = null,
@@ -154,6 +162,7 @@ data class Screen(
     val hasMoreChats: Boolean = true,
     val devices: List<Device>? = null,
     val loadingDevices: Boolean = false,
+    val inactiveDays: Int = 0,
     val savingProfile: Boolean = false,
     val firstName: String = "",
     val lastName: String = "",
@@ -266,7 +275,11 @@ interface Client {
     fun pin(chatId: Long, pinned: Boolean)
     fun pinMessage(chatId: Long, messageId: Long, pinned: Boolean)
     fun reply(chatId: Long, messageId: Long, text: String)
-    fun forward(chatId: Long, messageId: Long, targetId: Long)
+    fun forwardChats(folder: Int, term: String, done: (List<Chat>) -> Unit)
+    fun prepareForward(account: Int, conversation: Long, ids: List<Long>, target: Long)
+    fun changeForward(draft: ForwardDraft, next: ForwardDraft?, target: Long)
+    fun sendForward(draft: ForwardDraft, comment: String, accepted: () -> Unit)
+    fun forwardToMany(chatId: Long, conversation: Long, ids: List<Long>, targets: Set<Long>)
     fun edit(chatId: Long, messageId: Long, text: String)
     fun delete(chatId: Long, messageId: Long)
     fun selectedAction(chatId: Long, conversation: Long, ids: List<Long>, target: Long?)

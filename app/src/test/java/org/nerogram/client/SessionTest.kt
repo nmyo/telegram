@@ -890,6 +890,81 @@ class SessionTest {
         assertEquals(other, all.toggleMessages(album))
     }
 
+    @Test fun pendingForwardOnlySendsAfterConfirmationAndChecksCopyPermission() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); chat(3, "4"); client.open(client.screen.chats.first())
+        for (id in 4L..5L) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)))
+        client.prepareForward(client.screen.account, client.screen.conversationId, listOf(5, 4), 2)
+        val draft = client.screen.forwarding!!
+        assertEquals(2L, client.screen.selected!!.id)
+        assertEquals(listOf(4L, 5L), draft.items.map { it.id })
+        val changed = draft.copy(items = draft.items.take(1), copy = true, removeCaption = true)
+        client.changeForward(draft, changed, 3)
+        assertEquals(3L, client.screen.selected!!.id)
+        client.sendForward(draft, "") { fail() }
+        client.sendForward(changed, "") { fail() }
+        reply(wire.last(), td("messageProperties", "can_be_forwarded" to true))
+        assertFalse(client.screen.sending)
+        assertTrue(wire.none { it.type == "forwardMessages" })
+        client.sendForward(changed, "") { fail() }
+        reply(wire.last(), td("messageProperties", "can_be_forwarded" to true, "can_be_copied" to true))
+        val sent = wire.last()
+        assertEquals("forwardMessages", sent.type)
+        assertEquals(3L, sent.getLong("chat_id"))
+        assertTrue(sent.getBoolean("send_copy") && sent.getBoolean("remove_caption"))
+        assertEquals("[4]", sent.getJSONArray("message_ids").toString())
+        reply(sent, td("messages", "messages" to JSONArray().put(msg(10, 3))))
+        assertNull(client.screen.forwarding)
+    }
+
+    @Test fun forwardWithinSameChatKeepsHistoryAndRetriesOnlyMissingMessages() {
+        auth("Ready"); chat(1, "10"); client.open(client.screen.chats.first())
+        for (id in 4L..5L) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)))
+        val page = client.screen.conversationId
+        client.prepareForward(client.screen.account, page, listOf(4, 5), 1)
+        assertEquals(page, client.screen.conversationId)
+        val draft = client.screen.forwarding!!
+        var accepted = false
+        client.sendForward(draft, "comment") { accepted = true }
+        wire.takeLast(2).forEach { reply(it, td("messageProperties", "can_be_forwarded" to true)) }
+        assertEquals("sendMessage", wire.last().type)
+        reply(wire.last(), msg(6))
+        assertTrue(accepted)
+        assertEquals("forwardMessages", wire.last().type)
+        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(7)).put(JSONObject.NULL)))
+        assertEquals(listOf(5L), client.screen.forwarding!!.items.map { it.id })
+        assertFalse(client.screen.sending)
+    }
+
+    @Test fun cancelledForwardCannotBeSubmitted() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); client.open(client.screen.chats.first())
+        client.receive(td("updateNewMessage", "message" to msg(4).put("can_be_saved", true)))
+        client.prepareForward(client.screen.account, client.screen.conversationId, listOf(4), 2)
+        val draft = client.screen.forwarding!!
+        client.changeForward(draft, null, 2)
+        val before = wire.size
+        client.sendForward(draft, "comment") { fail() }
+        assertEquals(before, wire.size)
+        assertNull(client.screen.forwarding)
+    }
+
+    @Test fun multiForwardChecksOncePerMessageAndPreservesPartialFailure() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); chat(3, "4"); client.open(client.screen.chats.first())
+        for (id in 4L..5L) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)))
+        val start = wire.size
+        fun send(vararg targets: Long) = client.forwardToMany(1, client.screen.conversationId, listOf(5, 4, 5), targets.toSet())
+        send(); send(1); send(2, 99)
+        assertEquals(start, wire.size)
+        send(2, 3)
+        assertEquals(start + 2, wire.size)
+        wire.takeLast(2).forEach { reply(it, td("messageProperties", "can_be_forwarded" to true)) }
+        val sent = wire.takeLast(2)
+        assertEquals(listOf(2L, 3L), sent.map { it.getLong("chat_id") })
+        assertTrue(sent.all { it.type == "forwardMessages" && it.getJSONArray("message_ids").toString() == "[4,5]" })
+        reply(sent.first(), td("messages", "messages" to JSONArray().put(msg(4)).put(JSONObject.NULL)))
+        reply(sent.last(), td("messages", "messages" to JSONArray().put(msg(4)).put(msg(5))))
+        assertEquals("转发失败", client.screen.error)
+    }
+
     @Test fun batchRequiresEveryPermissionAndCurrentConversation() {
         auth("Ready"); chat(1, "10"); chat(2, "5"); client.open(client.screen.chats.first())
         for (id in 3L..4L) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)))
@@ -1684,6 +1759,32 @@ class SessionTest {
         assertEquals("getPasskeyParameters", wire.last().type)
         client.setting(1, query) {}
         assertEquals("addLoginPasskey", wire.last().type)
+    }
+
+    @Test fun deviceLoginRequiresSettingsMatchingAccountAndLoginQr() {
+        auth("Ready")
+        val link = "tg://login?token=" + "a".repeat(43)
+        fun scan(account: Int, value: String) = client.setting(account, td("confirmQrCodeAuthentication", "link" to value)) {}
+        scan(1, link)
+        client.showPanel(Panel.SETTINGS)
+        scan(2, link); scan(1, link + "&other=1"); scan(1, "https://example.org")
+        assertTrue(wire.none { it.type == "confirmQrCodeAuthentication" })
+        scan(1, link)
+        assertEquals(link, wire.last().getString("link"))
+        client.devices(); client.devices()
+        assertEquals(1, wire.count { it.type == "getActiveSessions" })
+        reply(wire.last(), td("sessions", "sessions" to JSONArray(), "inactive_session_ttl_days" to 90))
+        assertEquals(90, client.screen.inactiveDays)
+    }
+
+    @Test fun whitespaceChangesReuseSearchRequests() {
+        auth("Ready"); client.showPanel(Panel.SEARCH); client.search("test")
+        val count = wire.size
+        client.search(" test ")
+        assertEquals(count, wire.size)
+        assertTrue(client.screen.searching)
+        client.search("test next")
+        assertEquals(count + 4, wire.size)
     }
 
     @Test fun devicesProtectCurrentSessionAndKeep64BitIds() {

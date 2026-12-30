@@ -75,7 +75,10 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                     TopAppBar(title = {
                         val title = state.connection.title?.let { context.ui(it) }
                             ?: context.applicationInfo.loadLabel(context.packageManager).toString()
-                        AnimatedContent(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(it) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.connection != Connection.READY && state.connection != Connection.WAITING) LoadingWheel()
+                            AnimatedContent(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(it) }
+                        }
                     }, actions = {
                         if (state.proxyEnabled) IconButton(proxy) {
                             val ready = state.connection == Connection.READY
@@ -101,6 +104,8 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         })
                     }
                 }
+                if ((if (search) state.searching else state.busy) && data.isNotEmpty() && motionEnabled)
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 MiniAudio(client, (context.applicationContext as NeroApp).transfers.player, state.account)
             }
         }) { padding ->
@@ -148,7 +153,10 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         else -> "暂无消息，点右下角开始聊天"
                     }
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(context.ui(label), color = colors.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (if (search) state.searching else state.busy) LoadingWheel()
+                            Text(context.ui(label), color = colors.onSurfaceVariant)
+                        }
                     }
                 }
                 items(if (split == 0) chats else chats.drop(split), key = { it.id }) { chat ->
@@ -169,6 +177,11 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
             }
         }
     }
+}
+
+@Composable
+internal fun LoadingWheel() {
+    if (LocalContext.current.motionEnabled()) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
 }
 
 private class FolderPage(val id: Int, val scroll: LazyListState, initial: List<Chat>) {
@@ -196,8 +209,8 @@ private fun ChatSearchField(client: Client, initial: String) {
 }
 
 @Composable
-private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: Boolean, previews: Boolean,
-                         muted: Boolean, swipe: Modifier, onLongPress: () -> Unit, onOpen: () -> Unit) {
+internal fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: Boolean, previews: Boolean,
+                         muted: Boolean, swipe: Modifier, onLongPress: () -> Unit, saved: Boolean = false, onOpen: () -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val unread = chat.unread > 0 || chat.markedUnread
@@ -208,7 +221,9 @@ private fun ChatListItem(chat: Chat, pictures: Pictures, account: Int, compact: 
     Row(Modifier.fillMaxWidth().then(swipe).combinedClickable(onClick = onOpen, onLongClick = onLongPress)
         .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Picture(pictures, account, chat.avatar?.small ?: 0, 256, Modifier.size(if (compact) 44.dp else 54.dp)
+        if (saved) Box(Modifier.size(54.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_menu_save), null, Modifier.size(26.dp), tint = colors.onPrimary)
+        } else Picture(pictures, account, chat.avatar?.small ?: 0, 256, Modifier.size(if (compact) 44.dp else 54.dp)
             .clip(CircleShape).background(colors.secondaryContainer), alternate = chat.avatar?.big ?: 0) {
             Text(contactInitial(name), style = MaterialTheme.typography.titleLarge, color = colors.onSecondaryContainer)
         }

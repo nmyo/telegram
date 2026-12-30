@@ -109,7 +109,7 @@ private fun ChatSearchField(query: String, change: (String) -> Unit) {
             val clear = context.ui("清除")
             IconButton(onClick = { change(""); focus.requestFocus(); keyboard?.show() },
                 modifier = Modifier.size(40.dp).semantics { contentDescription = clear }) {
-                Text("×", fontSize = 20.sp, color = colors.onSurfaceVariant)
+                Icon(painterResource(R.drawable.ic_audio_close), null, tint = colors.onSurfaceVariant)
             }
         }
     }
@@ -384,7 +384,7 @@ internal fun PinnedBanner(
         } else {
             val description = context.ui("取消置顶")
             FilledTonalIconButton(onClick = { confirming = true }, modifier = Modifier.semantics { contentDescription = description }) {
-                Text("×", fontSize = 22.sp)
+                Icon(painterResource(R.drawable.ic_audio_close), null)
             }
         }
     }

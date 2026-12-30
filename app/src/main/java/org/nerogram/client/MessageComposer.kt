@@ -63,6 +63,7 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
     val secret = chat.kind == ChatKind.SECRET
     val ready = !secret || chat.secretState == SecretState.READY
     val enabled = ready && !state.sending && !copying
+    val active = enabled && (state.forwarding != null || draft.value.text.isNotBlank())
     val bot = state.bot?.takeIf { chat.kind == ChatKind.PRIVATE }
     val hasMenu = bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp)
     val ctx = LocalContext.current
@@ -94,7 +95,7 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                     cursorBrush = SolidColor(colors.primary),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = {
-                        if (enter && enabled && draft.value.text.isNotBlank()) send()
+                        if (enter && active) send()
                     }),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences,
                         imeAction = if (enter) ImeAction.Send else ImeAction.Default)) { field ->
@@ -108,14 +109,14 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
                     }
                 }
             }
-            IconButton({
+            if (state.forwarding == null) IconButton({
                 keyboard?.hide()
                 attach()
             }, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(contentColor = colors.onSurfaceVariant)) {
                 Icon(painterResource(R.drawable.ic_chat_clip), ctx.ui(if (copying) "正在准备附件" else "附件"),
                     Modifier.size(25.dp).rotate(40f))
             }
-            val active = enabled && draft.value.text.isNotBlank()
+
             IconButton(send, enabled = active) {
                 Box(Modifier.size(30.dp).background(actionColor(if (active) colors.primary else colors.surfaceContainerHighest), CircleShape),
                     contentAlignment = Alignment.Center) {

@@ -220,7 +220,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                 }
                             } } }
                             "设备" -> {
-                                item { DeviceIntro(settings, client) }
+                                item { DeviceIntro(settings, client, state) }
                                 item {
                                     val status = when {
                                         state.loadingDevices -> ctx.ui("正在处理…")

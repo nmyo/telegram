@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
     private var collection: Job? = null
     private val bot by lazy { BotActions(this, client) { dialog = it } }
     private val actions by lazy {
-        MessageActions(this, client, { dialog = it }, ::saveAttachment) { chat, jump ->
+        MessageActions(this, client, pictures, { dialog = it }, ::saveAttachment) { chat, jump ->
             returnSearch = null
             val search = ChatSearchState()
             dialog = { close -> ChatSearch(client, chat, search, { target ->
@@ -704,6 +704,14 @@ class MainActivity : ComponentActivity() {
         fun submitMessage() {
             val conversation = state.conversationId
             val text = draft.value.text
+            state.forwarding?.let { pending ->
+                if (canSend(id) && pick == null) client.sendForward(pending, text) {
+                    runOnUiThread {
+                        if (draft.value.text == text) draft.edit(androidx.compose.ui.text.input.TextFieldValue())
+                    }
+                }
+                return
+            }
             if (canSend(id) && pick == null && text.isNotBlank()) {
                 val owner = memory
                 draft.edit(androidx.compose.ui.text.input.TextFieldValue())
@@ -791,6 +799,9 @@ class MainActivity : ComponentActivity() {
                 var expanded by remember { mutableStateOf(false) }
                 val focus = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboard = LocalSoftwareKeyboardController.current
+                state.forwarding?.let { pending ->
+                    ForwardPanel(client, pictures, state, pending, id)
+                }
                 MessageComposer(state, draft, copying != null, expanded, {
                     if (!expanded) {
                         focus.clearFocus()

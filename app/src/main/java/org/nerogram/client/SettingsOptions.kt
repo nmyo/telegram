@@ -91,13 +91,11 @@ private fun Sections(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun DeviceIntro(settings: AccountSettings, client: Client) {
+internal fun DeviceIntro(settings: AccountSettings, client: Client, state: Screen) {
     val ctx = LocalContext.current
-    val days = client.settingValue(client.state.value.account, td("getActiveSessions"), settings.revision)?.optInt("inactive_session_ttl_days") ?: 0
+    val days = state.inactiveDays
     SettingsSection {
-        Entry(ctx.ui("添加设备"), ctx.ui("在新设备上输入本账号的手机号码，并在此设备上查看登录验证码。"), R.drawable.ic_menu_add) {
-            settings.message("添加设备", ctx.ui("在新设备上登录同一账号。仅在自己的设备上输入验证码，切勿告诉他人。"))
-        }
+        key(state.account) { DeviceScanner(settings, client, state.loadingDevices) }
         Entry(ctx.ui("自动退出不活跃设备"), if (days > 0) "$days " + ctx.ui("天") else "—", enabled = days > 0) {
             val choices = listOf(7, 30, 90, 180, 365)
             settings.pick("自动退出不活跃设备", choices.map { "$it " + ctx.ui("天") }, choices.indexOf(days)) {

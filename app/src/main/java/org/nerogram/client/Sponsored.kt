@@ -56,9 +56,7 @@ internal fun SponsorLink(client: Client, url: String, clear: () -> Unit) {
     } else if (listOf("telegram.org", "telegram.me", "telegram.dog", "t.me", "telegra.ph", "graph.org", "fragment.com", "telesco.pe", "te.legra.ph").any { host == it || host.endsWith(".$it") }) {
         val scope = rememberCoroutineScope()
         LaunchedEffect(url) { client.sponsorLink(url) { scope.launch { launch() } } }
-    } else AlertDialog(onDismissRequest = clear, title = { Text(context.ui("打开链接")) }, text = { Text(target) },
-        confirmButton = { TextButton(::launch) { Text(context.ui("打开")) } },
-        dismissButton = { TextButton(clear) { Text(context.ui("取消")) } })
+    } else LinkConfirmation(target, clear, ::launch)
 }
 
 @Composable

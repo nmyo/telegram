@@ -38,7 +38,8 @@ internal class AccountSettings(private val host: MainActivity, private val clien
             host.runOnUiThread {
                 val s = client.state.value
                 if (!host.isFinishing && !host.isDestroyed && s.account == account && s.panel == Panel.SETTINGS && s.auth == Auth.READY)
-                    if (result.type == "error") Toast.makeText(host, result.optString("message"), Toast.LENGTH_LONG).show()
+                    if (result.type == "error") Toast.makeText(host, if (query.type == "confirmQrCodeAuthentication")
+                        host.ui("授权失败，请刷新二维码后重试") else result.optString("message"), Toast.LENGTH_LONG).show()
                     else { if (result.type == "ok" || result.type == "chatFolderInfo") revision++; next(result) }
             }
         }

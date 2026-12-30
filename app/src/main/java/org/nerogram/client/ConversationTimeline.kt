@@ -91,8 +91,11 @@ internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, 
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (rows.isEmpty()) Text(ctx.ui(if (state.loadingHistory) "正在读取消息…" else "打个招呼吧  ฅ^•ﻌ•^ฅ"),
-                Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (rows.isEmpty()) Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (state.loadingHistory) LoadingWheel()
+                Text(ctx.ui(if (state.loadingHistory) "正在读取消息…" else "打个招呼吧  ฅ^•ﻌ•^ฅ"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true,
                 contentPadding = PaddingValues(8.dp, 6.dp)) {
                 items(rows, key = { it.first().id }) { group ->
@@ -113,6 +116,8 @@ internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, 
                     }
                 }
             }
+            if (rows.isNotEmpty() && state.loadingHistory && ctx.motionEnabled())
+                LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter).height(2.dp))
             if (list.isScrollInProgress) {
                 val index = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index
                 val date = index?.let { rows.getOrNull(it)?.first()?.date } ?: 0

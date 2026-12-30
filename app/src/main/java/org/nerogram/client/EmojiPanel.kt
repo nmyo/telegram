@@ -67,7 +67,7 @@ internal fun EmojiPanel(state: Screen, draft: MessageDraft, pictures: Pictures, 
                             if (query.isEmpty()) Text(ctx.ui("搜索"), color = colors.onSurfaceVariant)
                             field()
                         }
-                        if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.semantics { contentDescription = ctx.ui("清除搜索") }) { Text("×", fontSize = 21.sp) }
+                        if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.semantics { contentDescription = ctx.ui("清除搜索") }) { Icon(painterResource(R.drawable.ic_audio_close), null) }
                     }
                 }
             }
