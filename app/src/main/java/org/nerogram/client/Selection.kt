@@ -22,14 +22,16 @@ internal fun Set<Long>.toggleMessages(ids: List<Long>): Set<Long> = when {
 
 @Composable
 internal fun SelectionMark(checked: Boolean, modifier: Modifier = Modifier) {
+    val progress by androidx.compose.animation.core.animateFloatAsState(if (checked) 1f else 0f,
+        androidx.compose.animation.core.tween(if (LocalContext.current.motionEnabled()) 145 else 0), label = "selection")
     Canvas(modifier.size(23.dp)) {
         val r = size.width / 2
-        drawCircle(if (checked) Color(0xff55b848) else Color(0x55000000))
+        drawCircle(androidx.compose.ui.graphics.lerp(Color(0x55000000), Color(0xff55b848), progress))
         drawCircle(Color.White, r - 1.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
-        if (checked) {
+        if (progress > 0f) {
             val joint = Offset(r * .85f, r * 1.33f)
-            drawLine(Color.White, Offset(r * .48f, r), joint, 2.dp.toPx(), StrokeCap.Round)
-            drawLine(Color.White, joint, Offset(r * 1.52f, r * .66f), 2.dp.toPx(), StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = progress), Offset(r * .48f, r), joint, 2.dp.toPx(), StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = progress), joint, Offset(r * 1.52f, r * .66f), 2.dp.toPx(), StrokeCap.Round)
         }
     }
 }

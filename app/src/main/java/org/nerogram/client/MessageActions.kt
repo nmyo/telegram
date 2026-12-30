@@ -83,11 +83,23 @@ internal class MessageActions(
             actions[ui("跳转到消息")] = { client.jumpToPlayback(key) }
         }
         if (chat.kind != ChatKind.CHANNEL || chat.canSend) actions[ui("回复")] = { reply(message) }
-        if (message.shareable && !message.selfDestruct) actions[ui("转发")] = { session.forwardTo(message.id) }
         if (message.shareable && !message.selfDestruct && content.text.isNotBlank()) actions[ui("复制文本")] = {
             host.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
                 ClipData.newPlainText(message.sender.ifBlank { ui("消息") }, content.text))
             notice(ui("已复制文本"))
+        }
+        if (message.shareable && !message.selfDestruct && message.id > 0 && (chat.supergroup || chat.kind == ChatKind.CHANNEL)) {
+            actions[ui("复制链接")] = {
+                client.messageLink(id, message.id) { url ->
+                    host.runOnUiThread {
+                        if (session.current() == null) return@runOnUiThread
+                        if (url == null) notice(ui("复制失败")) else {
+                            host.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(ui("消息"), url))
+                            notice(ui("已复制"))
+                        }
+                    }
+                }
+            }
         }
         message.attachment?.takeIf { message.shareable && !message.selfDestruct }?.let { item ->
             actions[ui("保存到本地")] = { saveAttachment(id, message, item) }
@@ -99,6 +111,7 @@ internal class MessageActions(
                 }
             }
         }
+        if (message.shareable && !message.selfDestruct) actions[ui("转发")] = { session.forwardTo(message.id) }
         if (chat.kind != ChatKind.SECRET && message.outgoing && message.editableText) {
             actions[ui("编辑")] = { session.editMessage(message) }
         }
@@ -110,6 +123,9 @@ internal class MessageActions(
             }
         }
         val personal = chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET
+        if (chat.canReport && !message.outgoing && message.id > 0) {
+            actions[ui("举报")] = { session.reportChatFlow(listOf(message.id)) }
+        }
         val label = ui(if (personal) "仅为我删除" else "删除")
         actions[label] = {
             session.confirm(ui(if (personal) "仅为我删除这条消息？" else "删除这条消息？"), label) {
@@ -120,6 +136,8 @@ internal class MessageActions(
             when (label) {
                 ui("回复") -> R.drawable.ic_reply_selection
                 ui("转发") -> R.drawable.ic_forward_selection
+                ui("复制链接") -> R.drawable.ic_message_link
+                ui("举报") -> R.drawable.ic_menu_info_details
                 ui("复制文本") -> R.drawable.ic_profile_copy
                 ui("保存到本地") -> R.drawable.ic_menu_save
                 ui("下载") -> R.drawable.ic_download
@@ -261,7 +279,7 @@ internal class MessageActions(
         }
     }
 
-    private fun Session.reportChatFlow() {
+    private fun Session.reportChatFlow(messages: List<Long> = emptyList()) {
         fun submit(optionId: String, text: String, selected: List<Long>) {
             if (current()?.selected?.canReport != true) return
             client.reportChat(id, selected, optionId, text) { result ->
@@ -288,7 +306,7 @@ internal class MessageActions(
                 }
             }
         }
-        submit("", "", emptyList())
+        submit("", "", messages)
     }
 
     private fun selectMessages(messages: List<Message>, submit: (List<Long>) -> Unit) {

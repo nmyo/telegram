@@ -8,6 +8,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionTest {
+    @Test fun forwardedBubblesStayLeftWithoutChangingSendOwnership() {
+        val timeline = Timeline()
+        val own = msg(1).put("is_outgoing", true)
+        assertTrue(timeline.message(own).alignAsSent)
+        assertFalse(timeline.message(msg(2)).alignAsSent)
+        for (origin in listOf(td("messageOriginChannel", "chat_id" to -1001),
+            td("messageOriginHiddenUser", "sender_name" to "Alice"), td("messageOriginUser", "sender_user_id" to 12))) {
+            val forwarded = timeline.message(own.put("forward_info", td("messageForwardInfo", "origin" to origin)))
+            assertTrue(forwarded.outgoing)
+            assertFalse(forwarded.alignAsSent)
+        }
+    }
+
+    @Test fun linkTargetsSingleMessageAndDoesNotCopyErrors() {
+        var link: String? = null
+        client.messageLink(-100123, 42) { link = it }
+        val query = wire.last()
+        assertEquals("getMessageLink", query.type)
+        assertEquals(-100123L, query.getLong("chat_id"))
+        assertEquals(42L, query.getLong("message_id"))
+        assertFalse(query.getBoolean("for_album"))
+        reply(query, td("messageLink", "link" to "https://t.me/example/42"))
+        assertEquals("https://t.me/example/42", link)
+        client.messageLink(-100123, 43) { link = it }
+        reply(wire.last(), td("error", "code" to 400))
+        assertNull(link)
+    }
+
     @Test fun badgeUsesMainUnmutedTotalEvenBeforeChatPagesArrive() {
         fun count(list: String, n: Int) = client.receive(td("updateUnreadMessageCount",
             "chat_list" to td(list), "unread_count" to n + 8, "unread_unmuted_count" to n))

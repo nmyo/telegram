@@ -60,6 +60,8 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val forwardUserId: Long = 0, val edited: Boolean = false,
     val styles: List<MessageStyle> = emptyList(), val editSource: String? = null, val poll: PollBallot? = null)
 
+internal val Message.alignAsSent: Boolean get() = outgoing && forwardFrom.isBlank()
+
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
     outgoing == other.outgoing
 data class SponsoredMessage(val id: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val buttonText: String = "", val isRecommended: Boolean = false, val canBeReported: Boolean = false, val additionalInfo: String = "",
@@ -247,6 +249,7 @@ interface Client {
     fun openForward(chatId: Long, messageId: Long, userId: Long)
     fun clearHistory(chat: Chat, revoke: Boolean = false)
     fun deleteChat(chat: Chat, block: Boolean)
+    fun messageLink(chatId: Long, messageId: Long, done: (String?) -> Unit)
     fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String, done: (JSONObject) -> Unit)
     fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) { done(0L, url) }
     fun closeWebApp(launchId: Long) {}

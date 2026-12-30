@@ -274,6 +274,9 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun openForward(chatId: Long, messageId: Long, userId: Long) { actions.add { openForward(chatId, messageId, userId) } }
     override fun clearHistory(chat: Chat, revoke: Boolean) { actions.add { clearHistory(chat, revoke) } }
     override fun deleteChat(chat: Chat, block: Boolean) { actions.add { deleteChat(chat, block) } }
+    override fun messageLink(chatId: Long, messageId: Long, done: (String?) -> Unit) {
+        actions.add { messageLink(chatId, messageId, done) }
+    }
     override fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String, done: (JSONObject) -> Unit) { actions.add { reportChat(chatId, messageIds, optionId, text, done) } }
     override fun openBotWebApp(chatId: Long, botUserId: Long, url: String, done: (Long, String) -> Unit) {
         actions.add { openBotWebApp(chatId, botUserId, url, done) }

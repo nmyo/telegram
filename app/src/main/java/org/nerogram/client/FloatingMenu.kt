@@ -24,7 +24,7 @@ private val cardShape = RoundedCornerShape(22.dp)
 @Composable
 internal fun FloatingPanel(close: () -> Unit, content: @Composable () -> Unit) {
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth(), shape = cardShape,
+        Surface(Modifier.pageEntrance(Unit, popup = true).padding(12.dp).widthIn(max = 520.dp).fillMaxWidth(), shape = cardShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp, content = content)
     }
 }
@@ -52,8 +52,8 @@ internal fun ActionButtons(menu: ButtonMenu, close: () -> Unit) {
     val density = LocalDensity.current
     val provider = remember(point, density) { with(density) { MenuPosition(point, 8.dp.roundToPx(), 56.dp.roundToPx()) } }
     MenuPopup(provider, close, properties = PopupProperties(focusable = true)) {
-        Surface(Modifier.padding(vertical = 4.dp).width(if (menu.icons.isEmpty()) 280.dp else 224.dp)
-            .semantics { paneTitle = menu.title }, shape = cardShape,
+        Surface(Modifier.pageEntrance(menu, popup = true).padding(vertical = 4.dp).width(if (menu.icons.isEmpty()) 280.dp else 206.dp)
+            .semantics { paneTitle = menu.title }, shape = RoundedCornerShape(16.dp),
             color = colors.surfaceContainerLow.copy(alpha = .96f), shadowElevation = 8.dp) {
             LazyColumn(Modifier.heightIn(max = 480.dp), contentPadding = PaddingValues(vertical = 5.dp)) {
                 if (menu.icons.isEmpty()) item {

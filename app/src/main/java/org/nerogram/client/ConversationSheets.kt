@@ -5,8 +5,6 @@ import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.view.inputmethod.EditorInfo
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,7 +25,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
@@ -59,13 +56,8 @@ private fun ConversationSheet(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val progress = remember { Animatable(if (context.motionEnabled()) 0f else 1f) }
-    LaunchedEffect(progress) { progress.animateTo(1f, tween(280)) }
     BackHandler(onBack = close)
-    Surface(Modifier.fillMaxSize().graphicsLayer {
-        translationX = 24.dp.toPx() * (1f - progress.value)
-        alpha = progress.value
-    }) {
+    Surface(Modifier.fillMaxSize().pageEntrance(Unit)) {
         Column(Modifier.fillMaxSize().imePadding()) {
             Row(Modifier.fillMaxWidth().background(colors.surfaceContainer).heightIn(min = 56.dp).padding(end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {

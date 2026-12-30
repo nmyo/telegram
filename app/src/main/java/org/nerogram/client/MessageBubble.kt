@@ -44,7 +44,7 @@ private fun Context.service(zh: String, en: String) = ui(zh).let {
 private class BubbleScope(
     val activity: MainActivity, val client: Client, val pictures: Pictures, val id: Long,
     val timestamps: Boolean, val highlight: Long, val onMention: (Message) -> Unit,
-    val menu: (Message) -> Unit, val link: (MessageLink) -> Unit,
+    val menu: (Message) -> Unit, val select: (Message) -> Unit, val link: (MessageLink) -> Unit,
     val radius: Dp, val style: TextStyle, val thumbnails: Boolean,
     val account: Int, val kind: ChatKind, val chat: Chat, val selection: Set<Long>, val toggle: (List<Long>) -> Unit
 ) {
@@ -89,11 +89,12 @@ internal fun MessageBubble(
     val size = 14 + prefs.getInt("size", 0).coerceIn(0, 4) * 2
     val colors = MaterialTheme.colorScheme
     val kind = chat.kind
+    val alignEnd = group.all { it.alignAsSent }
     val ids = group.map { it.id }
     val choosing = selection.isNotEmpty()
     val checked = ids.all { it in selection }
     val active = ids.any { it in selection }
-    val scope = BubbleScope(activity, client, pictures, id, timestamps, highlight, onMention,
+    val scope = BubbleScope(activity, client, pictures, id, timestamps, highlight, onMention, onMenu,
         { if (ids.all { key -> key > 0 }) toggle(ids) else onMenu(it) }, { link ->
             when {
                 link.isCommand -> onCommand(link.url)
@@ -101,11 +102,11 @@ internal fun MessageBubble(
                 else -> client.openMention(id, link)
             }
         }, radius, MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = (size + 5).sp,
-            color = if (first.outgoing) colors.onSecondaryContainer else colors.onSurface),
+            color = if (alignEnd) colors.onSecondaryContainer else colors.onSurface),
         context.loadThumbnails(), client.state.value.account, kind, chat, selection, toggle)
     val clear = group.size == 1 && first.bubbleContent().isBareAttachment() &&
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
-    val background = when { clear -> Color.Transparent; first.outgoing -> colors.secondaryContainer; else -> colors.surface }
+    val background = when { clear -> Color.Transparent; alignEnd -> colors.secondaryContainer; else -> colors.surface }
     val width = LocalConfiguration.current.screenWidthDp - 60
     Row(Modifier.fillMaxWidth().background(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent),
         verticalAlignment = Alignment.Bottom) {
@@ -115,15 +116,27 @@ internal fun MessageBubble(
             .semantics { contentDescription = label; selected = checked }, contentAlignment = Alignment.Center) { SelectionMark(checked) }
     }
     Box(Modifier.weight(1f)) {
-    Column(Modifier.fillMaxWidth().padding(start = if (first.outgoing && !choosing) 42.dp else 0.dp,
-        end = if (first.outgoing) 0.dp else 42.dp, top = 4.dp),
-        horizontalAlignment = if (first.outgoing) Alignment.End else Alignment.Start) {
+    Column(Modifier.fillMaxWidth().padding(start = if (alignEnd && !choosing) 42.dp else 0.dp,
+        end = if (alignEnd) 0.dp else 42.dp, top = 4.dp),
+        horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         val card = if (group.size > 1) Modifier.width(width.coerceIn(120, 320).dp) else Modifier
         Column(card.background(background, RoundedCornerShape(radius))) {
             with(scope) {
                 if (group.isVisualAlbum()) Album(group)
                 else group.forEachIndexed { index, message ->
-                    key(message.id) { Part(message, index > 0, index < group.lastIndex) }
+                    key(message.id) {
+                        Box {
+                            Part(message, index > 0, index < group.lastIndex)
+                            if (choosing && group.size > 1) {
+                                val selectedItem = message.id in selection
+                                Box(Modifier.matchParentSize().clickable(role = Role.Checkbox) { toggle(listOf(message.id)) }
+                                    .semantics { selected = selectedItem; contentDescription = activity.ui("选择附件") },
+                                    contentAlignment = Alignment.CenterEnd) {
+                                    SelectionMark(selectedItem, Modifier.padding(end = 8.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -141,7 +154,7 @@ internal fun MessageBubble(
             }
         }
     }
-    if (choosing && !group.isVisualAlbum()) Box(Modifier.matchParentSize().clickable { toggle(ids) })
+    if (choosing && group.size == 1) Box(Modifier.matchParentSize().clickable { toggle(ids) })
     }
     }
 }
@@ -220,11 +233,11 @@ private fun BubbleScope.Album(group: List<Message>) {
     Column(flash(group.any { it.id == highlight }).fillMaxWidth().padding(3.dp)) {
         val ids = group.map { it.id }
         val selecting = selection.isNotEmpty()
-        @Composable fun groupTarget(content: @Composable () -> Unit) {
+        @Composable fun groupTarget(target: List<Long> = ids, content: @Composable () -> Unit) {
             Box {
                 content()
                 if (selecting) Box(Modifier.matchParentSize().combinedClickable(
-                    onLongClick = { toggle(ids) }, onClick = { toggle(ids) }))
+                    onLongClick = { toggle(target) }, onClick = { toggle(target) }))
             }
         }
         groupTarget { Column {
@@ -236,7 +249,7 @@ private fun BubbleScope.Album(group: List<Message>) {
                 .background(MaterialTheme.colorScheme.outlineVariant), content = {
                 group.forEach { m -> key(m.id) {
                     Box(Modifier.fillMaxSize()) {
-                        groupTarget { Preview(m, Modifier.fillMaxSize(), album = true) }
+                        groupTarget(listOf(m.id)) { Preview(m, Modifier.fillMaxSize(), album = true) }
                         if (selecting) Box(Modifier.align(Alignment.TopEnd).size(40.dp)
                             .clickable(role = Role.Checkbox) { toggle(listOf(m.id)) }
                             .semantics { selected = m.id in selection; contentDescription = activity.ui("选择附件") },
@@ -265,7 +278,7 @@ private fun BubbleScope.Album(group: List<Message>) {
 
 @Composable
 private fun BubbleScope.AlbumCaption(m: Message, content: Message, status: String) {
-    Box(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu(m) }, onClick = {}).padding(8.dp, 4.dp)) {
+    Box(Modifier.fillMaxWidth().combinedClickable(onLongClick = { select(m) }, onClick = { menu(m) }).padding(8.dp, 4.dp)) {
         Stamped(status, caption = true, full = true, multiline = '\n' in content.text) {
             MessageText(content, style, mention = link)
         }
@@ -316,7 +329,7 @@ private fun BubbleScope.Preview(m: Message, modifier: Modifier, album: Boolean =
         a.kind == MediaKind.STICKER && m.bubbleContent().isBareAttachment() -> Color.Transparent
         else -> MaterialTheme.colorScheme.outlineVariant
     }
-    Box(modifier.combinedClickable(onLongClick = { menu(m) },
+    Box(modifier.combinedClickable(onLongClick = { select(m) },
         onClickLabel = when { video -> activity.ui("播放"); photo -> activity.ui("图片"); else -> null },
         onClick = { open(m, album) })) {
         Box(Modifier.matchParentSize().clip(shape).background(background)) {
@@ -374,7 +387,7 @@ private fun BubbleScope.Part(m: Message, joinedTop: Boolean, joinedBottom: Boole
     val overlay = visual && !textEnd && !info
     val card = if (joined) Modifier.fillMaxWidth() else Modifier
     val body = if (video && !joined) Modifier.widthIn(max = size.first.dp) else Modifier
-    Column(card.then(flash(highlight == m.id)).combinedClickable(onLongClick = { menu(m) }, onClick = {})
+    Column(card.then(flash(highlight == m.id)).combinedClickable(onLongClick = { select(m) }, onClick = { menu(m) })
         .padding(start = inset.dp, end = inset.dp, top = if (joinedTop) 1.dp else vertical,
             bottom = if (joinedBottom) 1.dp else vertical)) {
         Header(m, joinedTop)
@@ -392,7 +405,7 @@ private fun BubbleScope.Part(m: Message, joinedTop: Boolean, joinedBottom: Boole
             AttachmentInfo(m, a, infoWidth, if (textEnd) "" else status)
         }
         if (textEnd) {
-            val pin = if (m.pinTargetId != 0L) Modifier.combinedClickable(onLongClick = { menu(m) },
+            val pin = if (m.pinTargetId != 0L) Modifier.combinedClickable(onLongClick = { select(m) },
                 onClick = { client.jumpToMessage(id, m.pinTargetId) }) else Modifier
             val caption = if (a == null) Modifier else Modifier.padding(top = 4.dp)
                 .widthIn(max = (if (visual) width else available).dp)
@@ -422,7 +435,7 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
         val playback = (activity.application as NeroApp).transfers.player
         val key = PlaybackKey(account, id, m.id, a.fileId)
         val current = playback.key == key
-        Row(modifier.combinedClickable(onLongClick = { menu(m) }, onClick = { open(m) }),
+        Row(modifier.combinedClickable(onLongClick = { select(m) }, onClick = { open(m) }),
             verticalAlignment = Alignment.CenterVertically) {
             AudioButton(current && playback.playing) { open(m) }
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -435,11 +448,11 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
                 if (status.isNotBlank()) Text(status, Modifier.align(Alignment.End), color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall)
             }
-            IconButton({ menu(m) }) { Icon(painterResource(R.drawable.ic_chat_menu), activity.ui("更多")) }
+            if (selection.isEmpty()) IconButton({ menu(m) }) { Icon(painterResource(R.drawable.ic_chat_menu), activity.ui("更多")) }
         }
         return
     }
-    Column(modifier.combinedClickable(onLongClick = { menu(m) }, onClick = { open(m) })) {
+    Column(modifier.combinedClickable(onLongClick = { select(m) }, onClick = { open(m) })) {
         val height = when {
             doc -> 58.dp
             a.kind == MediaKind.VOICE -> 56.dp

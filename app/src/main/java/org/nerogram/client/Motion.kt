@@ -3,6 +3,8 @@ package org.nerogram.client
 import android.app.Activity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -27,12 +29,20 @@ internal fun Activity.applyMotionRate() {
 }
 
 @Composable
-internal fun Modifier.pageEntrance(route: Any?): Modifier {
+internal fun Modifier.pageEntrance(route: Any?, popup: Boolean = false): Modifier {
     if (!LocalContext.current.motionEnabled()) return this
     val progress = remember(route) { Animatable(0f) }
-    LaunchedEffect(progress) { progress.animateTo(1f, tween(280)) }
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(if (popup) 165 else 235, easing = LinearOutSlowInEasing))
+    }
     return graphicsLayer {
-        translationX = 20f * density * (1f - progress.value)
-        alpha = .35f + .65f * progress.value
+        val fraction = progress.value
+        if (popup) {
+            transformOrigin = TransformOrigin.Center
+            scaleX = .92f + .08f * fraction
+            scaleY = scaleX
+            translationY = 5f * density * (1f - fraction)
+        } else translationX = 16f * density * (1f - fraction)
+        alpha = fraction
     }
 }

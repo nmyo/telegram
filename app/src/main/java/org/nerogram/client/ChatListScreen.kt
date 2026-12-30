@@ -119,7 +119,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
         AnimatedContent(page, modifier = Modifier.padding(padding).fillMaxSize().then(swipe), transitionSpec = {
             val forward = folders.indexOfFirst { it.id == targetState.id } > folders.indexOfFirst { it.id == initialState.id }
             val direction = if (forward) 1 else -1
-            val duration = if (motionEnabled) 300 else 0
+            val duration = if (motionEnabled) 245 else 0
             slideInHorizontally(tween(duration)) { direction * it } togetherWith
                 slideOutHorizontally(tween(duration)) { -direction * it }
         }) { current ->

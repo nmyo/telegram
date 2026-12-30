@@ -666,6 +666,13 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
     }
 
+    fun messageLink(chatId: Long, messageId: Long, done: (String?) -> Unit) {
+        request(td("getMessageLink", "chat_id" to chatId, "message_id" to messageId,
+            "for_album" to false, "in_message_thread" to false)) { result ->
+            done(result.optString("link").takeIf { result.type == "messageLink" && it.isNotBlank() })
+        }
+    }
+
     fun reportChat(chatId: Long, messageIds: List<Long>, optionId: String, text: String,
                    done: (JSONObject) -> Unit) {
         val ids = org.json.JSONArray()

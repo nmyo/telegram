@@ -512,6 +512,7 @@ internal fun Context.ui(text: String): String {
         "新号码（含国际区号）" -> "New phone number with country code"
         "请输入新号码收到的验证码，确认后将更换此账号的登录号码。" -> "Enter the code sent to your new number. Confirming changes the sign-in number for this account."
         "发送验证码" -> "Send code"
+        "复制链接" -> "Copy link"
         "复制失败" -> "Couldn’t copy"
         "暂不支持此按钮" -> "This button isn’t supported yet"
         "操作失败" -> "Action failed"
