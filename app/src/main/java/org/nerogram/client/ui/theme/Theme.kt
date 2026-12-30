@@ -154,5 +154,7 @@ fun NeroTheme(
         dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         else -> brandScheme(dark, palette ?: appearance.getInt("palette", 0))
     }
-    MaterialTheme(colorScheme = colors, typography = NeroTypography, shapes = NeroShapes, content = content)
+    MaterialTheme(colorScheme = colors, typography = NeroTypography, shapes = NeroShapes) {
+        org.nerogram.client.ActionMotion(content)
+    }
 }

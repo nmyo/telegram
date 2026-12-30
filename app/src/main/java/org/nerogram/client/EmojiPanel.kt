@@ -126,11 +126,11 @@ internal fun EmojiPanel(state: Screen, draft: MessageDraft, pictures: Pictures, 
                     listOf("表情", "GIF", "贴纸").forEachIndexed { index, title ->
                         val active = tab == index
                         Box(Modifier.widthIn(min = 68.dp).heightIn(min = 48.dp)
-                            .selectable(selected = active, role = Role.Tab, indication = null,
+                            .selectable(selected = active, role = Role.Tab, indication = androidx.compose.foundation.LocalIndication.current,
                                 interactionSource = null, onClick = { tab = index }),
                             contentAlignment = Alignment.Center) {
-                            if (active) Box(Modifier.matchParentSize().padding(vertical = 8.dp)
-                                .background(colors.secondaryContainer, CircleShape))
+                            Box(Modifier.matchParentSize().padding(vertical = 8.dp)
+                                .background(actionColor(if (active) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent), CircleShape))
                             Text(ctx.ui(title), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant)

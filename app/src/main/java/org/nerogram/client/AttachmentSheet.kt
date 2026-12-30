@@ -195,7 +195,7 @@ private fun FilePanel(modifier: Modifier, refresh: Int, selected: List<Uri>, bro
         items(files.size, key = { files[it].uri.toString() }) { index ->
             val file = files[index]
             val position = selected.indexOf(file.uri) + 1
-            Surface(color = if (position > 0) colors.secondaryContainer else colors.surfaceContainer,
+            Surface(color = actionColor(if (position > 0) colors.secondaryContainer else colors.surfaceContainer),
                 shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(bottom = 3.dp)) {
                 FileRow(file.name, android.text.format.Formatter.formatShortFileSize(context, file.bytes),
                     R.drawable.ic_menu_agenda, colors.secondaryContainer, colors.onSecondaryContainer, position, position > 0 || selected.size < 10) { toggle(file.uri) }
@@ -232,9 +232,9 @@ private fun GalleryCell(item: GalleryItem, position: Int, enabled: Boolean, togg
         .semantics { contentDescription = label; selected = chosen }) {
         bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             ?: Text(label, Modifier.align(Alignment.Center))
-        if (chosen) Box(Modifier.matchParentSize().border(3.dp, colors.primary))
+        Box(Modifier.matchParentSize().border(3.dp, actionColor(if (chosen) colors.primary else Color.Transparent)))
         Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).border(2.dp, Color.White, CircleShape)
-            .background(if (chosen) colors.primary else Color.Black.copy(alpha = .4f), CircleShape), Alignment.Center) {
+            .background(actionColor(if (chosen) colors.primary else Color.Black.copy(alpha = .4f)), CircleShape), Alignment.Center) {
             if (chosen) Text(position.toString(), color = colors.onPrimary, style = MaterialTheme.typography.labelMedium)
         }
         if (item.video) Icon(painterResource(R.drawable.ic_media_play), null,

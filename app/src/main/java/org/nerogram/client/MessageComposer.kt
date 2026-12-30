@@ -117,10 +117,10 @@ internal fun MessageComposer(state: Screen, draft: MessageDraft, copying: Boolea
             }
             val active = enabled && draft.value.text.isNotBlank()
             IconButton(send, enabled = active) {
-                Box(Modifier.size(30.dp).background(if (active) colors.primary else colors.surfaceContainerHighest, CircleShape),
+                Box(Modifier.size(30.dp).background(actionColor(if (active) colors.primary else colors.surfaceContainerHighest), CircleShape),
                     contentAlignment = Alignment.Center) {
                     Icon(painterResource(R.drawable.ic_menu_send), ctx.ui(if (state.sending) "发送中" else "发送"),
-                        Modifier.size(18.dp), tint = if (active) colors.onPrimary else colors.onSurfaceVariant)
+                        Modifier.size(18.dp), tint = actionColor(if (active) colors.onPrimary else colors.onSurfaceVariant))
                 }
             }
         }

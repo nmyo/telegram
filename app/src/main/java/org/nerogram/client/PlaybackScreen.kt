@@ -119,10 +119,11 @@ private fun VideoAds(client: Client, pictures: Pictures, id: PlaybackKey, playin
     }
     if (hidden) return
     current?.let { ad -> key(ad.uniqueId) {
-        Surface(onClick = {
+        val source = pressSource()
+        Surface(interactionSource = source, onClick = {
             client.clickVideoAd(ad.uniqueId, ad.sponsorUrl)
             url = ad.sponsorUrl
-        }, modifier = modifier.fillMaxWidth().adVisibility { visible = it }, shape = MaterialTheme.shapes.medium,
+        }, modifier = modifier.fillMaxWidth().pressMotion(source).adVisibility { visible = it }, shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface.copy(alpha = .94f)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

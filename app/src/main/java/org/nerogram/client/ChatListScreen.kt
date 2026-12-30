@@ -129,7 +129,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                 val split = if (search) state.personalResults.coerceIn(0, chats.size) else 0
                 if (split > 0) items(chats.take(split), key = { it.id }) { chat ->
                     ChatListItem(chat, pictures, state.account, compact, state.previews, chat.isMuted(state.mutedScopes),
-                        swipe = Modifier, onLongPress = { actions(chat) }, onOpen = { client.open(chat) })
+                        swipe = if (motionEnabled) Modifier.animateItem() else Modifier, onLongPress = { actions(chat) }, onOpen = { client.open(chat) })
                 }
                 if (search) items(state.sponsoredChats, key = { "ad:${it.uniqueId}" }) { ad ->
                     ListItem(headlineContent = { Text(context.ui("赞助") + " · " + (ad.chat?.title ?: context.ui("赞助聊天"))) },
@@ -153,12 +153,13 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                 }
                 items(if (split == 0) chats else chats.drop(split), key = { it.id }) { chat ->
                     ChatListItem(chat, pictures, state.account, compact, state.previews, chat.isMuted(state.mutedScopes),
-                        swipe = if (search || swipeMode != 1) Modifier else Modifier.pointerInput(chat.id, chat.pinned) {
+                        swipe = (if (motionEnabled) Modifier.animateItem() else Modifier).then(
+                            if (search || swipeMode != 1) Modifier else Modifier.pointerInput(chat.id, chat.pinned) {
                             var distance = 0f
                             detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
                                 if (distance < -80.dp.toPx()) client.pin(chat.id, !chat.pinned)
                             }) { change, dx -> change.consume(); distance += dx }
-                        }, onLongPress = { actions(chat) }, onOpen = {
+                        }), onLongPress = { actions(chat) }, onOpen = {
                             if (!search) chats.getOrNull(current.scroll.firstVisibleItemIndex)?.let {
                                 memory.listAnchor = it.id to current.scroll.firstVisibleItemScrollOffset
                             }

@@ -108,11 +108,11 @@ internal fun MessageBubble(
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
     val background = when { clear -> Color.Transparent; alignEnd -> colors.secondaryContainer; else -> colors.surface }
     val width = LocalConfiguration.current.screenWidthDp - 60
-    Row(Modifier.fillMaxWidth().background(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent),
+    Row(Modifier.fillMaxWidth().background(actionColor(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent)),
         verticalAlignment = Alignment.Bottom) {
     if (choosing) {
         val label = context.ui(if (ids.size > 1) "选择相册" else "选择消息")
-        Box(Modifier.width(36.dp).height(46.dp).clickable(role = Role.Checkbox) { toggle(ids) }
+        Box(Modifier.width(36.dp).height(46.dp).pageEntrance(Unit, popup = true).clickable(role = Role.Checkbox) { toggle(ids) }
             .semantics { contentDescription = label; selected = checked }, contentAlignment = Alignment.Center) { SelectionMark(checked) }
     }
     Box(Modifier.weight(1f)) {

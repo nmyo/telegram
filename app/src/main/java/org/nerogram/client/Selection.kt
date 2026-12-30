@@ -39,7 +39,7 @@ internal fun SelectionMark(checked: Boolean, modifier: Modifier = Modifier) {
 @Composable
 internal fun SelectionBar(count: Int, cancel: () -> Unit, forward: (() -> Unit)?, delete: () -> Unit, more: (() -> Unit)?) {
     val ctx = LocalContext.current
-    Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().pageEntrance(Unit, popup = true).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(cancel) { Icon(painterResource(R.drawable.ic_audio_close), ctx.ui("取消")) }
         Surface(Modifier.weight(1f), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Text(ctx.ui("已选择 %d 项").format(count), Modifier.padding(14.dp, 12.dp), maxLines = 1, style = MaterialTheme.typography.titleMedium)
@@ -57,7 +57,7 @@ internal fun SelectionBar(count: Int, cancel: () -> Unit, forward: (() -> Unit)?
 @Composable
 internal fun SelectionFooter(reply: (() -> Unit)?, forward: (() -> Unit)?) {
     val ctx = LocalContext.current
-    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().pageEntrance(Unit, popup = true).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FilledTonalButton({ reply?.invoke() }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = reply != null) {
             Text(ctx.ui("回复")); Spacer(Modifier.width(8.dp)); Icon(painterResource(R.drawable.ic_reply_selection), null)
         }

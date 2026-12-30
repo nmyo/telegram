@@ -103,7 +103,7 @@ internal fun OwnProfile(client: Client, pictures: Pictures, phone: String, edit:
                 }
                 if (menu) {
                     androidx.activity.compose.BackHandler { menu = false }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().pageEntrance(Unit, popup = true).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (handle.isNotEmpty()) FilledTonalButton({ menu = false; share() }) { Text(context.ui("分享")) }
                         val avatar = me.avatar ?: state.ownAvatar
                         if (avatar != null) FilledTonalButton({
@@ -165,7 +165,8 @@ internal fun ProfileField(label: String, value: String, enabled: Boolean, edit: 
 @Composable
 private fun RowScope.Shortcut(label: String, icon: Int, destructive: Boolean = false, enabled: Boolean = true, click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = click, enabled = enabled, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.large,
+    val source = pressSource()
+    Surface(onClick = click, enabled = enabled, interactionSource = source, modifier = Modifier.weight(1f).pressMotion(source), shape = MaterialTheme.shapes.large,
         color = colors.surfaceContainerHigh, contentColor = if (destructive) colors.error else colors.primary) {
         Column(Modifier.heightIn(min = 72.dp).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {

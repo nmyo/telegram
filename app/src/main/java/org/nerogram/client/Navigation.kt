@@ -57,9 +57,9 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
             .background(colors.surfaceContainer).padding(2.dp).selectableGroup()) {
             destinations.forEach { (panel, label, icons) ->
                 val selected = current == panel
-                val tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
+                val tint = actionColor(if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
                 Column(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-                    .background(if (selected) colors.secondaryContainer else colors.surfaceContainer)
+                    .background(actionColor(if (selected) colors.secondaryContainer else colors.surfaceContainer))
                     .selectable(selected, role = Role.Tab) { if (!selected) client.showPanel(panel) }
                     .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {

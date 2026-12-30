@@ -77,9 +77,11 @@ internal fun ProfileStories(client: Client, pictures: Pictures, account: Int, he
             Row(Modifier.padding(vertical = 10.dp).background(colors.surfaceContainer, CircleShape).padding(4.dp)) {
                 listOf("动态", "已归档的动态").forEachIndexed { index, title ->
                     val active = archived == (index == 1)
-                    Surface(selected = active, onClick = { archived = index == 1 }, modifier = Modifier.weight(1f),
-                        shape = CircleShape, color = if (active) colors.secondaryContainer else colors.surfaceContainer,
-                        contentColor = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant) {
+                    val source = pressSource()
+                    Surface(selected = active, onClick = { archived = index == 1 }, interactionSource = source,
+                        modifier = Modifier.weight(1f).pressMotion(source),
+                        shape = CircleShape, color = actionColor(if (active) colors.secondaryContainer else colors.surfaceContainer),
+                        contentColor = actionColor(if (active) colors.onSecondaryContainer else colors.onSurfaceVariant)) {
                         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                             Text(context.ui(title), style = MaterialTheme.typography.labelLarge)
                         }

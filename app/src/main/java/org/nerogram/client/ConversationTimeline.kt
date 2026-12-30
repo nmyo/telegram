@@ -39,7 +39,8 @@ internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, 
         if (target != 0L) {
             val index = rows.indexOfFirst { group -> group.any { it.id == target } }
             if (index >= 0) {
-                list.scrollToItem(index)
+                if (ctx.motionEnabled() && kotlin.math.abs(list.firstVisibleItemIndex - index) < 32)
+                    list.animateScrollToItem(index) else list.scrollToItem(index)
                 highlighted = target
                 client.clearJumpTarget()
             }
@@ -120,9 +121,11 @@ internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, 
                         Modifier.padding(12.dp, 5.dp), style = MaterialTheme.typography.labelLarge)
                 }
             }
+            val jumpSource = pressSource()
             if (list.canScrollBackward) FloatingActionButton({ scope.launch {
                 if (ctx.motionEnabled() && list.firstVisibleItemIndex < 32) list.animateScrollToItem(0) else list.scrollToItem(0)
-            } }, Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+            } }, Modifier.align(Alignment.BottomEnd).padding(12.dp).pageEntrance(Unit, popup = true)
+                .pressMotion(jumpSource), interactionSource = jumpSource) {
                 Icon(painterResource(R.drawable.ic_arrow_down), ctx.ui("回到最新消息"))
             }
         }
