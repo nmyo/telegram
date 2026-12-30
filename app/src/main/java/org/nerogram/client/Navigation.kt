@@ -82,7 +82,8 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
 private fun BottomPill(tabs: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.wrapContentWidth(Alignment.CenterHorizontally).padding(horizontal = 8.dp)
+            .fillMaxWidth(.90f), contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().padding(vertical = 6.dp)
                 .background(colors.surfaceContainerHigh, MaterialTheme.shapes.extraLarge))
             Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)
