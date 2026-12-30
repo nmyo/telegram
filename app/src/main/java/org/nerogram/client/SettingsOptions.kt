@@ -91,11 +91,11 @@ private fun Sections(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun DeviceIntro(settings: AccountSettings, client: Client, state: Screen) {
+internal fun DeviceIntro(settings: AccountSettings, state: Screen, open: (String) -> Unit) {
     val ctx = LocalContext.current
     val days = state.inactiveDays
     SettingsSection {
-        key(state.account) { DeviceScanner(settings, client, state.loadingDevices) }
+        key(state.account) { DeviceScannerEntry(state.loadingDevices, open) }
         Entry(ctx.ui("自动退出不活跃设备"), if (days > 0) "$days " + ctx.ui("天") else "—", enabled = days > 0) {
             val choices = listOf(7, 30, 90, 180, 365)
             settings.pick("自动退出不活跃设备", choices.map { "$it " + ctx.ui("天") }, choices.indexOf(days)) {

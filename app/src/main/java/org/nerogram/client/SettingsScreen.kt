@@ -137,6 +137,10 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
         if (client.state.value.account == state.account && client.state.value.ownAvatar?.small == portrait)
             ctx.getSharedPreferences("display", 0).edit().putString("portrait-" + state.account, data).apply()
     }
+    if (page == QR_LOGIN) {
+        key(state.account) { DeviceScanner(settings, client, back) }
+        return
+    }
     val section = page ?: "设置"
     Scaffold(contentWindowInsets = WindowInsets(0,0,0,0), topBar = {
         if (page != null) TopAppBar(title = { Text(ctx.ui(section), style = MaterialTheme.typography.titleLarge) }, navigationIcon = {
@@ -220,7 +224,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
                                 }
                             } } }
                             "设备" -> {
-                                item { DeviceIntro(settings, client, state) }
+                                item { DeviceIntro(settings, state, open) }
                                 item {
                                     val status = when {
                                         state.loadingDevices -> ctx.ui("正在处理…")

@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -146,7 +147,8 @@ class MainActivity : ComponentActivity() {
             NeroTheme(darkTheme = dark, palette = appearance.getInt("palette", 0)) {
                 Surface(Modifier.fillMaxSize()) {
                     val lock = (application as NeroApp).appLock
-                    val secure = lock.enabled || rendered?.selected?.kind == ChatKind.SECRET
+                    val secure = lock.enabled || rendered?.selected?.kind == ChatKind.SECRET ||
+                        settingsPath?.substringAfterLast('/') == QR_LOGIN
                     SideEffect {
                         if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -179,7 +181,20 @@ class MainActivity : ComponentActivity() {
         val previous = remember { mutableIntStateOf(order) }
         val direction = remember(current, settingsPath) { if (order < previous.intValue) -1 else 1 }
         SideEffect { previous.intValue = order }
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val scanner = current.panel == Panel.SETTINGS && settingsPath?.substringAfterLast('/') == QR_LOGIN
+        if (scanner) DisposableEffect(window) {
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            val status = bars.isAppearanceLightStatusBars
+            val navigation = bars.isAppearanceLightNavigationBars
+            bars.isAppearanceLightStatusBars = false
+            bars.isAppearanceLightNavigationBars = false
+            onDispose {
+                bars.isAppearanceLightStatusBars = status
+                bars.isAppearanceLightNavigationBars = navigation
+            }
+        }
+        val backdrop = if (scanner) Modifier.background(androidx.compose.ui.graphics.Color.Black) else Modifier
+        Column(Modifier.fillMaxSize().then(backdrop).safeDrawingPadding()) {
             key(current) {
                 Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath, direction = direction)) {
                     when {
