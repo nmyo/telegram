@@ -94,7 +94,8 @@ internal fun ForwardPanel(client: Client, pictures: Pictures, state: Screen, dra
     val colors = MaterialTheme.colorScheme
     var panel by remember(draft, target) { mutableIntStateOf(0) }
     var edit by remember(draft, target) { mutableStateOf(draft) }
-    val count = draft.items.size
+    val bubbles = remember(draft) { draft.items.conversationRows() }
+    val count = bubbles.size
     val audio = draft.items.all { it.attachment?.kind == MediaKind.AUDIO }
     fun apply(next: ForwardDraft?, recipient: Long = target) {
         panel = 0
@@ -105,7 +106,7 @@ internal fun ForwardPanel(client: Client, pictures: Pictures, state: Screen, dra
         verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_forward_selection), null, Modifier.padding(12.dp), tint = colors.primary)
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(ctx.ui(if (audio) "转发 %d 个音频文件" else "转发 %d 条消息").format(count), color = colors.primary)
+            Text(ctx.ui(if (audio) "转发 %d 个音频文件" else "转发 %d 条消息").format(if (audio) draft.items.size else count), color = colors.primary)
             Text(if (draft.copy) ctx.ui("已隐藏发送者") else ctx.ui("来自 %s").format(draft.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton({ panel = 1 }, enabled = !state.sending) { Icon(painterResource(R.drawable.ic_audio_close), ctx.ui("取消转发")) }
@@ -123,24 +124,29 @@ internal fun ForwardPanel(client: Client, pictures: Pictures, state: Screen, dra
                 horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = MaterialTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().panelSize().padding(12.dp)) {
-                        Text(ctx.ui("转发 %d 条消息").format(edit.items.size), style = MaterialTheme.typography.titleMedium)
+                        Text(ctx.ui("转发 %d 条消息").format(edit.items.conversationRows().size), style = MaterialTheme.typography.titleMedium)
                         Text(ctx.ui(if (edit.copy) "已隐藏发送者" else "接收者将看到转发来源"), style = MaterialTheme.typography.bodySmall)
-                        draft.items.forEach { message ->
-                            val selected = message in edit.items
-                            Row(Modifier.fillMaxWidth().clickable {
-                                val keep = if (selected) edit.items - message else edit.items + message
-                                edit = edit.copy(items = draft.items.filter { it in keep })
-                            }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                SelectionMark(selected)
-                                Column(Modifier.padding(start = 8.dp).weight(1f).background(colors.primaryContainer,
-                                    MaterialTheme.shapes.large).padding(12.dp)) {
-                                    if (!edit.copy) Text(message.forwardFrom.ifBlank { message.sender.ifBlank { draft.title } }, color = colors.primary)
-                                    message.attachment?.let { media ->
-                                        Text(media.name.ifBlank { ctx.pinKind(media.kind) }, style = MaterialTheme.typography.titleSmall)
-                                        if (media.duration > 0) Text("%d:%02d".format(media.duration / 60, media.duration % 60))
+                        bubbles.forEach { bubble ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).background(colors.primaryContainer,
+                                MaterialTheme.shapes.large).padding(12.dp)) {
+                                val first = bubble.first()
+                                if (!edit.copy) Text(first.forwardFrom.ifBlank { first.sender.ifBlank { draft.title } }, color = colors.primary)
+                                bubble.forEach { message ->
+                                    val selected = message in edit.items
+                                    Row(Modifier.fillMaxWidth().clickable {
+                                        val keep = if (selected) edit.items - message else edit.items + message
+                                        edit = edit.copy(items = draft.items.filter { it in keep })
+                                    }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        SelectionMark(selected)
+                                        Column(Modifier.padding(start = 8.dp).weight(1f)) {
+                                            message.attachment?.let { media ->
+                                                Text(media.name.ifBlank { ctx.pinKind(media.kind) }, style = MaterialTheme.typography.titleSmall)
+                                                if (media.duration > 0) Text("%d:%02d".format(media.duration / 60, media.duration % 60))
+                                            }
+                                            val body = message.bubbleContent().text
+                                            if (body.isNotBlank() && (!edit.removeCaption || message.attachment == null)) Text(body)
+                                        }
                                     }
-                                    val body = message.bubbleContent().text
-                                    if (body.isNotBlank() && (!edit.removeCaption || message.attachment == null)) Text(body)
                                 }
                             }
                         }

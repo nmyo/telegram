@@ -947,6 +947,28 @@ class SessionTest {
         assertFalse(client.screen.sending)
     }
 
+    @Test fun forwardByBubblePreservesAlbumsAndRetriesOnlyMissingTiles() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); chat(3, "4"); client.open(client.screen.chats.first())
+        val ids = (4L..8L).toList()
+        for (id in ids) client.receive(td("updateNewMessage", "message" to msg(id).put("can_be_saved", true)
+            .put("media_album_id", if (id == 8L) 0L else id / 2)))
+        fun grant() = wire.takeLast(ids.size).forEach { reply(it, td("messageProperties", "can_be_forwarded" to true)) }
+        val expected = listOf("[4,5]", "[6,7]", "[8]")
+        val page = client.screen.conversationId
+        client.forwardToMany(1, page, ids.reversed(), setOf(2, 3))
+        grant()
+        assertEquals(expected + expected, wire.filter { it.type == "forwardMessages" }.map { it.getJSONArray("message_ids").toString() })
+        client.prepareForward(client.screen.account, page, ids.reversed(), 2)
+        client.sendForward(client.screen.forwarding!!, "") { fail() }
+        grant()
+        val sent = wire.takeLast(3)
+        assertEquals(expected, sent.map { it.getJSONArray("message_ids").toString() })
+        reply(sent[2], td("messages", "messages" to JSONArray().put(msg(18, 2))))
+        reply(sent[0], td("messages", "messages" to JSONArray().put(msg(14, 2)).put(JSONObject.NULL)))
+        reply(sent[1], td("messages", "messages" to JSONArray().put(msg(16, 2)).put(msg(17, 2))))
+        assertEquals(listOf(5L), client.screen.forwarding!!.items.map { it.id })
+    }
+
     @Test fun cancelledForwardCannotBeSubmitted() {
         auth("Ready"); chat(1, "10"); chat(2, "5"); client.open(client.screen.chats.first())
         client.receive(td("updateNewMessage", "message" to msg(4).put("can_be_saved", true)))

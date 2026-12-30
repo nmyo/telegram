@@ -66,7 +66,7 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
 internal val Message.alignAsSent: Boolean get() = outgoing && forwardFrom.isBlank()
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
-    outgoing == other.outgoing && forwardFrom.isBlank() && other.forwardFrom.isBlank()
+    outgoing == other.outgoing
 
 internal fun Message.senderHeading(chat: Chat): String = when {
     chat.kind == ChatKind.CHANNEL && forwardFrom.isNotBlank() -> chat.title

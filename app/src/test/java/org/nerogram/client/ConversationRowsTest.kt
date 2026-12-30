@@ -9,9 +9,11 @@ class ConversationRowsTest {
     private val channel = Screen(selected = Chat(8, "news", "", 2, 0, ChatKind.CHANNEL),
         messages = listOf(first) + album, sponsoredMessages = listOf(SponsoredMessage(99, "ad", "example")))
 
-    @Test fun forwardedMediaStaySeparateAndShowTheChannelAboveTheOrigin() {
+    @Test fun forwardedAlbumKeepsOneBubbleAndShowsTheChannelAboveTheOrigin() {
         val forwarded = album.map { it.copy(outgoing = true, forwardFrom = "source") }
-        assertEquals(listOf(2L, 3L), forwarded.conversationRows().map { it.single().id })
+        assertEquals(listOf(forwarded), forwarded.conversationRows())
+        val next = forwarded.map { it.copy(id = it.id + 2, albumId = 8) }
+        assertEquals(listOf(forwarded, next), (forwarded + next).conversationRows())
         assertEquals("news", forwarded.first().senderHeading(channel.selected!!))
         assertEquals("", forwarded.first().senderHeading(channel.selected!!.copy(kind = ChatKind.PRIVATE)))
         assertEquals("", forwarded.first().copy(forwardFrom = "").senderHeading(channel.selected!!))

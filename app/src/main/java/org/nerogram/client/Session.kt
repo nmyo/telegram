@@ -1681,16 +1681,19 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             screen = screen.copy(sending = false, error = result.errorMessage() ?: "转发失败")
         }
         fun submit() {
-            // One request per item keeps TDLib from rebuilding a media album.
+            val bubbles = draft.items.conversationRows()
             val delivered = mutableSetOf<Long>()
-            var pendingCount = draft.items.size
+            var pendingCount = bubbles.size
             var error: String? = null
-            for (item in draft.items) request(td("forwardMessages", "chat_id" to target.id, "from_chat_id" to draft.source,
-                "message_ids" to JSONArray().put(item.id), "send_copy" to draft.copy,
+            for (bubble in bubbles) request(td("forwardMessages", "chat_id" to target.id, "from_chat_id" to draft.source,
+                "message_ids" to JSONArray(bubble.map { it.id }), "send_copy" to draft.copy,
                 "remove_caption" to draft.removeCaption)) { result ->
                 if (!current()) return@request
-                if (result.optJSONArray("messages")?.optJSONObject(0) != null) delivered.add(item.id)
-                else if (error == null) error = result.errorMessage() ?: "转发失败"
+                val sent = result.optJSONArray("messages")
+                bubble.forEachIndexed { index, item ->
+                    if (sent?.optJSONObject(index) != null) delivered.add(item.id)
+                    else if (error == null) error = result.errorMessage() ?: "转发失败"
+                }
                 if (--pendingCount == 0) {
                     val missed = draft.items.filterNot { it.id in delivered }
                     screen = screen.copy(sending = false, forwarding = when {
@@ -1755,12 +1758,16 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 screen = screen.copy(error = result.errorMessage() ?: "此消息不支持该操作")
             } else if (--remaining == 0 && valid()) {
                 if (targets == null) action(td("deleteMessages", "chat_id" to chatId, "message_ids" to JSONArray(chosen), "revoke" to !personal))
-                else for (target in targets) for (messageId in chosen) request(td("forwardMessages", "from_chat_id" to chatId,
-                    "chat_id" to target, "message_ids" to JSONArray().put(messageId))) sent@{ response ->
-                    if (generation != page) return@sent
-                    val sent = response.optJSONArray("messages")
-                    if (sent?.optJSONObject(0) == null)
-                        screen = screen.copy(error = response.errorMessage() ?: "转发失败")
+                else {
+                    val known = (screen.pinnedMessages + screen.messages).associateBy { it.id }
+                    val bubbles = chosen.map(known::getValue).conversationRows()
+                    for (target in targets) for (bubble in bubbles) request(td("forwardMessages", "from_chat_id" to chatId,
+                        "chat_id" to target, "message_ids" to JSONArray(bubble.map { it.id }))) sent@{ response ->
+                        if (generation != page) return@sent
+                        val sent = response.optJSONArray("messages")
+                        if (bubble.indices.any { sent?.optJSONObject(it) == null })
+                            screen = screen.copy(error = response.errorMessage() ?: "转发失败")
+                    }
                 }
             }
         }
