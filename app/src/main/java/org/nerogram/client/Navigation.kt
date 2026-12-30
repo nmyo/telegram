@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import org.nerogram.client.ui.contacts.contactInitial
@@ -60,7 +61,7 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures, 
     BottomPill(tab = destinations.indexOfFirst { it.first == current }) {
         destinations.forEach { (panel, label, icons) ->
             val selected = current == panel
-            val tint = actionColor(if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
+            val tint = actionColor(if (selected) colors.primary else colors.onSurfaceVariant)
             Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(CircleShape)
                 .selectable(selected, role = Role.Tab) { if (!selected) client.showPanel(panel) }
                 .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -75,7 +76,7 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures, 
                         Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                             .offset(x = 12.dp, y = (-3).dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
                             .background(Color(0xFF168CDE), CircleShape)
-                            .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainerHigh, CircleShape)
+                            .border(1.dp, if (selected) bottomHighlight() else colors.surfaceContainerHigh, CircleShape)
                             .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                             Text(if (unread > 99) "99+" else unread.toString(),
                                 color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
@@ -98,7 +99,7 @@ private fun BottomPill(tab: Int = -1, content: @Composable RowScope.() -> Unit) 
             .then(if (tabs) Modifier.fillMaxWidth(.74f).wrapContentWidth().widthIn(max = 288.dp)
                 else Modifier.fillMaxWidth(.90f)), contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().padding(vertical = if (tabs) 2.dp else 6.dp)
-                .background(colors.surfaceContainerHigh, CircleShape))
+                .background(if (tabs) colors.surfaceContainerHigh else bottomHighlight(), CircleShape))
             Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = if (tabs) 4.dp else 0.dp)
                 .then(if (tabs) Modifier.selectableGroup().tabHighlight(tab) else Modifier), content = content)
         }
@@ -106,9 +107,14 @@ private fun BottomPill(tab: Int = -1, content: @Composable RowScope.() -> Unit) 
 }
 
 @Composable
+private fun bottomHighlight(): Color = MaterialTheme.colorScheme.run {
+    primary.copy(alpha = .10f).compositeOver(surfaceContainerHigh)
+}
+
+@Composable
 private fun Modifier.tabHighlight(tab: Int): Modifier {
     val position = animateFloatAsState(tab.toFloat(), tween(if (LocalContext.current.motionEnabled()) 210 else 0), label = "tab")
-    val color = MaterialTheme.colorScheme.secondaryContainer
+    val color = bottomHighlight()
     return drawBehind {
         val width = size.width / destinations.size
         val x = position.value * width
@@ -118,15 +124,12 @@ private fun Modifier.tabHighlight(tab: Int): Modifier {
 }
 
 @Composable
-private fun RowScope.BottomAction(label: String, highlighted: Boolean, interaction: Modifier,
+private fun RowScope.BottomAction(label: String, interaction: Modifier,
     icon: @Composable (Color) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val tint = actionColor(if (highlighted) colors.onSecondaryContainer else colors.onSurfaceVariant)
+    val tint = actionColor(MaterialTheme.colorScheme.primary)
     // Keep the full touch target while matching the single-line composer silhouette.
     Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).then(interaction),
         contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().padding(vertical = 8.dp).background(
-            actionColor(if (highlighted) colors.secondaryContainer else Color.Transparent), CircleShape))
         Row(Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically) {
@@ -186,7 +189,7 @@ internal fun ChannelMute(client: Client, id: Long) {
     val chat = state.selected?.takeIf { it.id == id && it.kind == ChatKind.CHANNEL && !it.canSend } ?: return
     val muted = chat.isMuted(state.mutedScopes)
     BottomPill {
-        BottomAction(if (muted) "取消静音" else "静音", muted, Modifier.clickable(role = Role.Button) {
+        BottomAction(if (muted) "取消静音" else "静音", Modifier.clickable(role = Role.Button) {
             client.muteChat(chat, !muted)
         }) { tint ->
             Icon(painterResource(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications),
