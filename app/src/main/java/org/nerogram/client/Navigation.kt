@@ -54,17 +54,21 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
     BottomPill(tabs = true) {
         destinations.forEach { (panel, label, icons) ->
             val selected = current == panel
-            BottomAction(label, selected, Modifier.selectable(selected, role = Role.Tab) {
-                if (!selected) client.showPanel(panel)
-            }) { tint ->
+            val tint = actionColor(if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
+            Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(CircleShape)
+                .background(actionColor(if (selected) colors.secondaryContainer else Color.Transparent))
+                .selectable(selected, role = Role.Tab) { if (!selected) client.showPanel(panel) }
+                .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                 val icon = if (selected) icons.second else icons.first
                 if (panel == Panel.PROFILE) {
                     Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
                         Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
                 } else if (panel == Panel.CHATS && state.notificationCount > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
-                        Box(Modifier.padding(start = 2.dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
+                    Box(Modifier.size(22.dp)) {
+                        Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint)
+                        Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                            .offset(x = 12.dp, y = (-3).dp).heightIn(min = 18.dp).widthIn(min = 18.dp)
                             .background(Color(0xFF168CDE), CircleShape)
                             .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainerHigh, CircleShape)
                             .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
@@ -73,6 +77,8 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
                         }
                     }
                 } else Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
+                Text(LocalContext.current.ui(label), color = tint, style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -83,10 +89,11 @@ private fun BottomPill(tabs: Boolean = false, content: @Composable RowScope.() -
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.wrapContentWidth(Alignment.CenterHorizontally).padding(horizontal = 8.dp)
-            .fillMaxWidth(.90f), contentAlignment = Alignment.Center) {
-            Box(Modifier.matchParentSize().padding(vertical = 6.dp)
-                .background(colors.surfaceContainerHigh, MaterialTheme.shapes.extraLarge))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+            .then(if (tabs) Modifier.fillMaxWidth(.74f).wrapContentWidth().widthIn(max = 288.dp)
+                else Modifier.fillMaxWidth(.90f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().padding(vertical = if (tabs) 2.dp else 6.dp)
+                .background(colors.surfaceContainerHigh, CircleShape))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = if (tabs) 4.dp else 0.dp)
                 .then(if (tabs) Modifier.selectableGroup() else Modifier), content = content)
         }
     }
