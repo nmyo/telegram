@@ -66,7 +66,14 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
 internal val Message.alignAsSent: Boolean get() = outgoing && forwardFrom.isBlank()
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
-    outgoing == other.outgoing
+    outgoing == other.outgoing && forwardFrom.isBlank() && other.forwardFrom.isBlank()
+
+internal fun Message.senderHeading(chat: Chat): String = when {
+    chat.kind == ChatKind.CHANNEL && forwardFrom.isNotBlank() -> chat.title
+    outgoing -> ""
+    else -> sender
+}
+
 data class SponsoredMessage(val id: Long, val title: String, val text: String, val sponsorUrl: String = "", val sponsorName: String = "", val buttonText: String = "", val isRecommended: Boolean = false, val canBeReported: Boolean = false, val additionalInfo: String = "",
     val body: Message? = null, val avatar: Int = 0, val accent: Int = -1, val videoWithSound: Boolean = false)
 data class SponsoredChat(val uniqueId: Long, val chatId: Long, val chat: Chat?, val sponsorInfo: String = "", val additionalInfo: String = "")

@@ -40,17 +40,20 @@ internal fun parseRelease(json: JSONObject): Release {
     return Release(tag.removePrefix("nerogram-v"), url)
 }
 
-private suspend fun latestRelease(http: OkHttpClient) = withContext(Dispatchers.IO) {
+internal suspend fun latestRelease(http: OkHttpClient) = withContext(Dispatchers.IO) {
     val request = Request.Builder().url("https://api.github.com/repos/nmyo/telegram/releases/latest")
         .header("Accept", "application/vnd.github+json").header("User-Agent", "NeroGram/${BuildConfig.VERSION_NAME}").build()
-    http.newCall(request).execute().use { response ->
-        when (response.code) {
-            200 -> return@withContext parseRelease(JSONObject(response.body!!.string()))
-            403, 429 -> Unit
-            else -> throw java.io.IOException("HTTP ${response.code}")
+    try {
+        http.newCall(request).execute().use { response ->
+            if (response.code == 200) return@withContext parseRelease(JSONObject(response.body!!.string()))
+            if (response.code !in listOf(403, 404, 429) && response.code !in 500..599)
+                error("HTTP "+response.code)
         }
+    } catch (e: java.io.IOException) {
+        if (e is javax.net.ssl.SSLException) throw e
+        ensureActive()
     }
-    // The API rate limit is shared by all clients behind the same NAT.
+    // The API can return a transient 404 or time out even when the release page works.
     val fallback = http.newBuilder().followRedirects(false).build()
     fallback.newCall(Request.Builder().url("$RELEASES/latest").build()).execute().use { response ->
         check(response.code in 301..303)

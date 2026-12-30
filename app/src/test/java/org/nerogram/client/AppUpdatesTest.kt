@@ -51,6 +51,33 @@ class AppUpdatesTest {
         }
     }
 
+    private fun checkFallback(code: Int, location: String = "https://github.com/nmyo/telegram/releases/tag/$tag"): Release {
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .message("fixture").body(okhttp3.ResponseBody.create(null, ""))
+            when (request.url.host) {
+                "api.github.com" -> if (code == 0) throw java.net.SocketTimeoutException() else response.code(code).build()
+                "github.com" -> response.code(302).header("Location", location).build()
+                else -> error("Unexpected update host")
+            }
+        }.build()
+        return kotlinx.coroutines.runBlocking { latestRelease(http) }
+    }
+
+    @Test fun transientApi404UsesOfficialReleasePage() {
+        assertEquals(url, checkFallback(404).download)
+    }
+
+    @Test fun apiTimeoutUsesOfficialReleasePage() {
+        assertEquals(url, checkFallback(0).download)
+    }
+
+    @Test fun releaseFallbackRejectsUnexpectedRedirects() {
+        assertEquals(url, checkFallback(429).download)
+        assertThrows(IllegalArgumentException::class.java) { checkFallback(429, "https://example.org/$tag") }
+    }
+
     @Test fun readsOnlyTheOfficialProjectVersion() {
         assertEquals("1.8.73", parseTdVersion("cmake_minimum_required(VERSION 3.10)\nproject(TDLib VERSION 1.8.73 LANGUAGES CXX C)"))
         assertTrue(runCatching { parseTdVersion("project(Other VERSION 1.8.73 LANGUAGES C)") }.isFailure)

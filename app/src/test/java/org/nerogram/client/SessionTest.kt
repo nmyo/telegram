@@ -938,7 +938,11 @@ class SessionTest {
         reply(wire.last(), msg(6))
         assertTrue(accepted)
         assertEquals("forwardMessages", wire.last().type)
-        reply(wire.last(), td("messages", "messages" to JSONArray().put(msg(7)).put(JSONObject.NULL)))
+        val forwards = wire.takeLast(2)
+        assertEquals(listOf("[4]", "[5]"), forwards.map { it.getJSONArray("message_ids").toString() })
+        reply(forwards.last(), td("messages", "messages" to JSONArray().put(JSONObject.NULL)))
+        assertTrue(client.screen.sending)
+        reply(forwards.first(), td("messages", "messages" to JSONArray().put(msg(7))))
         assertEquals(listOf(5L), client.screen.forwarding!!.items.map { it.id })
         assertFalse(client.screen.sending)
     }
@@ -965,11 +969,12 @@ class SessionTest {
         send(2, 3)
         assertEquals(start + 2, wire.size)
         wire.takeLast(2).forEach { reply(it, td("messageProperties", "can_be_forwarded" to true)) }
-        val sent = wire.takeLast(2)
-        assertEquals(listOf(2L, 3L), sent.map { it.getLong("chat_id") })
-        assertTrue(sent.all { it.type == "forwardMessages" && it.getJSONArray("message_ids").toString() == "[4,5]" })
-        reply(sent.first(), td("messages", "messages" to JSONArray().put(msg(4)).put(JSONObject.NULL)))
-        reply(sent.last(), td("messages", "messages" to JSONArray().put(msg(4)).put(msg(5))))
+        val sent = wire.takeLast(4)
+        assertEquals(listOf(2L, 2L, 3L, 3L), sent.map { it.getLong("chat_id") })
+        assertTrue(sent.all { it.type == "forwardMessages" })
+        assertEquals(listOf("[4]", "[5]", "[4]", "[5]"), sent.map { it.getJSONArray("message_ids").toString() })
+        reply(sent.first(), td("messages", "messages" to JSONArray().put(JSONObject.NULL)))
+        sent.drop(1).forEach { reply(it, td("messages", "messages" to JSONArray().put(msg(5)))) }
         assertEquals("转发失败", client.screen.error)
     }
 
@@ -984,12 +989,12 @@ class SessionTest {
         assertTrue(wire.none { it.type == "forwardMessages" })
         forward()
         wire.takeLast(2).reversed().forEach { reply(it, grant(true)) }
-        assertEquals("[3,4]", wire.last().getJSONArray("message_ids").toString())
+        assertEquals(listOf("[3]", "[4]"), wire.takeLast(2).map { it.getJSONArray("message_ids").toString() })
         forward()
         val requests = wire.takeLast(2)
         client.back()
         requests.forEach { reply(it, grant(true)) }
-        assertEquals(1, wire.count { it.type == "forwardMessages" })
+        assertEquals(2, wire.count { it.type == "forwardMessages" })
     }
 
     @Test fun pollRejectsClosedDuplicateAndInvalidChoices() {

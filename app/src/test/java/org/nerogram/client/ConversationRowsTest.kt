@@ -9,6 +9,14 @@ class ConversationRowsTest {
     private val channel = Screen(selected = Chat(8, "news", "", 2, 0, ChatKind.CHANNEL),
         messages = listOf(first) + album, sponsoredMessages = listOf(SponsoredMessage(99, "ad", "example")))
 
+    @Test fun forwardedMediaStaySeparateAndShowTheChannelAboveTheOrigin() {
+        val forwarded = album.map { it.copy(outgoing = true, forwardFrom = "source") }
+        assertEquals(listOf(2L, 3L), forwarded.conversationRows().map { it.single().id })
+        assertEquals("news", forwarded.first().senderHeading(channel.selected!!))
+        assertEquals("", forwarded.first().senderHeading(channel.selected!!.copy(kind = ChatKind.PRIVATE)))
+        assertEquals("", forwarded.first().copy(forwardFrom = "").senderHeading(channel.selected!!))
+    }
+
     @Test fun remainingTimeUsesPreviewPositionAndDoesNotGoNegative() {
         assertEquals("--:--", remainingClock(0, 1000))
         assertEquals("-1:00:01", remainingClock(3602000, 1000))

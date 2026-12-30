@@ -182,9 +182,10 @@ private fun BubbleScope.flash(active: Boolean): Modifier {
 private fun BubbleScope.Header(m: Message, joined: Boolean, album: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val pad = if (album) Modifier.padding(horizontal = 8.dp, vertical = 3.dp) else Modifier
-    if (!joined && !m.outgoing && m.sender.isNotBlank()) {
+    val heading = m.senderHeading(chat)
+    if (!joined && heading.isNotBlank()) {
         val mention = m.senderUsername.isNotBlank() && kind == ChatKind.GROUP
-        Text(m.sender, if (mention) pad.clickable { onMention(m) } else pad,
+        Text(heading, if (mention) pad.clickable { onMention(m) } else pad,
             color = colors.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, fontSize = 13.sp)
     }
     if (m.forwardFrom.isNotBlank()) {
