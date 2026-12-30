@@ -37,7 +37,7 @@ private val categories = listOf(
 )
 
 @Composable
-private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo?, language: String,
+private fun SettingsHome(client: Client, state: Screen, pictures: Pictures, account: AccountInfo?, language: String,
     open: (String) -> Unit, photo: () -> Unit) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -84,7 +84,7 @@ private fun SettingsHome(state: Screen, pictures: Pictures, account: AccountInfo
                 }
             }
         }
-        item { CheckUpdates() }
+        item { CheckUpdates(client, state.account) }
         item {
             Text(ctx.ui("NeroGram 是使用 Telegram API 的非官方客户端，未经 Telegram 官方背书。"),
                 Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -146,7 +146,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
         Box(Modifier.padding(padding).fillMaxSize()) {
             holder.SaveableStateProvider(section) {
                 when (section) {
-                    "设置" -> SettingsHome(state, pictures, accounts.find { it.slot == state.account },
+                    "设置" -> SettingsHome(client, state, pictures, accounts.find { it.slot == state.account },
                         if (english) "English" else "简体中文", open, photo)
                     "聊天设置" -> chat()
                     "数据与存储" -> storage()

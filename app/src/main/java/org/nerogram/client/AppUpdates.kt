@@ -16,8 +16,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.drinkless.tdlib.JsonClient
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.ResponseBody
 
 private const val RELEASES = "https://github.com/nmyo/telegram/releases"
 internal data class Release(val version: String, val download: String) {
@@ -39,32 +40,26 @@ internal fun parseRelease(json: JSONObject): Release {
     return Release(tag.removePrefix("nerogram-v"), url)
 }
 
-private suspend fun latestRelease() = withContext(Dispatchers.IO) {
-    val connection = URL("https://api.github.com/repos/nmyo/telegram/releases/latest").openConnection() as HttpURLConnection
-    try {
-        connection.connectTimeout = 8000
-        connection.readTimeout = 10000
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
-        connection.setRequestProperty("User-Agent", "NeroGram/${BuildConfig.VERSION_NAME}")
-        if (connection.responseCode in listOf(403, 429)) return@withContext latestFromRedirect()
-        if (connection.responseCode != 200) throw java.io.IOException("HTTP ${connection.responseCode}")
-        connection.inputStream.bufferedReader().use { parseRelease(JSONObject(it.readText())) }
-    } finally { connection.disconnect() }
-}
-
-// The public API rate limit is shared by all clients behind the same NAT.
-private fun latestFromRedirect(): Release {
-    val connection = URL("$RELEASES/latest").openConnection() as HttpURLConnection
-    try {
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 8000
-        connection.readTimeout = 10000
-        check(connection.responseCode in 301..303)
-        val location = connection.getHeaderField("Location") ?: error("Missing release URL")
+private suspend fun latestRelease(http: OkHttpClient) = withContext(Dispatchers.IO) {
+    val request = Request.Builder().url("https://api.github.com/repos/nmyo/telegram/releases/latest")
+        .header("Accept", "application/vnd.github+json").header("User-Agent", "NeroGram/${BuildConfig.VERSION_NAME}").build()
+    http.newCall(request).execute().use { response ->
+        when (response.code) {
+            200 -> return@withContext parseRelease(JSONObject(response.body!!.string()))
+            403, 429 -> Unit
+            else -> throw java.io.IOException("HTTP ${response.code}")
+        }
+    }
+    // The API rate limit is shared by all clients behind the same NAT.
+    val fallback = http.newBuilder().followRedirects(false).build()
+    fallback.newCall(Request.Builder().url("$RELEASES/latest").build()).execute().use { response ->
+        check(response.code in 301..303)
+        val location = requireNotNull(response.header("Location"))
+        require(location.startsWith("$RELEASES/tag/"))
         val tag = location.removePrefix("$RELEASES/tag/")
         require(tag.matches(Regex("nerogram-v[0-9]{1,9}([.][0-9]{1,9}){2}")))
-        return Release(tag.removePrefix("nerogram-v"), "$RELEASES/download/$tag/$tag.apk")
-    } finally { connection.disconnect() }
+        Release(tag.removePrefix("nerogram-v"), "$RELEASES/download/$tag/$tag.apk")
+    }
 }
 
 internal fun expectedDigest(line: String, name: String): String {
@@ -73,33 +68,30 @@ internal fun expectedDigest(line: String, name: String): String {
     return parts[0].lowercase()
 }
 
-private fun <T> fetch(url: String, read: (HttpURLConnection) -> T): T {
-    val connection = URL(url).openConnection() as HttpURLConnection
-    try {
-        connection.connectTimeout = 10000
-        connection.readTimeout = 30000
-        connection.setRequestProperty("Accept-Encoding", "identity")
-        check(connection.responseCode == 200 && connection.url.protocol == "https")
-        return read(connection)
-    } finally { connection.disconnect() }
+private fun <T> OkHttpClient.fetch(url: String, read: (ResponseBody) -> T): T {
+    val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
+    return newCall(request).execute().use { response ->
+        check(response.code == 200 && response.request.url.isHttps)
+        read(requireNotNull(response.body))
+    }
 }
 
 private val downloadLock = Mutex()
-private suspend fun downloadApk(cache: File, release: Release, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+private suspend fun downloadApk(http: OkHttpClient, cache: File, release: Release, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
     downloadLock.withLock {
         val name = release.download.substringAfterLast('/')
-        val expected = fetch(release.download + ".sha256") { connection ->
-            connection.inputStream.bufferedReader().use { expectedDigest(it.readLine(), name) }
+        val expected = http.fetch(release.download + ".sha256") { connection ->
+            connection.byteStream().bufferedReader().use { expectedDigest(it.readLine(), name) }
         }
         val dir = cache.resolve("updates").apply { mkdirs() }
         val target = dir.resolve(name)
         val partial = dir.resolve("download.part")
         val digest = MessageDigest.getInstance("SHA-256")
-        fetch(release.download) { connection ->
-            val size = connection.contentLengthLong
+        http.fetch(release.download) { connection ->
+            val size = connection.contentLength()
             require(size in 1..256L * 1024 * 1024)
             partial.outputStream().use { out ->
-                connection.inputStream.use { input ->
+                connection.byteStream().use { input ->
                     val buffer = ByteArray(65536)
                     var total = 0L
                     while (true) {
@@ -126,20 +118,15 @@ internal fun parseTdVersion(cmake: String): String = requireNotNull(
     Regex("""(?m)^project\(TDLib\s+VERSION\s+(\d+\.\d+\.\d+)\s""").find(cmake)
 ).groupValues[1]
 
-private suspend fun upstreamTdVersion() = withContext(Dispatchers.IO) {
-    val connection = URL("https://raw.githubusercontent.com/tdlib/td/master/CMakeLists.txt").openConnection() as HttpURLConnection
+private suspend fun upstreamTdVersion(http: OkHttpClient) = withContext(Dispatchers.IO) {
     try {
-        connection.connectTimeout = 8000
-        connection.readTimeout = 10000
-        check(connection.responseCode == 200)
-        connection.inputStream.bufferedReader().use { parseTdVersion(it.readText()) }
+        http.fetch("https://raw.githubusercontent.com/tdlib/td/master/CMakeLists.txt") { parseTdVersion(it.string()) }
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { null }
-    finally { connection.disconnect() }
 }
 
 @Composable
-internal fun CheckUpdates() {
+internal fun CheckUpdates(client: Client, account: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -162,14 +149,23 @@ internal fun CheckUpdates() {
     OutlinedButton({
         busy = true
         scope.launch {
-            val latestCore = async { upstreamTdVersion() }
-            try { result = latestRelease() }
+            problem = ""
+            upstream = null
+            try {
+                val http = updateTransport(client, account)
+                val latestCore = async { upstreamTdVersion(http) }
+                result = latestRelease(http)
+                upstream = latestCore.await()
+            } catch (_: TelegramOnlyProxy) {
+                problem = "MTProxy 不支持 GitHub，请切换至 Xray 或 SOCKS5 后重试。"
+                failed = true
+            }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (BuildConfig.DEBUG) android.util.Log.w("NeroUpdates", e.javaClass.simpleName + " " + e.message?.takeIf { it.startsWith("HTTP ") }.orEmpty())
                 failed = true
             }
-            finally { upstream = latestCore.await(); busy = false }
+            finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) {
         Text(ctx.ui(if (busy) "正在检查更新…" else "检查更新") + " · v$current · TDLib $core")
@@ -202,7 +198,13 @@ internal fun CheckUpdates() {
                     if (file == null) {
                         progress = 0
                         download = scope.launch {
-                            try { apk = downloadApk(ctx.cacheDir, update) { progress = it } }
+                            try {
+                                val http = updateTransport(client, account).newBuilder()
+                                    .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+                                apk = downloadApk(http, ctx.cacheDir, update) { progress = it }
+                            } catch (_: TelegramOnlyProxy) {
+                                problem = "MTProxy 不支持 GitHub，请切换至 Xray 或 SOCKS5 后重试。"
+                            }
                             catch (e: CancellationException) { throw e }
                             catch (_: Exception) { problem = "下载或校验失败，请重试" }
                             finally { if (isActive) download = null }

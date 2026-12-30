@@ -77,7 +77,8 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                             ?: context.applicationInfo.loadLabel(context.packageManager).toString()
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (state.connection != Connection.READY && state.connection != Connection.WAITING) LoadingWheel()
-                            AnimatedContent(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(it) }
+                            val label = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            if (motionEnabled) AnimatedContent(title, label) { Text(it) } else Text(title, label)
                         }
                     }, actions = {
                         if (state.proxyEnabled) IconButton(proxy) {

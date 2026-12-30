@@ -15,8 +15,8 @@ internal fun ReplyPanel(message: Message, close: () -> Unit, send: (String) -> U
     val context = LocalContext.current
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     var text by remember(message.id) { mutableStateOf("") }
-    FloatingPanel(close) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 10.dp)) {
+    Surface(Modifier.fillMaxWidth().pageEntrance(message.id, popup = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(context.ui("回复") + " · " + message.text.ifBlank { message.sender }, Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)

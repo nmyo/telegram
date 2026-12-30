@@ -154,6 +154,7 @@ internal fun Context.ui(text: String): String {
         "设置" -> "Settings"
         "检查更新" -> "Check for updates"
         "正在检查更新…" -> "Checking for updates…"
+        "MTProxy 不支持 GitHub，请切换至 Xray 或 SOCKS5 后重试。" -> "MTProxy cannot reach GitHub. Switch to Xray or SOCKS5 and try again."
         "检查更新失败" -> "Update check failed"
         "发现新版本" -> "Update available"
         "没有可用更新" -> "No updates available"

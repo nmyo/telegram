@@ -51,7 +51,7 @@ internal fun ForwardSheet(client: Client, state: Screen, pictures: Pictures, sou
         if (id != source) chosen = if (id in chosen) chosen - id else chosen + id
     }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize().pageEntrance(source)) {
             Column(Modifier.safeDrawingPadding().imePadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(close) { Icon(painterResource(R.drawable.ic_player_back), ctx.ui("返回")) }
@@ -100,7 +100,7 @@ internal fun ForwardPanel(client: Client, pictures: Pictures, state: Screen, dra
         panel = 0
         client.changeForward(draft, next, recipient)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(MaterialTheme.shapes.large)
+    Row(Modifier.fillMaxWidth().pageEntrance(target, popup = true).padding(horizontal = 10.dp).clip(MaterialTheme.shapes.large)
         .background(colors.surfaceContainerHigh).clickable(enabled = !state.sending) { edit = draft; panel = 2 },
         verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_forward_selection), null, Modifier.padding(12.dp), tint = colors.primary)
@@ -119,10 +119,10 @@ internal fun ForwardPanel(client: Client, pictures: Pictures, state: Screen, dra
                 }
             })
         2 -> Dialog({ panel = 0 }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Column(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().pageEntrance(Unit, popup = true).safeDrawingPadding().padding(12.dp).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = MaterialTheme.shapes.large) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth().panelSize().padding(12.dp)) {
                         Text(ctx.ui("转发 %d 条消息").format(edit.items.size), style = MaterialTheme.typography.titleMedium)
                         Text(ctx.ui(if (edit.copy) "已隐藏发送者" else "接收者将看到转发来源"), style = MaterialTheme.typography.bodySmall)
                         draft.items.forEach { message ->

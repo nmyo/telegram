@@ -110,9 +110,12 @@ internal fun MessageBubble(
     val width = LocalConfiguration.current.screenWidthDp - 60
     Row(Modifier.fillMaxWidth().background(actionColor(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent)),
         verticalAlignment = Alignment.Bottom) {
-    if (choosing) {
+    val duration = if (context.motionEnabled()) 145 else 0
+    androidx.compose.animation.AnimatedVisibility(visible = choosing,
+        enter = androidx.compose.animation.expandHorizontally(tween(duration), Alignment.Start),
+        exit = androidx.compose.animation.shrinkHorizontally(tween(duration), Alignment.Start)) {
         val label = context.ui(if (ids.size > 1) "选择相册" else "选择消息")
-        Box(Modifier.width(36.dp).height(46.dp).pageEntrance(Unit, popup = true).clickable(role = Role.Checkbox) { toggle(ids) }
+        Box(Modifier.width(36.dp).height(46.dp).clickable(enabled = choosing, role = Role.Checkbox) { toggle(ids) }
             .semantics { contentDescription = label; selected = checked }, contentAlignment = Alignment.Center) { SelectionMark(checked) }
     }
     Box(Modifier.weight(1f)) {
@@ -163,7 +166,11 @@ internal fun MessageBubble(
 private fun BubbleScope.flash(active: Boolean): Modifier {
     if (!active || highlight == 0L) return Modifier
     val alpha = remember(highlight) { Animatable(1f) }
-    LaunchedEffect(alpha) { alpha.animateTo(0f, tween(1500, delayMillis = 450)) }
+    val motion = LocalContext.current.motionEnabled()
+    LaunchedEffect(alpha, motion) {
+        if (motion) alpha.animateTo(0f, tween(1500, delayMillis = 450))
+        else { kotlinx.coroutines.delay(450); alpha.snapTo(0f) }
+    }
     val color = if (MaterialTheme.colorScheme.surface.luminance() < .5f) Color(0x66ffd54f) else Color(0x552f95d0)
     return Modifier.drawWithContent {
         drawContent()

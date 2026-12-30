@@ -1,6 +1,13 @@
 package org.nerogram.client
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
@@ -48,23 +55,21 @@ private val destinations = listOf(
 )
 
 @Composable
-internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) {
-    val state by client.state.collectAsStateWithLifecycle()
+internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures, account: Int, avatar: Int, unread: Int) {
     val colors = MaterialTheme.colorScheme
-    BottomPill(tabs = true) {
+    BottomPill(tab = destinations.indexOfFirst { it.first == current }) {
         destinations.forEach { (panel, label, icons) ->
             val selected = current == panel
             val tint = actionColor(if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
             Column(Modifier.weight(1f).heightIn(min = 54.dp).clip(CircleShape)
-                .background(actionColor(if (selected) colors.secondaryContainer else Color.Transparent))
                 .selectable(selected, role = Role.Tab) { if (!selected) client.showPanel(panel) }
                 .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                 val icon = if (selected) icons.second else icons.first
                 if (panel == Panel.PROFILE) {
-                    Picture(pictures, state.account, state.ownAvatar?.small ?: 0, 128,
+                    Picture(pictures, account, avatar, 128,
                         Modifier.size(22.dp).clip(CircleShape)) { Icon(painterResource(icon), null, tint = tint) }
-                } else if (panel == Panel.CHATS && state.notificationCount > 0) {
+                } else if (panel == Panel.CHATS && unread > 0) {
                     Box(Modifier.size(22.dp)) {
                         Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint)
                         Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
@@ -72,7 +77,7 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
                             .background(Color(0xFF168CDE), CircleShape)
                             .border(1.dp, if (selected) colors.secondaryContainer else colors.surfaceContainerHigh, CircleShape)
                             .padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                            Text(if (state.notificationCount > 99) "99+" else state.notificationCount.toString(),
+                            Text(if (unread > 99) "99+" else unread.toString(),
                                 color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
                         }
                     }
@@ -85,7 +90,8 @@ internal fun MainNavigation(current: Panel, client: Client, pictures: Pictures) 
 }
 
 @Composable
-private fun BottomPill(tabs: Boolean = false, content: @Composable RowScope.() -> Unit) {
+private fun BottomPill(tab: Int = -1, content: @Composable RowScope.() -> Unit) {
+    val tabs = tab >= 0
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.wrapContentWidth(Alignment.CenterHorizontally).padding(horizontal = 8.dp)
@@ -94,8 +100,20 @@ private fun BottomPill(tabs: Boolean = false, content: @Composable RowScope.() -
             Box(Modifier.matchParentSize().padding(vertical = if (tabs) 2.dp else 6.dp)
                 .background(colors.surfaceContainerHigh, CircleShape))
             Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = if (tabs) 4.dp else 0.dp)
-                .then(if (tabs) Modifier.selectableGroup() else Modifier), content = content)
+                .then(if (tabs) Modifier.selectableGroup().tabHighlight(tab) else Modifier), content = content)
         }
+    }
+}
+
+@Composable
+private fun Modifier.tabHighlight(tab: Int): Modifier {
+    val position = animateFloatAsState(tab.toFloat(), tween(if (LocalContext.current.motionEnabled()) 210 else 0), label = "tab")
+    val color = MaterialTheme.colorScheme.secondaryContainer
+    return drawBehind {
+        val width = size.width / destinations.size
+        val x = position.value * width
+        drawRoundRect(color, Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - width - x else x, 0f),
+            Size(width, size.height), CornerRadius(size.height / 2))
     }
 }
 

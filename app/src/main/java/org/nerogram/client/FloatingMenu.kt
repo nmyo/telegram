@@ -73,7 +73,7 @@ internal fun ActionButtons(menu: ButtonMenu, close: () -> Unit) {
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         menu.icons.getOrNull(index)?.let { Icon(painterResource(it), null, Modifier.size(23.dp), tint) }
                         Text(menu.items[index], Modifier.weight(1f), color = tint, style = MaterialTheme.typography.bodyLarge)
-                        if (active) Text("✓", color = tint)
+                        if (active) SelectionMark(true)
                         if (index == menu.submenu) Icon(painterResource(R.drawable.ic_settings_next), null)
                     }
                     if (index == menu.submenu) HorizontalDivider(thickness = 6.dp, color = colors.onSurface.copy(alpha = .06f))

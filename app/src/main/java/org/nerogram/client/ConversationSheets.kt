@@ -284,13 +284,13 @@ private fun MessageResults(
 private fun PinThumbnail(pictures: Pictures, media: Attachment?, compact: Boolean) {
     val kind = media?.kind
     val colors = MaterialTheme.colorScheme
-    val symbol = when (kind) {
-        MediaKind.PHOTO -> "▧"
-        MediaKind.VIDEO -> "▶"
-        MediaKind.AUDIO, MediaKind.VOICE -> ""
-        MediaKind.DOCUMENT -> "▤"
-        MediaKind.STICKER -> "◈"
-        null -> ""
+    val glyph = when (kind) {
+        MediaKind.PHOTO -> R.drawable.ic_menu_gallery
+        MediaKind.VIDEO, MediaKind.VOICE -> R.drawable.ic_media_play
+        MediaKind.AUDIO -> R.drawable.ic_audio
+        MediaKind.DOCUMENT -> R.drawable.ic_menu_agenda
+        MediaKind.STICKER -> R.drawable.ic_chat_smile
+        null -> R.drawable.ic_chat_pin
     }
     Box(Modifier.size(if (compact) 32.dp else 58.dp).clip(RoundedCornerShape(if (compact) 8.dp else 14.dp))
         .background(colors.primaryContainer), contentAlignment = Alignment.Center) {
@@ -298,10 +298,7 @@ private fun PinThumbnail(pictures: Pictures, media: Attachment?, compact: Boolea
             Icon(painterResource(R.drawable.ic_chat_pin), null, Modifier.size(18.dp), tint = colors.onPrimaryContainer)
         } else {
             val icon = Modifier.padding(bottom = if (compact) 0.dp else 12.dp)
-            if (kind == MediaKind.AUDIO || kind == MediaKind.VOICE) {
-                Icon(painterResource(if (kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_media_play),
-                    null, icon.size(if (compact) 22.dp else 28.dp), tint = colors.onPrimaryContainer)
-            } else Text(symbol, icon, color = colors.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = if (compact) 15.sp else 22.sp)
+            Icon(painterResource(glyph), null, icon.size(if (compact) 22.dp else 28.dp), tint = colors.onPrimaryContainer)
             if (!media.spoiler && media.previewId > 0) {
                 val edge = if (compact) 80 else 160
                 key(pictures, media.previewId, edge) {

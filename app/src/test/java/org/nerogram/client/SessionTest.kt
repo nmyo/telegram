@@ -187,6 +187,14 @@ class SessionTest {
         assertEquals(listOf(hidden, links.last()), Message(1, "", false, 0, links = links).webLinks())
     }
 
+    @Test fun returningFromNestedPagesReversesMotion() {
+        val order = listOf(routeOrder(Panel.CHATS, null, null), routeOrder(Panel.SETTINGS, null, null),
+            routeOrder(Panel.PROFILE, null, null), routeOrder(Panel.SETTINGS, null, "账号"),
+            routeOrder(Panel.SETTINGS, null, "账号/设备"), routeOrder(Panel.SEARCH, null, null),
+            routeOrder(Panel.CHATS, 42L, null))
+        assertTrue(order.zipWithNext().all { (a, b) -> a < b })
+    }
+
     @Test fun preferSupportedRatesUpTo120() {
         assertEquals(120f, motionRate(listOf(60f, 90f, 120f, 144f)))
         assertEquals(90f, motionRate(listOf(60f, 90f, 144f)))

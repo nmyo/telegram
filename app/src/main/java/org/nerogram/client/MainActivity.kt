@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                         if (result == SnackbarResult.ActionPerformed && client.state.value.error == error) client.dismissError()
                     }
                     Box(Modifier.fillMaxSize()) {
-                        if (current != null && state != null) key(current) { MainPage(current, state) }
+                        if (current != null && state != null) key(current.account, current.auth) { MainPage(current, state) }
                         SnackbarHost(notices, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 56.dp))
                     }
                 }
@@ -175,24 +175,30 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MainPage(current: Page, state: Screen) {
         BackHandler(current.canGoBack || returnAccount() != null) { goBack() }
+        val order = routeOrder(current.panel, current.chat, settingsPath)
+        val previous = remember { mutableIntStateOf(order) }
+        val direction = remember(current, settingsPath) { if (order < previous.intValue) -1 else 1 }
+        SideEffect { previous.intValue = order }
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath)) {
-                when {
-                    current.auth != Auth.READY -> Login(current.auth, current.account)
-                    current.chat != null -> Conversation(current.chat, state)
-                    current.panel == Panel.PROFILE -> OwnProfile(client, pictures,
-                        accountPrefs.accounts().find { it.slot == state.account }?.phone.orEmpty(),
-                        ::editProfile, { editUsername(state) }, {
-                            memory.fromProfile = true
-                            memory.settingsTitle = "账号"
-                            client.showPanel(Panel.SETTINGS)
-                        }) { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }
-                    current.panel == Panel.SETTINGS -> Settings(current.account, state)
-                    else -> Chats(state, current.panel == Panel.SEARCH)
+            key(current) {
+                Box(Modifier.weight(1f).fillMaxWidth().pageEntrance(settingsPath, direction = direction)) {
+                    when {
+                        current.auth != Auth.READY -> Login(current.auth, current.account)
+                        current.chat != null -> Conversation(current.chat, state)
+                        current.panel == Panel.PROFILE -> OwnProfile(client, pictures,
+                            accountPrefs.accounts().find { it.slot == state.account }?.phone.orEmpty(),
+                            ::editProfile, { editUsername(state) }, {
+                                memory.fromProfile = true
+                                memory.settingsTitle = "账号"
+                                client.showPanel(Panel.SETTINGS)
+                            }) { if (pick == null) chooseFile(0L, MediaKind.PHOTO) }
+                        current.panel == Panel.SETTINGS -> Settings(current.account, state)
+                        else -> Chats(state, current.panel == Panel.SEARCH)
+                    }
                 }
             }
             if (current.auth == Auth.READY && current.chat == null && current.panel != Panel.SEARCH && settingsPath == null)
-                MainNavigation(current.panel, client, pictures)
+                MainNavigation(current.panel, client, pictures, state.account, state.ownAvatar?.small ?: 0, state.notificationCount)
         }
         buttonMenu?.let { menu -> ActionButtons(menu) { buttonMenu = null } }
         profile?.let { content ->
@@ -735,6 +741,10 @@ class MainActivity : ComponentActivity() {
         val choosing = ids.isNotEmpty()
         LaunchedEffect(ids) { if (ids.size != selection.size) selection = ids.toSet() }
         val cancel = { buttonMenu = null; selection = emptySet<Long>() }
+        LaunchedEffect(responding?.id, state.messages) {
+            responding?.let { target -> responding = state.messages.find { it.id == target.id } }
+        }
+        BackHandler(responding != null) { responding = null }
         BackHandler(choosing, cancel)
         fun toggle(batch: List<Long>) {
             buttonMenu = null
@@ -756,11 +766,13 @@ class MainActivity : ComponentActivity() {
         }
         fun more(message: Message) = actions.messageMenu(id, message, ::beginReply)
         Column(Modifier.fillMaxSize()) {
-            if (choosing) SelectionBar(ids.size, cancel, forward, { actions.selected(id, ids, false, cancel) },
-                single?.let { m -> { more(m) } })
-            else ConversationBar(client, id, pictures, ::goBack, { file, title -> if (file > 0) portrait = file to title },
-                { groupProfile(it, jump) }, { actions.chatMenu(id, jump) }) {
-                confirm(ui("结束秘密聊天？"), ui("双方将无法在此会话继续发送消息。"), ui("结束")) { client.closeSecret(id) }
+            Box(Modifier.fillMaxWidth().panelSize()) {
+                if (choosing) SelectionBar(ids.size, cancel, forward, { actions.selected(id, ids, false, cancel) },
+                    single?.let { m -> { more(m) } })
+                else ConversationBar(client, id, pictures, ::goBack, { file, title -> if (file > 0) portrait = file to title },
+                    { groupProfile(it, jump) }, { actions.chatMenu(id, jump) }) {
+                    confirm(ui("结束秘密聊天？"), ui("双方将无法在此会话继续发送消息。"), ui("结束")) { client.closeSecret(id) }
+                }
             }
             MiniAudio(client, (application as NeroApp).transfers.player, state.account)
             PinnedBanner(client, pictures, id, visible, jump) { select ->
@@ -775,59 +787,61 @@ class MainActivity : ComponentActivity() {
                         { actions.sendCommand(id, state.account, state.conversationId, it) })
                 }
             }
-            if (choosing) SelectionFooter(if (reply != null && canSend(id)) ({ beginReply(reply) }) else null, forward)
-            else if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
-            else if (responding != null) {
-                val target = responding!!
-                ReplyPanel(target, { responding = null }) { text ->
-                    if (canSubmitMessage(id, false) && client.state.value.messages.any { it.id == target.id }) {
-                        client.reply(id, target.id, text)
-                        responding = null
-                    } else Toast.makeText(this@MainActivity, ui("暂时无法提交，请稍后重试"), Toast.LENGTH_SHORT).show()
-                }
-            } else if (attachments) {
-                AttachmentPanel({ kind, directory ->
-                    if (canSend(id) && pick == null) chooseFile(id, kind, directory)
-                }, { kind, uris ->
-                    if (canSend(id) && pick == null) {
-                        val target = Pick(id, kind, -1)
-                        pick = target
-                        handleSelection(target, uris)
+            Column(Modifier.fillMaxWidth().panelSize()) {
+                if (choosing) SelectionFooter(if (reply != null && canSend(id)) ({ beginReply(reply) }) else null, forward)
+                else if (chat.kind == ChatKind.CHANNEL && !chat.canSend) ChannelMute(client, id)
+                else if (responding != null) {
+                    val target = responding!!
+                    ReplyPanel(target, { responding = null }) { text ->
+                        if (canSubmitMessage(id, false) && client.state.value.messages.any { it.id == target.id }) {
+                            client.reply(id, target.id, text)
+                            responding = null
+                        } else Toast.makeText(this@MainActivity, ui("暂时无法提交，请稍后重试"), Toast.LENGTH_SHORT).show()
                     }
-                }, { attachments = false })
-            } else key(state.account, id) {
-                var expanded by remember { mutableStateOf(false) }
-                val focus = androidx.compose.ui.platform.LocalFocusManager.current
-                val keyboard = LocalSoftwareKeyboardController.current
-                state.forwarding?.let { pending ->
-                    ForwardPanel(client, pictures, state, pending, id)
-                }
-                MessageComposer(state, draft, copying != null, expanded, {
-                    if (!expanded) {
-                        focus.clearFocus()
-                        keyboard?.hide()
-                    }
-                    expanded = !expanded
-                }, {
-                    expanded = false
-                    attachments = true
-                }, ::chooseCommand, ::botMenu, ::submitMessage)
-                if (expanded) EmojiSheet({ expanded = false }) {
-                    EmojiPanel(state, draft, pictures, client, { gif ->
-                        val current = client.state.value
-                        if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
-                            canSend(id) && pick == null && gif in current.savedGifs) {
-                            expanded = false
-                            client.sendGif(id, gif)
+                } else if (attachments) {
+                    AttachmentPanel({ kind, directory ->
+                        if (canSend(id) && pick == null) chooseFile(id, kind, directory)
+                    }, { kind, uris ->
+                        if (canSend(id) && pick == null) {
+                            val target = Pick(id, kind, -1)
+                            pick = target
+                            handleSelection(target, uris)
                         }
+                    }, { attachments = false })
+                } else key(state.account, id) {
+                    var expanded by remember { mutableStateOf(false) }
+                    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    state.forwarding?.let { pending ->
+                        ForwardPanel(client, pictures, state, pending, id)
+                    }
+                    MessageComposer(state, draft, copying != null, expanded, {
+                        if (!expanded) {
+                            focus.clearFocus()
+                            keyboard?.hide()
+                        }
+                        expanded = !expanded
                     }, {
-                        canSend(id) && pick == null
-                    }) { sticker ->
-                        val current = client.state.value
-                        if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
-                            canSend(id) && pick == null && sticker in current.stickers) {
-                            expanded = false
-                            client.sendSticker(id, sticker)
+                        expanded = false
+                        attachments = true
+                    }, ::chooseCommand, ::botMenu, ::submitMessage)
+                    if (expanded) EmojiSheet({ expanded = false }) {
+                        EmojiPanel(state, draft, pictures, client, { gif ->
+                            val current = client.state.value
+                            if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
+                                canSend(id) && pick == null && gif in current.savedGifs) {
+                                expanded = false
+                                client.sendGif(id, gif)
+                            }
+                        }, {
+                            canSend(id) && pick == null
+                        }) { sticker ->
+                            val current = client.state.value
+                            if (current.account == state.account && current.selected?.kind != ChatKind.SECRET &&
+                                canSend(id) && pick == null && sticker in current.stickers) {
+                                expanded = false
+                                client.sendSticker(id, sticker)
+                            }
                         }
                     }
                 }

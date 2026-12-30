@@ -11,6 +11,46 @@ class AppUpdatesTest {
     private fun release(link: String) = JSONObject().put("tag_name", tag).put("assets",
         JSONArray().put(JSONObject().put("browser_download_url", link)))
 
+    private fun proxies(proxy: JSONObject, enabled: Boolean = true) = td("addedProxies", "proxies" to
+        JSONArray().put(td("addedProxy", "proxy" to proxy, "is_enabled" to enabled)))
+
+    @Test fun invalidAndTelegramOnlyRoutesNeverFallBackToDirect() {
+        val mt = td("proxy", "type" to td("proxyTypeMtproto"))
+        assertThrows(TelegramOnlyProxy::class.java) { updateTransport(proxies(mt)) }
+        assertThrows(IllegalArgumentException::class.java) { updateTransport(td("error")) }
+        assertNull(updateTransport(proxies(mt, false)).proxy)
+    }
+
+    @Test fun updateHttpsAuthenticatesAndSendsHostnameThroughLoopback() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { listener ->
+            listener.soTimeout = 3000
+            val http = updateTransport(proxies(socks5("127.0.0.1", listener.localPort.toString(), "a", "b")!!))
+            val request = okhttp3.Request.Builder().url("https://updates.invalid/latest").build()
+            val check = java.util.concurrent.CompletableFuture.runAsync {
+                http.newCall(request).execute().close()
+            }
+            try { listener.accept() } catch (e: java.net.SocketTimeoutException) { check.get(); throw e }.use { socket ->
+                socket.soTimeout = 3000
+                val input = java.io.DataInputStream(socket.getInputStream())
+                fun read(n: Int) = ByteArray(n).also { input.readFully(it) }
+                val out = socket.getOutputStream()
+                assertArrayEquals(byteArrayOf(5, 1, 2), read(3))
+                out.write(byteArrayOf(5, 2))
+                assertArrayEquals(byteArrayOf(1, 1, 97, 1, 98), read(5))
+                out.write(byteArrayOf(1, 0))
+                assertArrayEquals(byteArrayOf(5, 1, 0, 3), read(4))
+                assertEquals("updates.invalid", String(read(input.readUnsignedByte())))
+                assertEquals(443, input.readUnsignedShort())
+                out.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+                assertEquals(22, input.readUnsignedByte()) // TLS handshake, not a cleartext GET
+            }
+            val failure = assertThrows(java.util.concurrent.ExecutionException::class.java) {
+                check.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            assertTrue(failure.cause is java.io.IOException)
+        }
+    }
+
     @Test fun readsOnlyTheOfficialProjectVersion() {
         assertEquals("1.8.73", parseTdVersion("cmake_minimum_required(VERSION 3.10)\nproject(TDLib VERSION 1.8.73 LANGUAGES CXX C)"))
         assertTrue(runCatching { parseTdVersion("project(Other VERSION 1.8.73 LANGUAGES C)") }.isFailure)

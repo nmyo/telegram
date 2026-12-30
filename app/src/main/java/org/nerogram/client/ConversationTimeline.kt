@@ -21,6 +21,7 @@ internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, 
     val state by client.state.collectAsStateWithLifecycle()
     val chat = state.selected?.takeIf { it.id == id } ?: return
     val ctx = LocalContext.current
+    val animateRows = ctx.motionEnabled() && chat.kind != ChatKind.SECRET
     val focused = LocalWindowInfo.current.isWindowFocused
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -112,7 +113,14 @@ internal fun ConversationTimeline(client: Client, pictures: Pictures, id: Long, 
                             TextButton({ client.jumpToMessage(id, first.pinTargetId) }) { Text(pinText(state, first, ctx)) }
                         }
                         ad != null -> sponsor(ad)
-                        else -> bubble(group, state.timestamps, highlighted.takeIf { h -> group.any { it.id == h } } ?: 0L)
+                        else -> {
+                            // Never keep a fading copy of protected or expiring content.
+                            val motion = if (animateRows && group.all { it.shareable && !it.selfDestruct })
+                                Modifier.animateItem(fadeOutSpec = null) else Modifier
+                            Box(motion) {
+                                bubble(group, state.timestamps, highlighted.takeIf { h -> group.any { it.id == h } } ?: 0L)
+                            }
+                        }
                     }
                 }
             }
