@@ -80,15 +80,15 @@ private fun <T> OkHttpClient.fetch(url: String, read: (ResponseBody) -> T): T {
 }
 
 private val downloadLock = Mutex()
-private suspend fun downloadApk(http: OkHttpClient, cache: File, release: Release, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+private suspend fun downloadApk(http: OkHttpClient, ctx: android.content.Context, release: Release, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
     downloadLock.withLock {
         val name = release.download.substringAfterLast('/')
         val expected = http.fetch(release.download + ".sha256") { connection ->
             connection.byteStream().bufferedReader().use { expectedDigest(it.readLine(), name) }
         }
-        val dir = cache.resolve("updates").apply { mkdirs() }
+        val dir = ctx.cacheDir.resolve("updates").apply { mkdirs() }
         val target = dir.resolve(name)
-        val partial = dir.resolve("download.part")
+        val partial = dir.resolve("download.part.apk")
         val digest = MessageDigest.getInstance("SHA-256")
         http.fetch(release.download) { connection ->
             val size = connection.contentLength()
@@ -112,6 +112,9 @@ private suspend fun downloadApk(http: OkHttpClient, cache: File, release: Releas
             }
         }
         check(digest.digest().joinToString("") { "%02x".format(it) } == expected)
+        ensureActive()
+        ctx.verifyUpdate(partial, release.version)
+        ensureActive()
         check(partial.renameTo(target))
         target
     }
@@ -129,7 +132,10 @@ private suspend fun upstreamTdVersion(http: OkHttpClient) = withContext(Dispatch
 }
 
 @Composable
-internal fun CheckUpdates(client: Client, account: Int) {
+internal fun CheckUpdates(client: Client, account: Int) = key(account) { UpdatePanel(client, account) }
+
+@Composable
+private fun UpdatePanel(client: Client, account: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -149,13 +155,25 @@ internal fun CheckUpdates(client: Client, account: Int) {
     }
     var upstream by remember { mutableStateOf<String?>(null) }
     val current = BuildConfig.VERSION_NAME
+    var route by remember { mutableStateOf("") }
+    suspend fun transport(): OkHttpClient {
+        route = ""
+        return updateTransport(client, account) { proxy ->
+            route = when (proxy?.getJSONObject("type")?.type) {
+                null -> ctx.ui("系统网络（未启用内置代理）")
+                "proxyTypeMtproto" -> "MTProxy"
+                "proxyTypeSocks5" -> if ((ctx.applicationContext as NeroApp).xray.ownsBridge(account, proxy)) "Xray" else "SOCKS5"
+                else -> ctx.ui("其他代理（不支持）")
+            }
+        }
+    }
     OutlinedButton({
         busy = true
         scope.launch {
             problem = ""
             upstream = null
             try {
-                val http = updateTransport(client, account)
+                val http = transport()
                 val latestCore = async { upstreamTdVersion(http) }
                 result = latestRelease(http)
                 upstream = latestCore.await()
@@ -193,7 +211,9 @@ internal fun CheckUpdates(client: Client, account: Int) {
             } + "\n\nTDLib · " + ctx.ui("当前版本") + "：$core\n" +
                 (revision?.let { "Git: $it\n" } ?: "") +
                 ctx.ui("官方最新版本") + "：" + (upstream ?: ctx.ui("获取失败")) +
-                "\n" + ctx.ui("核心随应用一起更新")) },
+                "\n" + ctx.ui("核心随应用一起更新") +
+                (if (route.isEmpty()) "" else "\n" + ctx.ui("更新线路") + "：$route") +
+                (if (apk == null) "" else "\n" + ctx.ui("已核对摘要、包名、版本和签名"))) },
             confirmButton = {
                 if (update != null && download == null) TextButton({
                     problem = ""
@@ -202,9 +222,9 @@ internal fun CheckUpdates(client: Client, account: Int) {
                         progress = 0
                         download = scope.launch {
                             try {
-                                val http = updateTransport(client, account).newBuilder()
+                                val http = transport().newBuilder()
                                     .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
-                                apk = downloadApk(http, ctx.cacheDir, update) { progress = it }
+                                apk = downloadApk(http, ctx, update) { progress = it }
                             } catch (_: TelegramOnlyProxy) {
                                 problem = "MTProxy 不支持 GitHub，请切换至 Xray 或 SOCKS5 后重试。"
                             }

@@ -15,20 +15,21 @@ import javax.net.SocketFactory
 
 internal class TelegramOnlyProxy : IOException()
 
-internal suspend fun updateTransport(client: Client, account: Int): OkHttpClient {
+internal suspend fun updateTransport(client: Client, account: Int, route: (JSONObject?) -> Unit): OkHttpClient {
     val reply = CompletableDeferred<JSONObject>()
     client.proxy(account, td("getProxies")) { reply.complete(it) }
-    return updateTransport(withTimeoutOrNull(8000) { reply.await() } ?: throw IOException())
+    return updateTransport(withTimeoutOrNull(8000) { reply.await() } ?: throw IOException(), route)
 }
 
-internal fun updateTransport(reply: JSONObject): OkHttpClient {
+internal fun updateTransport(reply: JSONObject, route: (JSONObject?) -> Unit = {}): OkHttpClient {
     require(reply.type == "addedProxies")
     val entries = reply.getJSONArray("proxies")
     val enabled = (0 until entries.length()).map { entries.getJSONObject(it) }.filter { it.getBoolean("is_enabled") }
     val builder = OkHttpClient.Builder().followSslRedirects(false).connectTimeout(8, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-    if (enabled.isEmpty()) return builder.build()
+    if (enabled.isEmpty()) return builder.build().also { route(null) }
     val proxy = enabled.single().getJSONObject("proxy")
+    route(proxy)
     val type = proxy.getJSONObject("type")
     if (type.type == "proxyTypeMtproto") throw TelegramOnlyProxy()
     require(type.type == "proxyTypeSocks5")

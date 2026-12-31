@@ -429,8 +429,6 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             Auth.UNSUPPORTED -> "当前版本暂不支持该验证步骤或新账号注册"
             else -> ""
         }
-        resolving.values.forEach { waiters -> waiters.forEach { it.complete(null) } }
-        resolving.clear()
         clearDownloads()
         pending.clear()
         loginRequest = null
@@ -1872,6 +1870,9 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
     var downloadActivity: (Boolean) -> Unit = {}
     private var transfers = 0
     private fun clearDownloads() {
+        val waiting = resolving.values.toList()
+        resolving.clear()
+        waiting.forEach { group -> group.forEach { it.complete(null) } }
         if (transfers > 0) downloadActivity(false)
         transfers = 0
     }

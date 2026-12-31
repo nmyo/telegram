@@ -18,6 +18,14 @@ internal class Transfers(private val app: NeroApp) {
     var service: TransferService? = null
     val types get() = (if (downloading && !timedOut) DOWNLOAD else 0) or (if (playing) PLAY else 0)
 
+    fun endSession() {
+        MediaProvider.clear()
+        main.post {
+            downloading = false
+            if (player.key != null || player.engine != null) player.close()
+            reconcile()
+        }
+    }
     fun downloads(active: Boolean) {
         main.post {
             downloading = active

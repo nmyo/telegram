@@ -152,9 +152,8 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                         session.flushChats()
                         session.trimCache()
                     }
-                    transfers.downloads(false)
+                    transfers.endSession()
                     xray.switch(0, session.loggingOut)
-                    MediaProvider.clear()
                     clearActions()
                     val next = session.nextAccount ?: if (session.loggingOut) prefs.accounts().firstOrNull()?.slot else null
                     if (next != null) {
@@ -170,7 +169,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                 screens.value = Screen(auth = Auth.CLOSED, error = "连接已停止，请重新启动应用")
             } finally {
                 xray.switch(0)
-                transfers.downloads(false)
+                transfers.endSession()
             }
         }
     }

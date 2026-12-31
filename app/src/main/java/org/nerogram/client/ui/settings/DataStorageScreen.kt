@@ -50,6 +50,7 @@ internal fun DataStorageScreen(
     val context = LocalContext.current
     val ui = { text: String -> context.ui(text) }
     val colors = MaterialTheme.colorScheme
+    var confirmClear by remember { mutableStateOf(false) }
     var showLimitDialog by remember { mutableStateOf(false) }
     var pendingLimitIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -94,7 +95,7 @@ internal fun DataStorageScreen(
                     icon = R.drawable.ic_menu_delete,
                     title = ui("清理媒体缓存"),
                     destructive = true,
-                    onClick = onClearCache
+                    onClick = { confirmClear = true }
                 )
             }
         }
@@ -128,6 +129,13 @@ internal fun DataStorageScreen(
     }
 
     }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text(ui("清理媒体缓存")) },
+        text = { Text(ui("将清理当前账号的媒体缓存和应用图片缓存，不删除聊天记录。其他账号的媒体仍计入总量。")) },
+        confirmButton = { TextButton({ confirmClear = false; onClearCache() }) { Text(ui("确认")) } },
+        dismissButton = { TextButton({ confirmClear = false }) { Text(ui("取消")) } }
+    )
     pendingLimitIndex?.let { index ->
         AlertDialog(
             onDismissRequest = { pendingLimitIndex = null },

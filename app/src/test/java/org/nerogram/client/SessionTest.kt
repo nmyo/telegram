@@ -1375,6 +1375,26 @@ class SessionTest {
         assertEquals("networkTypeNone", Link(null, "None", 2).query().getJSONObject("type").type)
     }
 
+    @Test fun switchingAccountsImmediatelyReleasesAllFileWaiters() {
+        auth("Ready")
+        val waiters = List(2) { kotlinx.coroutines.CompletableDeferred<String?>() }
+        waiters.forEach { client.resolve(1, 77, 24, it) }
+        val download = wire.last()
+        client.switchAccount(2)
+        assertTrue(waiters.all { it.isCompleted })
+        reply(download, td("file", "local" to td("localFile", "path" to "old", "is_downloading_completed" to true)))
+        kotlinx.coroutines.runBlocking { waiters.forEach { assertNull(it.await()) } }
+    }
+
+    @Test fun loggingOutReleasesDownloadsBeforeClosed() {
+        auth("Ready")
+        val result = kotlinx.coroutines.CompletableDeferred<String?>()
+        client.resolve(1, 77, 24, result)
+        auth("LoggingOut")
+        assertTrue(result.isCompleted)
+        kotlinx.coroutines.runBlocking { assertNull(result.await()) }
+    }
+
     @Test fun concurrentDownloadsHoldServiceUntilLastReplyOrSwitch() {
         auth("Ready")
         val events = mutableListOf<Boolean>()

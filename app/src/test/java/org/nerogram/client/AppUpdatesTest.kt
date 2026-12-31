@@ -6,6 +6,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppUpdatesTest {
+    @Test fun updateRequiresSamePackageNewerCodeExactVersionAndTrustedSigner() {
+        val current = UpdateIdentity("app", "1", 1, setOf("old"))
+        val next = current.copy(version = "2", code = 2)
+        assertTrue(current.accepts(next, "2"))
+        val rotated = next.copy(signers = setOf("new"), history = listOf("old", "new"))
+        assertTrue(current.accepts(rotated, "2"))
+        for (bad in listOf(next.copy(name = "other"), next.copy(version = "3"), next.copy(code = 1),
+            next.copy(code = 0), next.copy(signers = emptySet()), rotated.copy(history = emptyList()),
+            rotated.copy(history = listOf("new", "old")), rotated.copy(signers = setOf("old", "new")))) {
+            assertFalse(current.accepts(bad, "2"))
+        }
+        assertFalse(rotated.accepts(next.copy(code = 3), "2"))
+    }
+
+    @Test fun voicePrefetchRequiresBothSwitches() {
+        val voice = Attachment(5, MediaKind.VOICE, "")
+        assertTrue(AutoMedia(0).accepts(voice))
+        assertFalse(AutoMedia(2, enabled = false).accepts(voice))
+        assertFalse(AutoMedia(2, voice = false).accepts(voice))
+    }
+
+    @Test fun reportedRouteUsesEnabledEntryOnly() {
+        val socks = socks5("127.0.0.1", "23456", "", "")!!
+        val routes = mutableListOf<JSONObject?>()
+        updateTransport(proxies(socks, false)) { routes.add(it) }
+        updateTransport(proxies(socks)) { routes.add(it) }
+        assertEquals(listOf(null, socks), routes)
+    }
+
     private val tag = "nerogram-v2.0.45"
     private val url = "https://github.com/nmyo/telegram/releases/download/$tag/$tag.apk"
     private fun release(link: String) = JSONObject().put("tag_name", tag).put("assets",

@@ -22,14 +22,14 @@ private val levels = listOf("低", "中", "高")
 
 internal data class AutoMedia(val level: Int, val enabled: Boolean = true, val photos: Boolean = true,
                               val videos: Boolean = level > 0, val files: Boolean = level > 0,
-                              val stories: Boolean = level > 0) {
+                              val stories: Boolean = level > 0, val voice: Boolean = true) {
     val videoLimit get() = if (!videos) 0L else (if (level == 2) 15 else 10) * MB
     val fileLimit get() = if (!files) 0L else (if (level == 2) 3 else 1) * MB
     fun accepts(a: Attachment): Boolean {
         if (a.fileId <= 0 || a.downloading || a.path.isNotBlank() || a.spoiler) return false
-        if (a.kind == MediaKind.VOICE) return true
         if (!enabled) return false
         return when (a.kind) {
+            MediaKind.VOICE -> voice
             MediaKind.PHOTO -> photos && a.bytes <= 10 * MB
             MediaKind.VIDEO -> a.bytes in 1..videoLimit
             MediaKind.AUDIO, MediaKind.DOCUMENT -> a.bytes in 1..fileLimit
@@ -44,7 +44,8 @@ internal data class AutoMedia(val level: Int, val enabled: Boolean = true, val p
             "use_less_data_for_calls" to false))
     fun save(prefs: SharedPreferences, key: String) {
         prefs.edit().putInt(key, level).putBoolean("$key-enabled", enabled).putBoolean("$key-photos", photos)
-            .putBoolean("$key-videos", videos).putBoolean("$key-files", files).putBoolean("$key-stories", stories).apply()
+            .putBoolean("$key-videos", videos).putBoolean("$key-files", files).putBoolean("$key-stories", stories)
+            .putBoolean("$key-voice", voice).apply()
     }
 }
 
@@ -53,7 +54,7 @@ private fun SharedPreferences.policy(account: Int, route: String): AutoMedia {
     val level = getInt(key, when (route) { "WiFi" -> 2; "Mobile" -> 1; else -> 0 }).coerceIn(0, 2)
     return AutoMedia(level, getBoolean("$key-enabled", getBoolean("thumbs-$route", true)),
         getBoolean("$key-photos", true), getBoolean("$key-videos", level > 0),
-        getBoolean("$key-files", level > 0), getBoolean("$key-stories", level > 0))
+        getBoolean("$key-files", level > 0), getBoolean("$key-stories", level > 0), getBoolean("$key-voice", true))
 }
 
 internal fun Context.autoMedia(account: Int): AutoMedia {
@@ -97,10 +98,10 @@ internal fun DownloadOptions(client: Client) {
                                 Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
                                     SettingsSlider(policy.level.toFloat(), { value ->
                                         val level = value.roundToInt()
-                                        if (level != policy.level) update(AutoMedia(level))
+                                        if (level != policy.level) update(AutoMedia(level, voice = policy.voice))
                                     }, steps = 1, valueRange = 0f..2f)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        levels.forEachIndexed { i, name -> Text(ctx.ui(name), Modifier.clickable { update(AutoMedia(i)) },
+                                        levels.forEachIndexed { i, name -> Text(ctx.ui(name), Modifier.clickable { update(AutoMedia(i, voice = policy.voice)) },
                                             color = if (policy.level == i) colors.primary else colors.onSurfaceVariant) }
                                     }
                                 }
@@ -118,11 +119,10 @@ internal fun DownloadOptions(client: Client) {
                                 option("图片", policy.photos, 0) { update(policy.copy(photos = !policy.photos)) }
                                 option("视频", policy.videos, policy.videoLimit) { update(policy.copy(videos = !policy.videos)) }
                                 option("文件", policy.files, policy.fileLimit) { update(policy.copy(files = !policy.files)) }
+                                option("语音消息", policy.voice, 0) { update(policy.copy(voice = !policy.voice)) }
                                 option("动态", policy.stories, 0) { update(policy.copy(stories = !policy.stories)) }
                             }
                         }
-                        Text(ctx.ui("语音消息占用流量很少，始终自动下载。"), Modifier.padding(horizontal = 12.dp),
-                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
