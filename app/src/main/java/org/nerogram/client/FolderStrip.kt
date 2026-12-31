@@ -56,7 +56,7 @@ private class FolderDrag(val from: Int, val width: Int, val origin: Int, val gra
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled: Boolean,
-                         onSelect: (Int) -> Unit, onMove: (Int, Int) -> Unit) {
+                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val scroll = rememberScrollState()
@@ -113,8 +113,8 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
 
     Box(Modifier.fillMaxWidth().height(48.dp).background(colors.surface)
         .onSizeChanged { viewport = it.width }
-        .pointerInput(folders, starts, viewport) {
-            if (!ready) return@pointerInput
+        .pointerInput(folders, starts, viewport, onMove != null) {
+            if (onMove == null || !ready) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val x = down.position.x + scroll.value
@@ -140,7 +140,7 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
                         active.viewportLeft = pointer.position.x - active.grab
                         active.place(scroll.value, starts, contentWidth)
                         if (!pointer.pressed) {
-                            if (active.target != from) move(from, active.target)
+                            if (active.target != from) move?.invoke(from, active.target)
                             break
                         }
                     }

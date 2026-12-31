@@ -39,6 +39,9 @@ import kotlinx.coroutines.*
 
 internal typealias Popup = @Composable (dismiss: () -> Unit) -> Unit
 
+internal fun Context.orderedFolders(state: Screen) = state.folders.inLocalOrder(
+    getSharedPreferences("display", Context.MODE_PRIVATE).getString("folderOrder-${state.account}", null))
+
 class MainActivity : ComponentActivity() {
 
 
@@ -417,7 +420,7 @@ class MainActivity : ComponentActivity() {
             storage = { DataStorageRoute(dataStorageViewModel, client, settings) { dialog = proxySettings(client, account) } })
     }
 
-    private fun Screen.orderedFolders() = folders.inLocalOrder(accountPrefs.getString("folderOrder-$account", null))
+    private fun Screen.orderedFolders() = this@MainActivity.orderedFolders(this)
 
     private fun saveFolders(account: Int, panel: Panel, original: List<ChatFolder>, moved: List<ChatFolder>) {
         val now = client.state.value

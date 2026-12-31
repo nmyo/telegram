@@ -443,20 +443,24 @@ private fun BubbleScope.AttachmentInfo(m: Message, a: Attachment, modifier: Modi
         val playback = (activity.application as NeroApp).transfers.player
         val key = PlaybackKey(account, id, m.id, a.fileId)
         val current = playback.key == key
-        Row(modifier.combinedClickable(onLongClick = { select(m) }, onClick = { open(m) }),
-            verticalAlignment = Alignment.CenterVertically) {
-            AudioButton(current && playback.playing) { open(m) }
-            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(title, color = style.color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val player = playback.engine
-                Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (current && player != null) key(key) { Timeline(player, true, compact = true) {} }
-                    else Text(detail, color = colors.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val playing = current && playback.playing
+        val player = playback.engine.takeIf { current }
+        Column(modifier.combinedClickable(onLongClick = { select(m) }, onClick = { open(m) })) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AudioButton(playing) { open(m) }
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text(title, color = style.color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (player == null) Text(detail, color = colors.onSurfaceVariant, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (status.isNotBlank()) Text(status, Modifier.align(Alignment.End), color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall)
                 }
-                if (status.isNotBlank()) Text(status, Modifier.align(Alignment.End), color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall)
+                if (playing && selection.isEmpty()) IconButton({ menu(m) }) {
+                    Icon(painterResource(R.drawable.ic_chat_menu), activity.ui("更多"))
+                }
             }
-            if (selection.isEmpty()) IconButton({ menu(m) }) { Icon(painterResource(R.drawable.ic_chat_menu), activity.ui("更多")) }
+            if (player != null) key(key) { Timeline(player, true, compact = true) {} }
         }
         return
     }
