@@ -3,6 +3,9 @@ package org.nerogram.client
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,31 +27,17 @@ internal fun ForwardSheet(client: Client, state: Screen, pictures: Pictures, sou
                           close: () -> Unit, multiple: Boolean = true, send: (Set<Long>) -> Unit) {
     val ctx = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var folder by remember { mutableIntStateOf(0) }
+    val folders = remember(state.account, state.folders) {
+        ctx.orderedFolders(state).ifEmpty { listOf(ChatFolder(0, "全部")) }
+    }
+    val pager = rememberPagerState(initialPage = folders.indexOfFirst { it.id == 0 }.coerceAtLeast(0)) { folders.size }
+    val scope = rememberCoroutineScope()
+    val motion = ctx.motionEnabled()
+    val lists = remember(state.account, folders) { folders.associate { it.id to LazyListState() } }
     var chosen by remember { mutableStateOf(emptySet<Long>()) }
     val term = query.trim()
-    var results by remember(folder, term) { mutableStateOf<List<Chat>?>(null) }
-    LaunchedEffect(folder, term) {
-        if (term.isNotEmpty()) delay(240)
-        results = suspendCancellableCoroutine<List<Chat>> { task ->
-            client.forwardChats(folder, term) { task.resume(it) }
-        }
-    }
-    val saved = ctx.ui("我的收藏")
-    val chats = remember(results, saved, term, folder) {
-        val rows = (results ?: if (folder == state.folder) state.chats else emptyList()).filter {
-            it.acceptsForward && (results != null || it.title.contains(term, true))
-        }.toMutableList()
-        val me = state.selfId
-        if (me > 0 && (folder == 0 || rows.any { it.id == me }) &&
-            (saved.contains(term, true) || rows.any { it.id == me })) {
-            rows.removeAll { it.id == me }
-            rows.add(0, Chat(me, saved, ctx.ui("转发到此以保存"), 0, 0))
-        }
-        rows
-    }
     fun toggle(id: Long) {
-        if (id != source) chosen = if (id in chosen) chosen - id else chosen + id
+        if (multiple && id != source) chosen = if (id in chosen) chosen - id else chosen + id
     }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().pageEntrance(source)) {
@@ -60,24 +49,25 @@ internal fun ForwardSheet(client: Client, state: Screen, pictures: Pictures, sou
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     singleLine = true, shape = CircleShape, leadingIcon = { Icon(painterResource(R.drawable.ic_menu_search), null) },
                     placeholder = { Text(ctx.ui("搜索会话")) })
-                if (term.isEmpty()) LazyRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(state.folders.ifEmpty { listOf(ChatFolder(0, "全部")) }) { item ->
-                        FilterChip(folder == item.id, { folder = item.id }, { Text(if (item.id == 0) ctx.ui("全部") else item.title) })
-                    }
-                }
-                if (results == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (results != null && chats.isEmpty()) Text(ctx.ui("没有找到相关聊天"), Modifier.padding(20.dp))
-                key(folder, term) {
-                    LazyColumn(Modifier.weight(1f)) {
-                        items(chats, key = { it.id }) { chat ->
-                            if (chosen.isEmpty() || chat.id != source) Box {
-                                ChatListItem(chat, pictures, state.account, false, state.previews || chat.id == state.selfId,
-                                    chat.isMuted(state.mutedScopes), Modifier, { if (multiple) toggle(chat.id) }, saved = chat.id == state.selfId) {
-                                    if (chosen.isEmpty()) send(setOf(chat.id)) else toggle(chat.id)
+                if (term.isEmpty()) {
+                    if (folders.size > 1) FolderStrip(folders, folders[pager.currentPage.coerceIn(folders.indices)].id, motion,
+                        onSelect = { id ->
+                            val page = folders.indexOfFirst { it.id == id }
+                            scope.launch {
+                                when {
+                                    page == pager.settledPage && !pager.isScrollInProgress -> lists.getValue(id).scrollToItem(0)
+                                    motion -> pager.animateScrollToPage(page)
+                                    else -> pager.scrollToPage(page)
                                 }
-                                if (chosen.isNotEmpty() && chat.id != source) SelectionMark(chat.id in chosen, Modifier.align(Alignment.BottomStart).padding(start = 45.dp, bottom = 6.dp))
                             }
-                        }
+                        })
+                    HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { folders[it].id }) { page ->
+                        val folder = folders[page].id
+                        ForwardRecipients(client, state, pictures, folder, "", lists.getValue(folder), source, chosen, ::toggle, send)
+                    }
+                } else key(term) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        ForwardRecipients(client, state, pictures, 0, term, rememberLazyListState(), source, chosen, ::toggle, send)
                     }
                 }
                 if (chosen.isNotEmpty()) Button({ send(chosen) }, Modifier.fillMaxWidth().padding(12.dp)) {
@@ -85,6 +75,48 @@ internal fun ForwardSheet(client: Client, state: Screen, pictures: Pictures, sou
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ForwardRecipients(client: Client, state: Screen, pictures: Pictures, folder: Int, term: String,
+                              list: LazyListState, source: Long, chosen: Set<Long>, toggle: (Long) -> Unit,
+                              send: (Set<Long>) -> Unit) {
+    val ctx = LocalContext.current
+    var results by remember(folder, term) { mutableStateOf<List<Chat>?>(null) }
+    LaunchedEffect(folder, term) {
+        if (term.isNotEmpty()) delay(240)
+        results = suspendCancellableCoroutine<List<Chat>> { task ->
+            client.forwardChats(folder, term) { task.resume(it) }
+        }
+    }
+    val saved = ctx.ui("我的收藏")
+    val chats = remember(results, saved, term, folder, state.folder, state.chats, state.selfId) {
+        val rows = (results ?: if (folder == state.folder) state.chats else emptyList()).filter {
+            it.acceptsForward && (results != null || it.title.contains(term, true))
+        }.toMutableList()
+        val me = state.selfId
+        if (me > 0 && (folder == 0 || rows.any { it.id == me }) &&
+            (saved.contains(term, true) || rows.any { it.id == me })) {
+            rows.removeAll { it.id == me }
+            rows.add(0, Chat(me, saved, ctx.ui("转发到此以保存"), 0, 0))
+        }
+        rows
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (results != null && chats.isEmpty()) Text(ctx.ui("没有找到相关聊天"), Modifier.padding(20.dp))
+        if (chats.isNotEmpty()) LazyColumn(Modifier.fillMaxSize(), state = list) {
+            items(chats, key = { it.id }) { chat ->
+                if (chosen.isEmpty() || chat.id != source) Box {
+                    ChatListItem(chat, pictures, state.account, false, state.previews || chat.id == state.selfId,
+                        chat.isMuted(state.mutedScopes), Modifier, { toggle(chat.id) }, saved = chat.id == state.selfId) {
+                        if (chosen.isEmpty()) send(setOf(chat.id)) else toggle(chat.id)
+                    }
+                    if (chosen.isNotEmpty() && chat.id != source) SelectionMark(chat.id in chosen, Modifier.align(Alignment.BottomStart).padding(start = 45.dp, bottom = 6.dp))
+                }
+            }
+        }
+        if (results == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }
 
