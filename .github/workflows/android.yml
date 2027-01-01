@@ -37,8 +37,25 @@ jobs:
           git submodule update --init --depth 1 -- TMessagesProj/jni/td TMessagesProj/jni/third_party/boringssl
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ninja-build gperf
-          sdkmanager 'ndk;27.2.12479018'
-          ANDROID_SDK_ROOT="$ANDROID_HOME" bash native/build.sh '${{ matrix.abi }}'
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk_root"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            sdkmanager=$(command -v sdkmanager)
+          elif [[ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          else
+            cli_dir=$(mktemp -d "$RUNNER_TEMP/android-cli.XXXXXXXX")
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$cli_dir/tools.zip" \
+              https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $cli_dir/tools.zip" | sha256sum --check
+            unzip -q "$cli_dir/tools.zip" -d "$cli_dir"
+            sdkmanager="$cli_dir/cmdline-tools/bin/sdkmanager"
+          fi
+          # Ignore yes receiving SIGPIPE once sdkmanager finishes reading.
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses) >/dev/null
+          "$sdkmanager" --sdk_root="$sdk_root" 'ndk;27.2.12479018'
+          ANDROID_SDK_ROOT="$sdk_root" bash native/build.sh '${{ matrix.abi }}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: tdjni-${{ matrix.abi }}
