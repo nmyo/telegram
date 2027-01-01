@@ -2,6 +2,9 @@ package org.nerogram.client
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLDecoder
@@ -22,7 +25,7 @@ private fun fromLink(line: String): ProxyNode {
     if (link.startsWith("ss://") && '@' !in link) link = "ss://" + base64(link.drop(5).trimEnd('/'))
     if (link.startsWith("vmess://") && '@' !in link) {
         val v = JSONObject(base64(link.drop(8)))
-        val q = listOf("net" to "type", "tls" to "security", "sni" to "sni", "path" to "path", "host" to "host", "scy" to "scy")
+        val q = listOf("net" to "type", "tls" to "security", "sni" to "sni", "path" to "path", "host" to "host", "scy" to "scy", "aid" to "aid")
             .filter { v.optString(it.first).isNotBlank() }.joinToString("&") { (k, key) ->
                 key + "=" + java.net.URLEncoder.encode(v.getString(k), "UTF-8")
             }
@@ -50,7 +53,7 @@ private fun fromLink(line: String): ProxyNode {
         "vless", "vmess" -> {
             settings.put("id", auth.ifBlank { error("Missing ID") })
             if (scheme == "vless") settings.put("encryption", q["encryption"] ?: "none").put("flow", q["flow"] ?: "")
-            else settings.put("security", q["scy"] ?: "auto")
+            else settings.put("security", q["scy"] ?: "auto").put("alterId", q["aid"]?.toIntOrNull() ?: 0)
             scheme
         }
         "ss" -> {
@@ -92,7 +95,7 @@ private fun fromLink(line: String): ProxyNode {
         "grpc" -> stream.put("grpcSettings", obj("serviceName" to (q["serviceName"] ?: ""), "authority" to (q["authority"] ?: "")))
         "hysteria" -> stream.put("hysteriaSettings", obj("version" to 2, "auth" to auth))
     }
-    return ProxyNode(label, obj("protocol" to protocol, "settings" to settings, "streamSettings" to stream))
+    return ProxyNode(label, mihomoNode(obj("protocol" to protocol, "settings" to settings, "streamSettings" to stream)))
 }
 
 // Import only outbounds, never a subscription's listeners, API, logging or local file references.
@@ -100,7 +103,7 @@ private fun validateTree(value: Any, depth: Int = 0) {
     require(depth < 32)
     when (value) {
         is JSONObject -> for (key in value.keys()) {
-            require(!key.endsWith("file", true) && key.lowercase() !in setOf("echconfiglist", "sockopt", "reverse"))
+            require(!key.endsWith("file", true) && key.lowercase() !in setOf("echconfiglist", "sockopt", "reverse", "certificate", "private-key", "path-file", "download-settings"))
             validateTree(value.get(key), depth + 1)
         }
         is JSONArray -> for (i in 0 until value.length()) validateTree(value.get(i), depth + 1)
@@ -110,19 +113,33 @@ private fun validateTree(value: Any, depth: Int = 0) {
 internal fun parseNodes(source: String): List<ProxyNode> {
     val raw = source.trim().removePrefix("\uFEFF")
     require(raw.length in 1..1048576)
-    val text = if (raw.first() in "[{" || "://" in raw) raw else base64(raw).trim()
-    val nodes = if (text.startsWith("{") || text.startsWith("[")) {
-        val items = if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
+    val text = if (raw.first() in "[{" || ':' in raw) raw else base64(raw).trim()
+    val yaml = Regex("(?m)^\\s*proxies\\s*:").containsMatchIn(text)
+    val nodes = if (yaml || text.startsWith("{") || text.startsWith("[")) {
+        val items = when {
+            yaml -> {
+                val options = LoaderOptions().apply {
+                    maxAliasesForCollections = 0
+                    nestingDepthLimit = 30
+                    isAllowDuplicateKeys = false
+                }
+                val root = Yaml(SafeConstructor(options)).load<Map<String, Any>>(text)
+                JSONArray(root["proxies"] as List<*>)
+            }
+            text.startsWith("[") -> JSONArray(text)
+            else -> JSONArray().put(JSONObject(text))
+        }
         buildList {
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
-                val out = item.optJSONArray("outbounds") ?: JSONArray().put(item)
+                val out = item.optJSONArray("proxies") ?: item.optJSONArray("outbounds") ?: JSONArray().put(item)
                 for (j in 0 until out.length()) {
                     val o = out.getJSONObject(j)
                     validateTree(o)
-                    val protocol = o.getString("protocol")
-                    require(protocol.isNotBlank())
-                    add(ProxyNode(o.optString("tag").ifBlank { "$protocol ${size + 1}" }.take(80), o))
+                    val node = runCatching { mihomoNode(o) }.getOrNull() ?: continue
+                    val label = o.optString("name").ifBlank { o.optString("tag") }.ifBlank { node.getString("type") + " " + (size + 1) }
+                    add(ProxyNode(label.take(80), node))
+                    require(size <= 1000)
                 }
             }
         }
@@ -138,7 +155,7 @@ internal fun subscription(url: String): List<ProxyNode> {
     try {
         connection.connectTimeout = 10000
         connection.readTimeout = 15000
-        connection.setRequestProperty("User-Agent", "v2rayNG/Nerogram")
+        connection.setRequestProperty("User-Agent", "mihomo/Nerogram")
         check(connection.responseCode == 200 && connection.url.protocol == "https")
         return connection.inputStream.bufferedReader().use { reader ->
             val text = StringBuilder()

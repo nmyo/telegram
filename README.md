@@ -2,7 +2,7 @@
 
 一个 Android 客户端，一个应用模块，唯一通信、授权和数据库内核为 TDLib。Kotlin 界面使用 Material 3，消息、联系人和设置共用底部导航与日夜主题。联系人按状态排序，群聊中点有公开用户名的发送者可在草稿末尾插入 @ 提及。保留猫咪图标和蓝色气泡配色。本应用使用 Telegram API，是未经 Telegram 官方背书的非官方客户端。
 
-Android 8.0+，ARM64，包名 `org.personal.telegram.web`。尚未验证覆盖安装和登录迁移，TDLib 需要重新登录。调试包不能覆盖签名不同的正式安装，不要为测试卸载含本地数据的应用。
+Android 8.0+，单个通用 APK（armeabi-v7a、arm64-v8a、x86、x86_64），包名 `org.personal.telegram.web`。尚未验证覆盖安装和登录迁移，TDLib 需要重新登录。调试包不能覆盖签名不同的正式安装，不要为测试卸载含本地数据的应用。
 
 - `app/src/main/java/org/nerogram/client/Client.kt` 定义 UI 边界。`MainActivity` 通过 StateFlow 观察登录、主列表、聊天历史和发送状态。
 - `NeroApp` 持有唯一 TDLib JSON 接收循环。`Session` 串行处理授权、请求回调、分页、消息发送和注销；`Timeline` 归并会话排序、编辑、删除和发送结果。网络、云端同步、数据库由 TDLib 管理。
@@ -30,6 +30,8 @@ bash native/build.sh
 
 API 应用标识会编入 APK，不能视为可保密的服务端凭据。不要把生成的 BuildConfig、个人会话、日志或签名材料提交到 Git。普通 CI 仅提供短期调试制品。main 推送或手动运行时，若 app/build.gradle 中 versionName（三段数字）和 versionCode 均高于最新正式版，独立任务签名并校验证书，Android 15 模拟器测试全新安装和从上一版升级，随后自动创建草稿、核对 APK 和校验文件摘要并发布为 Latest。无需特定提交信息，同版或旧版跳过发布。不同 CI 运行的调试签名可能无法相互覆盖安装。
 
-验收：在 ARM64 设备上检查首次授权、进程重启恢复、跨会话切换、加载更早记录、与另一端双向发送文字、编辑删除同步、退出后重新登录。仅通过 JVM 测试不代表设备验收通过。
+主页长按分组后松手可打开菜单，继续拖动可排序。代理支持 Mihomo 节点链接和 YAML / JSON，原生 SOCKS5 和 MTProxy 继续由 TDLib 处理。每两个 UTC 日检查一次 TDLib master 和 Mihomo 正式版；有更新时统一递增版本并构建。Mihomo 使用 [官方发布版](https://github.com/MetaCubeX/mihomo/releases)，版本和各平台 SHA-256 见 `app/mihomo.properties`，GPLv3 许可证随包提供。
+
+验收：在各目标架构设备上检查首次授权、进程重启恢复、跨会话切换、加载更早记录、与另一端双向发送文字、编辑删除同步、退出后重新登录。仅通过 JVM 测试不代表设备验收通过。
 
 本仓库许可证见根目录 LICENSE；TDLib 及 JSON Java 绑定遵循 `TMessagesProj/jni/td/LICENSE_1_0.txt`，BoringSSL 见 `TMessagesProj/jni/third_party/boringssl/LICENSE`。

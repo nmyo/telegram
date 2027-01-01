@@ -35,16 +35,17 @@ internal class ProxyProfile(val url: String = "", val nodes: List<ProxyNode> = e
     }
 }
 
-internal fun xrayConfig(outbound: JSONObject, bridge: JSONObject): JSONObject {
+internal fun mihomoConfig(outbound: JSONObject, bridge: JSONObject): JSONObject {
     val auth = bridge.getJSONObject("type")
-    val user = obj("user" to auth.getString("username"), "pass" to auth.getString("password"))
-    val inbound = obj("listen" to "127.0.0.1", "port" to bridge.getInt("port"), "protocol" to "socks",
-        "settings" to obj("auth" to "password", "users" to JSONArray().put(user), "udp" to false))
-    return obj("log" to obj("loglevel" to "none"), "inbounds" to JSONArray().put(inbound),
-        "outbounds" to JSONArray().put(outbound))
+    val login = auth.getString("username") + ":" + auth.getString("password")
+    val node = mihomoNode(outbound).put("name", "NeroNode")
+    return obj("socks-port" to bridge.getInt("port"), "allow-lan" to false, "bind-address" to "127.0.0.1",
+        "authentication" to JSONArray().put(login), "skip-auth-prefixes" to JSONArray(),
+        "mode" to "rule", "log-level" to "silent", "profile" to obj("store-selected" to false),
+        "proxies" to JSONArray().put(node), "rules" to JSONArray().put("MATCH,NeroNode"))
 }
 
-internal class Xray(private val context: Context) {
+internal class Mihomo(private val context: Context) {
     private val prefs = context.getSharedPreferences("proxy-profiles", Context.MODE_PRIVATE)
     private val key by lazy {
         val alias = "nerogram-nodes"
@@ -106,18 +107,26 @@ internal class Xray(private val context: Context) {
     }
 
     fun start(outbound: JSONObject, bridge: JSONObject): Process {
-        val binary = File(context.applicationInfo.nativeLibraryDir, "libxray.so")
-        val process = ProcessBuilder(binary.path, "run", "-format", "json", "-c", "stdin:")
+        val binary = File(context.applicationInfo.nativeLibraryDir, "libmihomo.so")
+        val config = mihomoConfig(outbound, bridge)
+        val home = File(context.cacheDir, "mihomo-${bridge.getInt("port")}").apply { mkdirs() }
+        val process = ProcessBuilder(binary.path, "-d", home.path, "-f", "-")
             .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
         try {
-            process.outputStream.bufferedWriter().use { it.write(xrayConfig(outbound, bridge).toString()) }
+            process.outputStream.bufferedWriter().use { it.write(config.toString()) }
             val address = InetSocketAddress("127.0.0.1", bridge.getInt("port"))
             repeat(80) {
                 check(process.isAlive)
-                if (runCatching { Socket().use { it.connect(address, 100) } }.isSuccess && process.isAlive) return process
+                if (runCatching { Socket().use {
+                        it.connect(address, 100)
+                        it.soTimeout = 300
+                        it.getOutputStream().write(byteArrayOf(5, 2, 0, 2))
+                        val input = it.getInputStream()
+                        check(input.read() == 5 && input.read() == 2)
+                    } }.isSuccess && process.isAlive) return process
                 Thread.sleep(50)
             }
-            error("Xray startup timeout")
+            error("Mihomo startup timeout")
         } catch (e: Exception) {
             process.destroy()
             throw e

@@ -1,7 +1,7 @@
-name: Follow official TDLib
+name: Follow official TDLib and Mihomo
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 3 * * *'
   workflow_dispatch:
   workflow_run:
     workflows: [nerogram Android]
@@ -18,12 +18,23 @@ jobs:
       contents: write
       actions: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Check schema and advance only the official gitlink and app version
+      # Count UTC days instead of resetting at the start of each month.
+      - id: cadence
+        run: |
+          if [[ '${{ github.event_name }}' == workflow_dispatch ]] || (( $(date -u +%s) / 86400 % 2 == 0 )); then
+            echo 'due=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.cadence.outputs.due == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Check TDLib schema and pin official Mihomo digests
+        if: steps.cadence.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         id: update
         run: python3 .github/track_tdlib.py
       # Pushes authenticated with GITHUB_TOKEN don't trigger push workflows.
       - name: Dispatch the existing signed APK pipeline
+        if: steps.cadence.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -32,7 +43,7 @@ jobs:
           test "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" = "$head"
           if [[ '${{ steps.update.outputs.changed }}' != true ]]; then
             # Recover a missed dispatch or transient failure, not a successful build.
-            if [[ $(git log -1 --format=%s) != 'Track official TDLib '* ]]; then exit 0; fi
+            if [[ $(git log -1 --format=%s) != 'Track official cores '* ]]; then exit 0; fi
             state=$(gh run list --workflow android.yml --commit "$head" --limit 1 --json status,conclusion --jq '.[0] | .conclusion // .status // "missing"')
             case "$state" in missing|cancelled|failure|timed_out) ;; *) exit 0 ;; esac
           fi
@@ -60,4 +71,6 @@ jobs:
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           url="https://github.com/tdlib/td/commit/$pin"
           if jq -e --arg url "$url" '(.body // "") | contains($url)' latest.json; then exit 0; fi
-          jq --arg line "TDLib $version · [$pin]($url)" '{body: ($line + "\n\n" + (.body // ""))}' latest.json | gh api -X PATCH "$repo/releases/$(jq -r .id latest.json)" --input - --silent
+          core=$(gh api "$repo/contents/app/mihomo.properties?ref=$HEAD_SHA" --jq '.content | @base64d' | awk -F= '$1=="version" {print $2}')
+          [[ $core =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          jq --arg line "TDLib $version · [$pin]($url) · [Mihomo $core](https://github.com/MetaCubeX/mihomo/releases/tag/$core)" '{body: ($line + "\n\n" + (.body // ""))}' latest.json | gh api -X PATCH "$repo/releases/$(jq -r .id latest.json)" --input - --silent

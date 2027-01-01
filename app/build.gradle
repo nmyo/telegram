@@ -36,15 +36,15 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        versionCode 200073
-        versionName '2.0.73'
-        ndk { abiFilters 'arm64-v8a' }
+        versionCode 200074
+        versionName '2.0.74'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'
     }
     packaging.jniLibs {
-        useLegacyPackaging = true // Xray must be executable from nativeLibraryDir.
-        keepDebugSymbols += '**/libxray.so'
+        useLegacyPackaging = true // Mihomo must be executable from nativeLibraryDir.
+        keepDebugSymbols += '**/libmihomo.so'
     }
     buildFeatures {
         buildConfig true
@@ -64,6 +64,44 @@ android {
     }
 }
 preBuild.dependsOn bindings
+// Only the scheduled tracker resolves latest. Packaging uses a verified, pinned release.
+def coreDir = layout.buildDirectory.dir('generated/mihomo')
+def prepareMihomo = tasks.register('prepareMihomo') {
+    def pinFile = file('mihomo.properties')
+    inputs.file(pinFile)
+    def targets = ['arm64-v8a': 'arm64-v8', 'x86_64': 'amd64', 'armeabi-v7a': 'armv7', 'x86': '386']
+    outputs.dir(coreDir)
+    doLast {
+        def pin = new Properties()
+        pinFile.withInputStream { pin.load(it) }
+        def tag = pin.version
+        if (!(tag ==~ /v[0-9]+[.][0-9]+[.][0-9]+/)) throw new GradleException('Invalid Mihomo pin')
+        targets.each { abi, arch ->
+            def sha = pin.getProperty(arch)
+            if (!(sha ==~ /[a-f0-9]{64}/)) throw new GradleException("Invalid digest for $abi")
+            def name = "mihomo-android-${arch}-${tag}.gz"
+            def archive = new File(temporaryDir, name)
+            def digest = { java.security.MessageDigest.getInstance('SHA-256').digest(archive.bytes).encodeHex().toString() }
+            if (!archive.isFile() || digest() != sha) {
+                def url = new URL("https://github.com/MetaCubeX/mihomo/releases/download/$tag/$name")
+                def connection = url.openConnection()
+                connection.connectTimeout = 15000
+                connection.readTimeout = 60000
+                connection.inputStream.withCloseable { input -> archive.withOutputStream { it << input } }
+            }
+            if (digest() != sha) throw new GradleException("Mihomo checksum mismatch for $abi")
+            def binary = coreDir.get().file("$abi/libmihomo.so").asFile
+            binary.parentFile.mkdirs()
+            new java.util.zip.GZIPInputStream(archive.newInputStream()).withCloseable { input ->
+                binary.withOutputStream { it << input }
+            }
+        }
+    }
+}
+android.sourceSets.main.jniLibs.srcDir(coreDir.get().asFile)
+tasks.configureEach { task ->
+    if (task.name ==~ /merge(Debug|Release)JniLibFolders/) task.dependsOn prepareMihomo
+}
 // Check even on native cache hits. A source update alone does not update the packaged library.
 def verifyTdCore = tasks.register('verifyTdCore') {
     doLast {
@@ -71,13 +109,16 @@ def verifyTdCore = tasks.register('verifyTdCore') {
             workingDir td
             commandLine 'git', 'rev-parse', 'HEAD'
         }.standardOutput.asText.get().trim()
-        def latest = providers.exec {
-            commandLine 'git', 'ls-remote', '--exit-code', 'https://github.com/tdlib/td.git', 'HEAD'
-        }.standardOutput.asText.get().tokenize().first()
-        if (pin != latest) throw new GradleException("Update TDLib to $latest before packaging")
-        def library = file('src/main/jniLibs/arm64-v8a/libtdjni.so')
-        if (!library.isFile() || !new String(library.bytes, 'ISO-8859-1').contains(pin)) {
-            throw new GradleException("Rebuild libtdjni.so with native/build.sh for TDLib $pin")
+        def expected = providers.exec {
+            commandLine 'git', 'rev-parse', 'HEAD:TMessagesProj/jni/td'
+        }.standardOutput.asText.get().trim()
+        if (pin != expected) throw new GradleException("Check out pinned TDLib $expected before packaging")
+        ['arm64-v8a': 183, 'x86_64': 62, 'armeabi-v7a': 40, 'x86': 3].each { abi, machine ->
+            def library = file("src/main/jniLibs/$abi/libtdjni.so")
+            def bytes = library.bytes
+            if ((bytes[18] & 255) != machine || !new String(bytes, 'ISO-8859-1').contains(pin)) {
+                throw new GradleException("Rebuild $abi libtdjni.so with native/build.sh for TDLib $pin")
+            }
         }
     }
 }
@@ -86,7 +127,7 @@ tasks.configureEach { task ->
     if (task.name ==~ /package(Debug|Release)/) {
         task.dependsOn verifyTdCore
         task.doFirst {
-            if (apiId == '0' || !file('src/main/jniLibs/arm64-v8a/libtdjni.so').isFile()) {
+            if (apiId == '0') {
                 throw new GradleException('Set Telegram app credentials and run native/build.sh first')
             }
         }
@@ -114,6 +155,7 @@ dependencies {
     implementation 'androidx.camera:camera-view:1.4.2'
     implementation libs.kotlinx.coroutines.core
     debugImplementation libs.androidx.compose.ui.tooling
+    implementation 'org.yaml:snakeyaml:2.7'
     testImplementation libs.junit
     testImplementation libs.json
     testImplementation libs.kotlinx.coroutines.test

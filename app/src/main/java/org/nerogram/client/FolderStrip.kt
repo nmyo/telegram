@@ -56,11 +56,12 @@ private class FolderDrag(val from: Int, val width: Int, val origin: Int, val gra
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled: Boolean,
-                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null) {
+                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null, onMenu: ((ChatFolder) -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val scroll = rememberScrollState()
     val move by rememberUpdatedState(onMove)
+    val menu by rememberUpdatedState(onMenu)
     val widths = remember(folders) { mutableStateListOf<Int>().apply { repeat(folders.size) { add(0) } } }
     val inset = with(LocalDensity.current) { 6.dp.roundToPx() }
     val edge = with(LocalDensity.current) { 32.dp.toPx() }
@@ -125,7 +126,7 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
                 val origin = starts[from]
                 val active = FolderDrag(from, widths[from], origin, press.position.x + scroll.value - origin)
                 active.viewportLeft = press.position.x - active.grab
-                drag = active
+                var moved = false
                 try {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     // Intercept before the scrollable row and selectable tabs once the hold succeeds.
@@ -137,6 +138,15 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
                             break
                         }
                         pointer.consume()
+                        if (!moved && (pointer.position - press.position).getDistance() > viewConfiguration.touchSlop) {
+                            moved = true
+                            drag = active
+                        }
+                        if (!moved) {
+                            if (pointer.pressed) continue
+                            menu?.invoke(folders[from])
+                            break
+                        }
                         active.viewportLeft = pointer.position.x - active.grab
                         active.place(scroll.value, starts, contentWidth)
                         if (!pointer.pressed) {

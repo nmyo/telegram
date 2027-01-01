@@ -46,7 +46,7 @@ internal fun proxySave(id: Int, proxy: JSONObject, enabled: Boolean): JSONObject
     td(if (id == 0) "addProxy" else "editProxy", "proxy" to proxy, "enable" to enabled,
         "comment" to "NeroGram").apply { if (id != 0) put("proxy_id", id) }
 
-// Native SOCKS5 stays in TDLib; imported profiles are encrypted separately by Xray.
+// Native SOCKS5 stays in TDLib; imported profiles are encrypted separately by Mihomo.
 internal fun Activity.proxySettings(client: Client, account: Int): Popup = { dismiss ->
     key(client, account) { ProxyDialog(client, account, dismiss) }
 }
@@ -55,7 +55,7 @@ internal fun Activity.proxySettings(client: Client, account: Int): Popup = { dis
 @Composable
 private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val xray = (application as NeroApp).xray
+    val mihomo = (application as NeroApp).mihomo
     var imported by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
@@ -88,7 +88,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
             status = ui("读取代理失败，请重新打开")
             return@LaunchedEffect
         }
-        val profile = try { withContext(Dispatchers.IO) { xray.load(account) } }
+        val profile = try { withContext(Dispatchers.IO) { mihomo.load(account) } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { status = ui("读取代理失败，请重新打开"); return@LaunchedEffect }
         imported = profile.imported
@@ -145,7 +145,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
             try {
                 status = ui(if (test) "正在测试 Telegram 连接…" else "正在保存…")
                 val bridge = if (outbound != null && (enabled || test)) withContext(Dispatchers.IO) {
-                    xray.bridge().also { process = xray.start(outbound, it) }
+                    mihomo.bridge().also { process = mihomo.start(outbound, it) }
                 } else null
                 val proxy = direct ?: bridge
                 if (test) {
@@ -157,7 +157,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                     val reply = request(query) ?: return@launch
                     if (reply.type == "ok" || reply.type == "addedProxy") {
                         withContext(Dispatchers.IO) {
-                            xray.save(account, ProxyProfile(url, nodes, index, imported, bridge), process)
+                            mihomo.save(account, ProxyProfile(url, nodes, index, imported, bridge), process)
                             process = null
                         }
                         dismiss()
@@ -165,7 +165,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                     } else status = ui("保存失败，请检查代理配置")
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { status = ui("不支持的节点或 Xray 启动失败") }
+            catch (_: Exception) { status = ui("不支持的节点或 Mihomo 启动失败") }
             finally { process?.destroy(); editable = true; saving = false }
         }
     }
@@ -191,12 +191,12 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(!imported, { imported = false; status = "" }, { Text("SOCKS5") }, enabled = editable)
-                            FilterChip(imported, { imported = true; status = "" }, { Text("Xray / MTProxy") }, enabled = editable)
+                            FilterChip(imported, { imported = true; status = "" }, { Text("Mihomo / MTProxy") }, enabled = editable)
                         }
                         if (imported) {
                             ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Password) { url = it }
                             TextButton({ refresh(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
-                            ProxyField(ui("节点链接或 Xray JSON"), input, editable, KeyboardType.Password) { input = it }
+                            ProxyField(ui("节点链接或 Mihomo YAML / JSON"), input, editable, KeyboardType.Password) { input = it }
                             Text("VLESS · REALITY · SS · SOCKS · HTTP · MTProxy", style = MaterialTheme.typography.bodySmall)
                             TextButton({ refresh(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
                             if (nodes.isNotEmpty()) Column {

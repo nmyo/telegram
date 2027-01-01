@@ -9,7 +9,44 @@ concurrency:
   group: nerogram-main
   cancel-in-progress: false
 jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86, x86_64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Identify pinned native inputs
+        id: inputs
+        run: |
+          digest=$(git rev-parse HEAD:native HEAD:TMessagesProj/jni/td HEAD:TMessagesProj/jni/third_party/boringssl | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Reuse native library only for identical pinned inputs
+        id: native
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: app/src/main/jniLibs/${{ matrix.abi }}/libtdjni.so
+          key: tdjni-ubuntu24-ndk27.2-v2-${{ matrix.abi }}-${{ steps.inputs.outputs.digest }}
+      - name: Cross-compile pinned TDLib and BoringSSL
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --depth 1 -- TMessagesProj/jni/td TMessagesProj/jni/third_party/boringssl
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build gperf
+          sdkmanager 'ndk;27.2.12479018'
+          ANDROID_SDK_ROOT="$ANDROID_HOME" bash native/build.sh '${{ matrix.abi }}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tdjni-${{ matrix.abi }}
+          path: app/src/main/jniLibs/
+          if-no-files-found: error
+          retention-days: 1
   android:
+    needs: native
     outputs:
       version: ${{ steps.release.outputs.version }}
       code: ${{ steps.release.outputs.code }}
@@ -23,17 +60,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Identify pinned native inputs
-        id: inputs
-        run: |
-          digest=$(git rev-parse HEAD:native HEAD:TMessagesProj/jni/td HEAD:TMessagesProj/jni/third_party/boringssl HEAD:TMessagesProj/jni/prebuild/lib/arm64-v8a | sha256sum | cut -d' ' -f1)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Reuse native library only for identical pinned inputs
-        id: native
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          path: app/src/main/jniLibs/arm64-v8a/libtdjni.so
-          key: tdjni-ubuntu24-ndk27.2-v1-${{ steps.inputs.outputs.digest }}
+          pattern: tdjni-*
+          merge-multiple: true
+          path: app/src/main/jniLibs
       - name: Cache Gradle distribution and downloaded dependencies only
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -46,12 +77,6 @@ jobs:
         run: |
           git submodule update --init --depth 1 -- TMessagesProj/jni/td
           packages=('platforms;android-36' 'build-tools;36.0.0')
-          if [[ '${{ steps.native.outputs.cache-hit }}' != 'true' ]]; then
-            git submodule update --init --depth 1 -- TMessagesProj/jni/third_party/boringssl
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ninja-build gperf
-            packages+=('ndk;27.2.12479018')
-          fi
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
           mkdir -p "$sdk_root"
           if command -v sdkmanager >/dev/null 2>&1; then
@@ -73,9 +98,6 @@ jobs:
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
       - name: Compile Android client and test session handling without credentials
         run: ./gradlew --daemon --max-workers=4 :app:testDebugUnitTest :app:processDebugResources
-      - name: Compile TDLib JSON Java for ARM64
-        if: steps.native.outputs.cache-hit != 'true'
-        run: ANDROID_SDK_ROOT="$ANDROID_HOME" bash native/build.sh
       - name: Assemble and check the Android client
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
@@ -86,14 +108,22 @@ jobs:
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/apksigner" verify "$apk"
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            for lib in libtdjni.so libmihomo.so; do
+              unzip -Z1 "$apk" | grep -Fx "lib/$abi/$lib"
+            done
+          done
           "$tools/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
           sha256sum "$apk"
           stat -c '%s bytes' "$apk"
       - name: Verify shrinker and report unsigned release size
         run: |
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            for lib in libtdjni.so libmihomo.so; do
+              unzip -Z1 "$apk" | grep -Fx "lib/$abi/$lib"
+            done
+          done
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "^package: name='org.personal.telegram.web'"
           if unzip -Z1 "$apk" | grep -E 'lib(tmessages|twidget|tgnet)'; then exit 1; fi
           stat -c '%s bytes' "$apk"
@@ -133,13 +163,13 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.release.outputs.version != ''
         with:
-          name: unsigned-arm64
+          name: unsigned-universal
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: nerogram-arm64-debug
+          name: nerogram-universal-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 3
           if-no-files-found: error
@@ -152,7 +182,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          name: unsigned-arm64
+          name: unsigned-universal
           path: incoming
       - name: Check release identity and sign on a separate runner
         env:
@@ -186,7 +216,7 @@ jobs:
           sha256sum nerogram.apk > nerogram.apk.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: signed-arm64
+          name: signed-universal
           path: |
             nerogram.apk
             nerogram.apk.sha256
@@ -200,7 +230,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          name: signed-arm64
+          name: signed-universal
       - name: Test clean install and upgrade on Android 15
         env:
           GH_TOKEN: ${{ github.token }}
@@ -260,7 +290,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          name: signed-arm64
+          name: signed-universal
       - name: Verify assets before publishing Latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -273,7 +303,11 @@ jobs:
           mv nerogram.apk "$apk"
           sha256sum "$apk" > "$apk.sha256"
           unzip -tq "$apk"
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libtdjni.so'
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            for lib in libtdjni.so libmihomo.so; do
+              unzip -Z1 "$apk" | grep -Fx "lib/$abi/$lib"
+            done
+          done
           repo="repos/$GH_REPO"
           refs=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq '.[].ref')
           if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
@@ -282,7 +316,7 @@ jobs:
           fi
           gh release create "$TAG" "$apk" "$apk.sha256" --draft \
             --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
-            --notes "Android 8.0+ · ARM64 · 正式签名版。下载 $apk 安装。从 1.x 升级需重新登录，请先保存重要本地资料。未经真机覆盖安装测试。Unofficial Telegram API client, not affiliated with Telegram."
+            --notes "Android 8.0+ · ARM / ARM64 / x86 / x86_64 · 正式签名版。下载 $apk 安装。从 1.x 升级需重新登录，请先保存重要本地资料。未经真机覆盖安装测试。Unofficial Telegram API client, not affiliated with Telegram."
           id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
           verify() {
             gh api "$repo/releases/$id" > release.json

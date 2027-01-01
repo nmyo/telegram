@@ -162,7 +162,7 @@ private fun UpdatePanel(client: Client, account: Int) {
             route = when (proxy?.getJSONObject("type")?.type) {
                 null -> ctx.ui("系统网络（未启用内置代理）")
                 "proxyTypeMtproto" -> "MTProxy"
-                "proxyTypeSocks5" -> if ((ctx.applicationContext as NeroApp).xray.ownsBridge(account, proxy)) "Xray" else "SOCKS5"
+                "proxyTypeSocks5" -> if ((ctx.applicationContext as NeroApp).mihomo.ownsBridge(account, proxy)) "Mihomo" else "SOCKS5"
                 else -> ctx.ui("其他代理（不支持）")
             }
         }
@@ -178,7 +178,7 @@ private fun UpdatePanel(client: Client, account: Int) {
                 result = latestRelease(http)
                 upstream = latestCore.await()
             } catch (_: TelegramOnlyProxy) {
-                problem = "MTProxy 不支持 GitHub，请切换至 Xray 或 SOCKS5 后重试。"
+                problem = "MTProxy 不支持 GitHub，请切换至 Mihomo 或 SOCKS5 后重试。"
                 failed = true
             }
             catch (e: CancellationException) { throw e }
@@ -226,7 +226,7 @@ private fun UpdatePanel(client: Client, account: Int) {
                                     .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
                                 apk = downloadApk(http, ctx, update) { progress = it }
                             } catch (_: TelegramOnlyProxy) {
-                                problem = "MTProxy 不支持 GitHub，请切换至 Xray 或 SOCKS5 后重试。"
+                                problem = "MTProxy 不支持 GitHub，请切换至 Mihomo 或 SOCKS5 后重试。"
                             }
                             catch (e: CancellationException) { throw e }
                             catch (_: Exception) { problem = "下载或校验失败，请重试" }

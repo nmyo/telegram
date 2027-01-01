@@ -1,4 +1,5 @@
-"""Advance the TDLib gitlink without executing upstream code in the write job."""
+"""Pin both official cores without running upstream code in the write job."""
+import json
 import os
 import re
 import subprocess
@@ -41,24 +42,47 @@ def check_api(old, new, sources):
         raise SystemExit('Review incompatible TDLib declarations: ' + ', '.join(broken))
 
 
+def mihomo_pin(release):
+    tag = release['tag_name']
+    if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', tag) or release['prerelease'] or release['draft']:
+        raise SystemExit('Invalid Mihomo release')
+    lines = ['version=' + tag]
+    for arch in ('386', 'armv7', 'amd64', 'arm64-v8'):
+        name = f'mihomo-android-{arch}-{tag}.gz'
+        asset, = [a for a in release['assets'] if a['name'] == name]
+        digest = asset.get('digest') or ''
+        if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+            raise SystemExit('Missing digest for ' + name)
+        lines.append(arch + '=' + digest[7:])
+    return '\n'.join(lines) + '\n'
+
+
 def main():
+    pin = Path('app/mihomo.properties')
+    release = json.loads(subprocess.check_output(['gh', 'api', 'repos/MetaCubeX/mihomo/releases/latest']))
+    updated = mihomo_pin(release)
+    current = pin.read_text()
+    if updated != current and updated.splitlines()[0] == current.splitlines()[0]:
+        raise SystemExit('Review changed Mihomo digests for the same version')
     old = git('rev-parse', 'HEAD:' + TD)
     new = git('ls-remote', '--exit-code', URL, 'refs/heads/master').split()[0]
     if not re.fullmatch('[a-f0-9]{40}', new):
         raise SystemExit('Invalid upstream revision')
-    if old == new:
-        print('Already current:', old)
+    if old == new and updated == current:
+        print('Both cores current:', old, release['tag_name'])
         return
-    for sha in (old, new):
-        git('fetch', '--no-tags', '--depth=1', URL, sha)
-    sources = '\n'.join(p.read_text() for p in Path('app/src/main/java').rglob('*.kt'))
-    check_api(schema(git('show', old + ':' + SCHEME)), schema(git('show', new + ':' + SCHEME)), sources)
+    if old != new:
+        for sha in (old, new):
+            git('fetch', '--no-tags', '--depth=1', URL, sha)
+        sources = '\n'.join(p.read_text() for p in Path('app/src/main/java').rglob('*.kt'))
+        check_api(schema(git('show', old + ':' + SCHEME)), schema(git('show', new + ':' + SCHEME)), sources)
+        git('update-index', '--cacheinfo', f'160000,{new},{TD}')
+    pin.write_text(updated)
     gradle = Path('app/build.gradle')
     gradle.write_text(bump(gradle.read_text()))
-    git('add', str(gradle))
-    git('update-index', '--cacheinfo', f'160000,{new},{TD}')
+    git('add', str(gradle), str(pin))
     git('-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-        'commit', '-m', 'Track official TDLib ' + new)
+        'commit', '-m', 'Track official cores ' + new + ' ' + release['tag_name'])
     git('push', 'origin', 'HEAD:refs/heads/main')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('changed=true', file=out)

@@ -14,14 +14,14 @@ class ProxyNodesTest {
         assertEquals(2, nodes.size)
         assertEquals("Test A", nodes.first().label)
         val vless = nodes.first().outbound!!
-        assertEquals("xtls-rprx-vision", vless.getJSONObject("settings").getString("flow"))
-        val security = vless.getJSONObject("streamSettings").getJSONObject("realitySettings")
-        assertEquals("12ab", security.getString("shortId"))
-        assertEquals("A".repeat(43), security.getString("publicKey"))
-        assertEquals("demo:pass", nodes.last().outbound!!.getJSONObject("settings").getString("password"))
+        assertEquals("xtls-rprx-vision", vless.getString("flow"))
+        val security = vless.getJSONObject("reality-opts")
+        assertEquals("12ab", security.getString("short-id"))
+        assertEquals("A".repeat(43), security.getString("public-key"))
+        assertEquals("demo:pass", nodes.last().outbound!!.getString("password"))
     }
 
-    @Test fun nativeTelegramProxyDoesNotGoThroughXray() {
+    @Test fun nativeTelegramProxyDoesNotGoThroughMihomo() {
         for (prefix in listOf("tg://proxy", "https://t.me/proxy")) {
             val node = parseNodes("$prefix?server=example.org&port=443&secret=${"ab".repeat(16)}").single()
             assertNull(node.outbound)
@@ -29,25 +29,38 @@ class ProxyNodesTest {
         }
     }
 
-    @Test fun jsonUsesOnlyOutboundsAndForcesAuthenticatedLoopback() {
-        val nodes = parseNodes("""{"inbounds":[{"listen":"0.0.0.0"}],"outbounds":[{"protocol":"wireguard"},{"protocol":"masque"}]}""")
+    @Test fun importsOnlyNodesAndForcesAuthenticatedLoopback() {
+        val nodes = parseNodes("""{"allow-lan":true,"proxies":[{"type":"http","server":"example.org","port":80,"name":"DIRECT"}]}""")
         val bridge = socks5("127.0.0.1", "23456", "demo", "example")!!
-        val profile = ProxyProfile("https://example.org", nodes, 1, true, bridge)
+        val profile = ProxyProfile("https://example.org", nodes, 0, true, bridge)
         val loaded = ProxyProfile.parse(JSONObject(profile.json().toString()))
-        val config = xrayConfig(loaded.nodes[loaded.index].outbound!!, loaded.bridge!!)
-        assertEquals("masque", config.getJSONArray("outbounds").getJSONObject(0).getString("protocol"))
-        val inbound = config.getJSONArray("inbounds").getJSONObject(0)
-        assertEquals("127.0.0.1", inbound.getString("listen"))
-        assertEquals("password", inbound.getJSONObject("settings").getString("auth"))
+        val config = mihomoConfig(loaded.nodes.single().outbound!!, loaded.bridge!!)
+        assertEquals("NeroNode", config.getJSONArray("proxies").getJSONObject(0).getString("name"))
+        assertEquals("MATCH,NeroNode", config.getJSONArray("rules").getString(0))
+        assertEquals("127.0.0.1", config.getString("bind-address"))
+        assertFalse(config.getBoolean("allow-lan"))
+        assertEquals("demo:example", config.getJSONArray("authentication").getString(0))
         assertThrows(IllegalArgumentException::class.java) { parseNodes("""{"protocol":"http","settings":{"keyFile":"local"}}""") }
+    }
+
+    @Test fun yamlAndSavedProfiles() {
+        val yaml = """mixed-port: 7890
+proxies:
+  - {name: Demo, type: trojan, server: example.org, port: 443, password: test}
+"""
+        val node = parseNodes(encoded(yaml)).single()
+        assertEquals("Demo", node.label)
+        assertFalse(node.outbound!!.has("mixed-port"))
+        val old = obj("protocol" to "socks", "settings" to obj("address" to "example.org", "port" to 1080, "user" to "demo"))
+        assertEquals("demo", mihomoNode(old).getString("username"))
     }
 
     @Test fun socksAndHttpSupportEncodedCredentialsAndIpv6() {
         for (protocol in listOf("socks5", "http")) {
             val out = parseNodes("$protocol://demo:a%40b%2Bc@[::1]:8080").single().outbound!!
-            assertEquals(protocol.removeSuffix("5"), out.getString("protocol"))
-            assertEquals("a@b+c", out.getJSONObject("settings").getString("pass"))
-            assertEquals("::1", out.getJSONObject("settings").getString("address"))
+            assertEquals(protocol, out.getString("type"))
+            assertEquals("a@b+c", out.getString("password"))
+            assertEquals("::1", out.getString("server"))
         }
         assertThrows(IllegalArgumentException::class.java) { parseNodes("socks5://example.org:65536") }
     }
