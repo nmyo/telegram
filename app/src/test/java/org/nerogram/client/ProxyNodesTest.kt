@@ -34,13 +34,23 @@ class ProxyNodesTest {
         val bridge = socks5("127.0.0.1", "23456", "demo", "example")!!
         val profile = ProxyProfile("https://example.org", nodes, 0, true, bridge)
         val loaded = ProxyProfile.parse(JSONObject(profile.json().toString()))
-        val config = mihomoConfig(loaded.nodes.single().outbound!!, loaded.bridge!!)
+        val template = java.io.File("src/main/assets/mihomo.yaml").readText()
+        val config = mihomoConfig(loaded.nodes.single().outbound!!, loaded.bridge!!, template)
         assertEquals("NeroNode", config.getJSONArray("proxies").getJSONObject(0).getString("name"))
         assertEquals("MATCH,NeroNode", config.getJSONArray("rules").getString(0))
         assertEquals("127.0.0.1", config.getString("bind-address"))
         assertFalse(config.getBoolean("allow-lan"))
         assertEquals("demo:example", config.getJSONArray("authentication").getString(0))
         assertThrows(IllegalArgumentException::class.java) { parseNodes("""{"protocol":"http","settings":{"keyFile":"local"}}""") }
+    }
+
+    @Test fun manualInputIsLimitedToNodeLinks() {
+        assertEquals(2, parseNodeLinks("$reality\nsocks5://example.org:1080").size)
+        for (input in listOf("file:///tmp/proxy.yaml", "content://files/config", encoded(reality),
+            "proxies:\n  - {type: http, server: example.org, port: 80}",
+            """{"type":"http","server":"example.org","port":80}""", "invalid\n$reality")) {
+            assertThrows(IllegalArgumentException::class.java) { parseNodeLinks(input) }
+        }
     }
 
     @Test fun yamlAndSavedProfiles() {

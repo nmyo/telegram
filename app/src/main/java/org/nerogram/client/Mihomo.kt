@@ -5,6 +5,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import org.json.JSONArray
 import org.json.JSONObject
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -35,14 +38,13 @@ internal class ProxyProfile(val url: String = "", val nodes: List<ProxyNode> = e
     }
 }
 
-internal fun mihomoConfig(outbound: JSONObject, bridge: JSONObject): JSONObject {
+internal fun mihomoConfig(outbound: JSONObject, bridge: JSONObject, template: String): JSONObject {
     val auth = bridge.getJSONObject("type")
     val login = auth.getString("username") + ":" + auth.getString("password")
     val node = mihomoNode(outbound).put("name", "NeroNode")
-    return obj("socks-port" to bridge.getInt("port"), "allow-lan" to false, "bind-address" to "127.0.0.1",
-        "authentication" to JSONArray().put(login), "skip-auth-prefixes" to JSONArray(),
-        "mode" to "rule", "log-level" to "silent", "profile" to obj("store-selected" to false),
-        "proxies" to JSONArray().put(node), "rules" to JSONArray().put("MATCH,NeroNode"))
+    val base = Yaml(SafeConstructor(LoaderOptions())).load<Map<String, Any>>(template)
+    return JSONObject(base).put("socks-port", bridge.getInt("port"))
+        .put("authentication", JSONArray().put(login)).put("proxies", JSONArray().put(node))
 }
 
 internal class Mihomo(private val context: Context) {
@@ -108,7 +110,8 @@ internal class Mihomo(private val context: Context) {
 
     fun start(outbound: JSONObject, bridge: JSONObject): Process {
         val binary = File(context.applicationInfo.nativeLibraryDir, "libmihomo.so")
-        val config = mihomoConfig(outbound, bridge)
+        val template = context.assets.open("mihomo.yaml").bufferedReader().use { it.readText() }
+        val config = mihomoConfig(outbound, bridge, template)
         val home = File(context.cacheDir, "mihomo-${bridge.getInt("port")}").apply { mkdirs() }
         val process = ProcessBuilder(binary.path, "-d", home.path, "-f", "-")
             .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()

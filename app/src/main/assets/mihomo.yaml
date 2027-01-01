@@ -1,0 +1,10 @@
+# Nerogram supplies the loopback port, credentials and selected NeroNode at startup.
+allow-lan: false
+bind-address: 127.0.0.1
+skip-auth-prefixes: []
+mode: rule
+log-level: silent
+profile:
+  store-selected: false
+rules:
+  - MATCH,NeroNode

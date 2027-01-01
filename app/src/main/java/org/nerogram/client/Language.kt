@@ -185,7 +185,7 @@ internal fun Context.ui(text: String): String {
         "请先导入节点" -> "Import a node first"
         "订阅地址（HTTPS）" -> "Subscription URL (HTTPS)"
         "更新订阅" -> "Refresh subscription"
-        "节点链接或 Mihomo YAML / JSON" -> "Node link or Mihomo YAML / JSON"
+        "节点链接" -> "Node link"
         "导入节点" -> "Import nodes"
         "不支持的节点或 Mihomo 启动失败" -> "Unsupported node or Mihomo failed to start"
         "返回" -> "Back"

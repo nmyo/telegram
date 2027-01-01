@@ -110,6 +110,17 @@ private fun validateTree(value: Any, depth: Int = 0) {
     }
 }
 
+// Manual input accepts share links only. Structured profiles belong to HTTPS subscriptions.
+internal fun parseNodeLinks(source: String): List<ProxyNode> {
+    require(source.length in 1..1048576)
+    val nodes = source.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(1001).map {
+        require(Regex("[a-z0-9]+://\\S+").matches(it))
+        fromLink(it)
+    }.toList()
+    require(nodes.size in 1..1000)
+    return nodes
+}
+
 internal fun parseNodes(source: String): List<ProxyNode> {
     val raw = source.trim().removePrefix("\uFEFF")
     require(raw.length in 1..1048576)
@@ -150,7 +161,7 @@ internal fun parseNodes(source: String): List<ProxyNode> {
 
 internal fun subscription(url: String): List<ProxyNode> {
     val uri = URI(url.trim())
-    require(uri.scheme == "https" && uri.host != null)
+    require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.port in -1..65535)
     val connection = uri.toURL().openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 10000

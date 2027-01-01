@@ -118,7 +118,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         scope.launch {
             try {
                 val previous = nodes.getOrNull(index)?.label
-                val list = withContext(Dispatchers.IO) { if (remote) subscription(url) else parseNodes(input) }
+                val list = withContext(Dispatchers.IO) { if (remote) subscription(url) else parseNodeLinks(input) }
                 index = list.indexOfFirst { it.label == previous }.coerceAtLeast(0)
                 nodes = list
                 input = ""
@@ -196,7 +196,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                         if (imported) {
                             ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Password) { url = it }
                             TextButton({ refresh(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
-                            ProxyField(ui("节点链接或 Mihomo YAML / JSON"), input, editable, KeyboardType.Password) { input = it }
+                            ProxyField(ui("节点链接"), input, editable, KeyboardType.Password) { input = it }
                             Text("VLESS · REALITY · SS · SOCKS · HTTP · MTProxy", style = MaterialTheme.typography.bodySmall)
                             TextButton({ refresh(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
                             if (nodes.isNotEmpty()) Column {
