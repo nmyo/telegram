@@ -30,6 +30,8 @@ internal class Timeline {
         }
         return ranked(folder)
     }
+    fun folderChats(folder: Int) = chats.values.filter { (positions[it.id]?.get(folder)?.order ?: 0L) > 0 }
+
     fun select(screen: Screen, folder: Int): Screen {
         visible.clear()
         for (entry in chats.entries) {

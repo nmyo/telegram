@@ -41,14 +41,15 @@ import org.nerogram.client.ui.contacts.contactInitial
 @Composable
 internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemory, query: String?,
                             compact: Boolean, folders: List<ChatFolder>, motionEnabled: Boolean,
-                            onFolderMenu: (ChatFolder) -> Unit,
+                            onFolderMenu: (ChatFolder, FolderAction) -> Unit,
                             onFolderOrder: (account: Int, original: List<ChatFolder>, moved: List<ChatFolder>) -> Unit,
                             proxy: () -> Unit, actions: (Chat) -> Unit, report: (Long) -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val search = query != null
     val viewedAds = remember(state.account, query) { mutableSetOf<Long>() }
-    val data = if (search) state.results else state.chats
+    val unreadOnly = memory.unreadFolders[state.folder] == true
+    val data = if (search) state.results else if (unreadOnly) state.chats.filter { it.unread > 0 || it.markedUnread } else state.chats
     val colors = MaterialTheme.colorScheme
     val folder = state.folder
     var swipePosition by remember(state.account, folders, folder, search, motionEnabled) { mutableStateOf<Float?>(null) }
@@ -67,7 +68,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
             (layout.visibleItemsInfo.lastOrNull()?.index ?: -10) >= layout.totalItemsCount - 6
         } }
         LaunchedEffect(folder, nearEnd, data.size, state.busy, state.hasMoreChats, state.error) {
-            if (nearEnd && state.hasMoreChats && !state.busy && state.error == null) client.loadChats()
+            if ((nearEnd || data.isEmpty()) && state.hasMoreChats && !state.busy && state.error == null) client.loadChats()
         }
     }
     Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), containerColor = colors.surface,
@@ -98,7 +99,12 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         FolderStrip(folders, folder, motionEnabled, onSelect = { id ->
                             if (id == folder) scope.launch { list.scrollToItem(0) }
                             else client.selectFolder(id)
-                        }, swipePosition = { swipePosition }, onMenu = onFolderMenu, onMove = { from, to ->
+                        }, swipePosition = { swipePosition }, unread = { memory.unreadFolders[it] == true }, onMenu = { item, action ->
+                            if (action == FolderAction.UNREAD) {
+                                memory.unreadFolders[item.id] = memory.unreadFolders[item.id] != true
+                                if (item.id != folder) client.selectFolder(item.id) else scope.launch { list.scrollToItem(0) }
+                            } else onFolderMenu(item, action)
+                        }, onMove = { from, to ->
                             val now = client.state.value
                             if (now.account == account && now.panel == Panel.CHATS && now.selected == null) {
                                 val moved = folders.toMutableList().apply { add(to, removeAt(from)) }

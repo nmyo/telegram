@@ -1337,6 +1337,33 @@ class SessionTest {
         assertNull(client.screen.error)
     }
 
+    @Test fun folderActionsStayInScopeAndMuteAfterAllPages() {
+        auth("Ready")
+        val folder = td("chatFolderInfo", "id" to 7, "name" to td("chatFolderName", "text" to td("formattedText", "text" to "Work")))
+        client.receive(td("updateChatFolders", "chat_folders" to JSONArray().put(folder)))
+        val start = wire.size
+        client.setting(1, td("getPasswordState")) { fail() }
+        client.setting(1, td("deleteChatFolder", "chat_folder_id" to 0)) { fail() }
+        client.muteFolder(2, 7)
+        client.muteFolder(1, 0)
+        assertEquals(start, wire.size)
+        client.setting(1, td("getChatFolder", "chat_folder_id" to 7)) {}
+        assertEquals("getChatFolder", wire.last().type)
+        chat(1, "11"); chat(2, "12")
+        client.muteFolder(1, 7)
+        assertEquals("loadChats", wire.last().type)
+        reply(wire.last(), td("ok"))
+        assertEquals("loadChats", wire.last().type)
+        val pos = position("22").put("list", td("chatListFolder", "chat_folder_id" to 7))
+        client.receive(td("updateChatPosition", "chat_id" to 2, "position" to pos))
+        reply(wire.last(), td("error", "code" to 404))
+        assertEquals("setChatNotificationSettings", wire.last().type)
+        assertEquals(2L, wire.last().getLong("chat_id"))
+        reply(wire.last(), td("ok"))
+        assertEquals(1, wire.count { it.type == "setChatNotificationSettings" })
+        assertEquals(0, client.screen.folder)
+    }
+
     @Test fun folderOrderPinAndPaginationAreIndependent() {
         auth("Ready")
         val main = wire.last()

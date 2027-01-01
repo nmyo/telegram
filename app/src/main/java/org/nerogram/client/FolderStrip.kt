@@ -29,6 +29,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
+import androidx.compose.material3.TextButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -58,13 +64,17 @@ private class FolderDrag(val from: Int, val width: Int, val origin: Int, val gra
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled: Boolean,
-                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null, onMenu: ((ChatFolder) -> Unit)? = null,
+                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null, onMenu: ((ChatFolder, FolderAction) -> Unit)? = null,
+                         unread: (Int) -> Boolean = { false },
                          swipePosition: () -> Float? = { null }) {
     val colors = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val scroll = rememberScrollState()
     val move by rememberUpdatedState(onMove)
-    val menu by rememberUpdatedState(onMenu)
+    var popup by remember(folders) { mutableStateOf<Int?>(null) }
+    var reordering by remember { mutableStateOf(false) }
+    var originInWindow by remember { mutableStateOf(IntOffset.Zero) }
+    BackHandler(reordering) { reordering = false }
     val widths = remember(folders) { mutableStateListOf<Int>().apply { repeat(folders.size) { add(0) } } }
     val inset = with(LocalDensity.current) { 6.dp.roundToPx() }
     val edge = with(LocalDensity.current) { 32.dp.toPx() }
@@ -121,23 +131,28 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
         }
     }
 
+    if (reordering) Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(LocalContext.current.ui("重新排序"), Modifier.weight(1f))
+        TextButton({ reordering = false }) { Text(LocalContext.current.ui("完成")) }
+    }
     Box(Modifier.fillMaxWidth().height(48.dp).background(colors.surface)
+        .onGloballyPositioned { originInWindow = it.positionInWindow().round() }
         .onSizeChanged { viewport = it.width }
-        .pointerInput(folders, starts, viewport, onMove != null) {
+        .pointerInput(folders, starts, viewport, onMove != null, reordering) {
             if (onMove == null || !ready) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val x = down.position.x + scroll.value
                 val from = folders.indices.firstOrNull { x >= starts[it] && x < starts[it + 1] }
                     ?: return@awaitEachGesture
-                val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                val press = if (reordering) down else awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                 if (press.id != down.id || currentEvent.changes.size != 1) return@awaitEachGesture
                 val origin = starts[from]
                 val active = FolderDrag(from, widths[from], origin, press.position.x + scroll.value - origin)
                 active.viewportLeft = press.position.x - active.grab
                 var moved = false
                 try {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!reordering) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     // Intercept before the scrollable row and selectable tabs once the hold succeeds.
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -153,7 +168,7 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
                         }
                         if (!moved) {
                             if (pointer.pressed) continue
-                            menu?.invoke(folders[from])
+                            if (!reordering && onMenu != null) popup = from
                             break
                         }
                         active.viewportLeft = pointer.position.x - active.grab
@@ -168,6 +183,13 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
                 }
             }
         }) {
+        popup?.let { index ->
+            val item = folders[index]
+            FolderPopup(item, originInWindow + IntOffset(starts[index] - scroll.value, 0), widths[index], unread(item.id),
+                motionEnabled, { popup = null }) { action ->
+                if (action == FolderAction.REORDER) reordering = true else onMenu?.invoke(item, action)
+            }
+        }
         key(folders) { FolderTabs(folders, selected, motionEnabled, drag, widths, onSelect, position,
             Modifier.horizontalScroll(scroll).selectableGroup().drawBehind {
             val pad = 13.dp.toPx()

@@ -441,25 +441,15 @@ class MainActivity : ComponentActivity() {
         val folders = remember(state.folders, folderRevision) { state.orderedFolders() }
         ChatListScreen(client, pictures, memory, state.query.takeIf { searching }, compact, folders, motionEnabled(),
             proxy = { dialog = proxySettings(client, state.account) },
-            onFolderMenu = { folder ->
-                val index = folders.indexOf(folder)
-                val options = buildList {
-                    if (index > 0) add("左移")
-                    if (index < folders.lastIndex) add("右移")
-                    add("聊天文件夹")
-                }
-                actionSheet(if (folder.id == 0) ui("全部") else folder.title, options.map { ui(it) }) { choice ->
-                    val now = client.state.value
-                    if (now.account == state.account && now.panel == Panel.CHATS && now.selected == null && now.orderedFolders() == folders) {
-                        val action = options[choice]
-                        if (action == "聊天文件夹") {
-                            memory.settingsTitle = action
-                            client.showPanel(Panel.SETTINGS)
-                        } else {
-                            val to = index + if (action == "左移") -1 else 1
-                            val moved = folders.toMutableList().apply { add(to, removeAt(index)) }
-                            saveFolders(now.account, Panel.CHATS, folders, moved)
-                        }
+            onFolderMenu = { folder, action ->
+                val now = client.state.value
+                if (now.account == state.account && now.panel == Panel.CHATS && now.selected == null && now.orderedFolders() == folders) {
+                    val settings = AccountSettings(this, client, now.account, Panel.CHATS) { dialog = it }
+                    when (action) {
+                        FolderAction.EDIT -> settings.editFolder(folder)
+                        FolderAction.DELETE -> settings.deleteFolder(folder)
+                        FolderAction.MUTE -> settings.message("全部静音", folder.title, "全部静音") { client.muteFolder(now.account, folder.id) }
+                        else -> Unit
                     }
                 }
             },

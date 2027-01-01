@@ -181,6 +181,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
                 screen.loginCode == expected.loginCode) authenticate(value)
         }
     }
+    override fun muteFolder(account: Int, id: Int) { actions.add { muteFolder(account, id) } }
     override fun selectFolder(id: Int) { actions.add { selectFolder(id) } }
     override fun loadChats() {
         if (!chatsQueued.compareAndSet(false, true)) return

@@ -30,14 +30,14 @@ internal fun JSONArray.withPrivacyBase(base: String): JSONArray {
 }
 
 internal class AccountSettings(private val host: MainActivity, private val client: Client, private val account: Int,
-                               private val show: (Popup) -> Unit) {
+                               private val panel: Panel = Panel.SETTINGS, private val show: (Popup) -> Unit) {
     fun send(query: JSONObject, next: (JSONObject) -> Unit = {
         Toast.makeText(host, host.ui("已保存"), Toast.LENGTH_SHORT).show()
     }) {
         client.setting(account, query) { result ->
             host.runOnUiThread {
                 val s = client.state.value
-                if (!host.isFinishing && !host.isDestroyed && s.account == account && s.panel == Panel.SETTINGS && s.auth == Auth.READY)
+                if (!host.isFinishing && !host.isDestroyed && s.account == account && s.panel == panel && s.selected == null && s.auth == Auth.READY)
                     if (result.type == "error") Toast.makeText(host, if (query.type == "confirmQrCodeAuthentication")
                         host.ui("授权失败，请刷新二维码后重试") else result.optString("message"), Toast.LENGTH_LONG).show()
                     else { if (result.type == "ok" || result.type == "chatFolderInfo") revision++; next(result) }
@@ -193,11 +193,12 @@ internal class AccountSettings(private val host: MainActivity, private val clien
     fun folder(folder: ChatFolder?) {
         if (folder == null) edit(null, td("chatFolder", "color_id" to -1, "exclude_archived" to true))
         else pick(folder.title, listOf("编辑", "删除")) { action ->
-            if (action == 0) send(td("getChatFolder", "chat_folder_id" to folder.id)) { edit(folder, it) }
-            else message("删除文件夹？", folder.title, "删除") {
-                send(td("deleteChatFolder", "chat_folder_id" to folder.id, "leave_chat_ids" to JSONArray()))
-            }
+            if (action == 0) editFolder(folder) else deleteFolder(folder)
         }
+    }
+    fun editFolder(folder: ChatFolder) = send(td("getChatFolder", "chat_folder_id" to folder.id)) { edit(folder, it) }
+    fun deleteFolder(folder: ChatFolder) = message("删除文件夹？", folder.title, "删除") {
+        send(td("deleteChatFolder", "chat_folder_id" to folder.id, "leave_chat_ids" to JSONArray()))
     }
     private fun edit(info: ChatFolder?, folder: JSONObject) {
         if (folder.type != "chatFolder") return

@@ -232,6 +232,7 @@ interface Client {
     fun resendCode()
     fun loadChats()
     fun selectFolder(id: Int)
+    fun muteFolder(account: Int, id: Int)
     fun open(chat: Chat, jump: Long = 0)
     fun online(online: Boolean)
     fun typing(chatId: Long)

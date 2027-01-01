@@ -85,6 +85,10 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
             if (screen.auth != Auth.READY || screen.panel !in setOf(Panel.PROFILE, Panel.SETTINGS) ||
                 screen.selected != null || screen.profile?.id != ownId) return
             if (query.type == "sendPhoneNumberCode" && query.optJSONObject("type")?.type != "phoneNumberCodeTypeChange") return
+        } else if (screen.panel == Panel.CHATS) {
+            val id = query.optInt("chat_folder_id")
+            if (screen.auth != Auth.READY || screen.selected != null || id <= 0 || screen.folders.none { it.id == id } ||
+                query.type !in setOf("getChatFolder", "editChatFolder", "deleteChatFolder")) return
         } else if (!inSettings() || query.type !in setOf(
                 "getUserPrivacySettingRules", "setUserPrivacySettingRules", "getScopeNotificationSettings",
                 "getPasswordState", "setPassword", "getPasskeyParameters", "addLoginPasskey", "getAccountTtl", "setAccountTtl",
@@ -543,7 +547,35 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
 
     private fun privatePeerId(chat: Chat) = chat.peerId.takeIf { it > 0 } ?: chat.id
 
-    fun muteChat(chat: Chat, muted: Boolean, seconds: Int = Int.MAX_VALUE) {
+    fun muteFolder(account: Int, id: Int) {
+        fun valid() = screen.auth == Auth.READY && screen.account == account && !loggingOut && nextAccount == null &&
+            id > 0 && screen.folders.any { it.id == id }
+        if (!valid() || screen.panel != Panel.CHATS || screen.selected != null) return
+        val folder = td("chatListFolder", "chat_folder_id" to id)
+        // Snapshot the complete list before muting: exclude_muted folders change as we write.
+        fun load() {
+            request(td("loadChats", "chat_list" to folder, "limit" to 100)) { result ->
+                if (!valid()) return@request
+                when {
+                    result.type == "ok" -> load()
+                    result.optInt("code") == 404 -> {
+                        val pending = store.folderChats(id).filterNot { it.isMuted(screen.mutedScopes) }.iterator()
+                        fun next() {
+                            if (valid() && pending.hasNext()) {
+                                val chat = pending.next()
+                                muteChat(store.chat(chat.id) ?: chat, true, done = ::next)
+                            }
+                        }
+                        next()
+                    }
+                    else -> screen = screen.copy(error = result.errorMessage() ?: "操作失败")
+                }
+            }
+        }
+        load()
+    }
+
+    fun muteChat(chat: Chat, muted: Boolean, seconds: Int = Int.MAX_VALUE, done: () -> Unit = {}) {
         val settings = chat.notificationSettings?.let { JSONObject(it.toString()) } ?: td("chatNotificationSettings",
             "use_default_mute_for" to false, "mute_for" to 0,
             "use_default_sound" to true, "sound" to "",
@@ -558,6 +590,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         settings.put("mute_for", if (muted) seconds else 0)
         request(td("setChatNotificationSettings", "chat_id" to chat.id, "notification_settings" to settings)) { result ->
             if (result.type != "ok") screen = screen.copy(error = result.errorMessage() ?: "操作失败")
+            else done()
         }
     }
 
