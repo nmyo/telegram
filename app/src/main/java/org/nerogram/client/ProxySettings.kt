@@ -42,6 +42,9 @@ internal fun socks5(host: String, port: String, user: String, password: String):
         "type" to td("proxyTypeSocks5", "username" to user, "password" to password))
 }
 
+internal fun needsSubscriptionRefresh(url: String, loadedUrl: String, empty: Boolean): Boolean =
+    url.isNotBlank() && (url.trim() != loadedUrl || empty)
+
 internal fun proxySave(id: Int, proxy: JSONObject, enabled: Boolean): JSONObject =
     td(if (id == 0) "addProxy" else "editProxy", "proxy" to proxy, "enable" to enabled,
         "comment" to "NeroGram").apply { if (id != 0) put("proxy_id", id) }
@@ -57,6 +60,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
     val scope = rememberCoroutineScope()
     val mihomo = (application as NeroApp).mihomo
     var imported by remember { mutableStateOf(false) }
+    var loadedUrl by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }
     var nodes by remember { mutableStateOf(emptyList<ProxyNode>()) }
@@ -94,7 +98,8 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         imported = profile.imported
         nodes = profile.nodes
         index = profile.index
-        url = profile.url
+        loadedUrl = profile.url.trim()
+        url = loadedUrl
         editable = true
         status = ""
         val saved = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
@@ -111,38 +116,53 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         password = type.optString("password")
     }
 
-    fun refresh(remote: Boolean) {
+    suspend fun refresh(remote: Boolean): Boolean {
+        status = ui("正在导入…")
+        val address = url.trim()
+        val previous = nodes.getOrNull(index)?.label
+        val list = try {
+            withContext(Dispatchers.IO) { if (remote) subscription(address) else parseNodeLinks(input) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            status = ui("导入失败，请检查订阅或节点格式")
+            return false
+        }
+        index = list.indexOfFirst { it.label == previous }.coerceAtLeast(0)
+        nodes = list
+        if (remote) {
+            loadedUrl = address
+            url = address
+        } else {
+            input = ""
+            url = loadedUrl
+        }
+        status = ui("已导入，保存后生效") + " · " + list.size
+        return true
+    }
+
+    fun importNodes(remote: Boolean) {
         if (!editable) return
         editable = false
-        status = ui("正在导入…")
         scope.launch {
-            try {
-                val previous = nodes.getOrNull(index)?.label
-                val list = withContext(Dispatchers.IO) { if (remote) subscription(url) else parseNodeLinks(input) }
-                index = list.indexOfFirst { it.label == previous }.coerceAtLeast(0)
-                nodes = list
-                input = ""
-                status = ui("已导入，保存后生效") + " · " + list.size
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { status = ui("导入失败，请检查订阅或节点格式") }
-            finally { editable = true }
+            try { refresh(remote) } finally { editable = true }
         }
     }
 
     fun submit(test: Boolean) {
         if (!editable) return
-        val node = if (imported) nodes.getOrNull(index) else null
-        val outbound = node?.outbound
-        val direct = if (imported) node?.native else socks5(host, port, user, password)
-        if (direct == null && outbound == null && (test || enabled || !imported)) {
-            status = ui(if (imported) "请先导入节点" else "请检查服务器、端口（1–65535）和认证信息")
-            return
-        }
         editable = false
         saving = !test
         scope.launch {
             var process: Process? = null
             try {
+                if (imported && needsSubscriptionRefresh(url, loadedUrl, nodes.isEmpty()) && !refresh(true)) return@launch
+                val node = if (imported) nodes.getOrNull(index) else null
+                val outbound = node?.outbound
+                val direct = if (imported) node?.native else socks5(host, port, user, password)
+                if (direct == null && outbound == null && (test || enabled || !imported)) {
+                    status = ui(if (imported) "请先导入节点" else "请检查服务器、端口（1–65535）和认证信息")
+                    return@launch
+                }
                 status = ui(if (test) "正在测试 Telegram 连接…" else "正在保存…")
                 val bridge = if (outbound != null && (enabled || test)) withContext(Dispatchers.IO) {
                     mihomo.bridge().also { process = mihomo.start(outbound, it) }
@@ -157,7 +177,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                     val reply = request(query) ?: return@launch
                     if (reply.type == "ok" || reply.type == "addedProxy") {
                         withContext(Dispatchers.IO) {
-                            mihomo.save(account, ProxyProfile(url, nodes, index, imported, bridge), process)
+                            mihomo.save(account, ProxyProfile(if (imported) url.trim() else loadedUrl, nodes, index, imported, bridge), process)
                             process = null
                         }
                         dismiss()
@@ -194,11 +214,11 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                             FilterChip(imported, { imported = true; status = "" }, { Text("Mihomo / MTProxy") }, enabled = editable)
                         }
                         if (imported) {
-                            ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Password) { url = it }
-                            TextButton({ refresh(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
+                            ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Uri) { url = it; status = "" }
+                            TextButton({ importNodes(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
                             ProxyField(ui("节点链接"), input, editable, KeyboardType.Password) { input = it }
                             Text("VLESS · REALITY · SS · SOCKS · HTTP · MTProxy", style = MaterialTheme.typography.bodySmall)
-                            TextButton({ refresh(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
+                            TextButton({ importNodes(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
                             if (nodes.isNotEmpty()) Column {
                                 val node = nodes[index]
                                 OutlinedButton({ expanded = !expanded }, enabled = editable, modifier = Modifier.fillMaxWidth()) {

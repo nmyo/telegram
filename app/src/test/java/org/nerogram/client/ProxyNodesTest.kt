@@ -44,6 +44,15 @@ class ProxyNodesTest {
         assertThrows(IllegalArgumentException::class.java) { parseNodes("""{"protocol":"http","settings":{"keyFile":"local"}}""") }
     }
 
+    @Test fun editingSubscriptionRequiresFreshNodesBeforeSaveOrTest() {
+        val old = "https://example.org/sub?key=one"
+        assertTrue(needsSubscriptionRefresh("https://example.org/sub?key=two", old, false))
+        assertTrue(needsSubscriptionRefresh(old, "", false))
+        assertTrue(needsSubscriptionRefresh(old, old, true))
+        assertFalse(needsSubscriptionRefresh(" $old ", old, false))
+        assertFalse(needsSubscriptionRefresh("", old, false))
+    }
+
     @Test fun manualInputIsLimitedToNodeLinks() {
         assertEquals(2, parseNodeLinks("$reality\nsocks5://example.org:1080").size)
         for (input in listOf("file:///tmp/proxy.yaml", "content://files/config", encoded(reality),
