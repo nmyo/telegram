@@ -30,7 +30,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.round
 import androidx.compose.material3.TextButton
@@ -136,7 +136,7 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
         TextButton({ reordering = false }) { Text(LocalContext.current.ui("完成")) }
     }
     Box(Modifier.fillMaxWidth().height(48.dp).background(colors.surface)
-        .onGloballyPositioned { originInWindow = it.positionInWindow().round() }
+        .onGloballyPositioned { originInWindow = it.positionOnScreen().round() }
         .onSizeChanged { viewport = it.width }
         .pointerInput(folders, starts, viewport, onMove != null, reordering) {
             if (onMove == null || !ready) return@pointerInput

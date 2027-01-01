@@ -64,7 +64,10 @@ private fun checkedNode(node: JSONObject): JSONObject {
     require(type in setOf("ss", "ssr", "socks5", "http", "vmess", "vless", "snell", "trojan", "hysteria", "hysteria2",
         "wireguard", "tuic", "shadowquic", "gost-relay", "ssh", "mieru", "anytls", "sudoku", "masque", "trusttunnel",
         "naive", "openvpn", "tailscale", "zerotier", "easytier"))
-    if (type == "mieru") require(node.getString("transport").uppercase() in setOf("TCP", "UDP"))
+    if (type == "mieru") {
+        require(node.getString("transport").uppercase() in setOf("TCP", "UDP"))
+        require(node.has("port") xor node.has("port-range"))
+    }
     if (type !in setOf("tailscale", "zerotier", "easytier", "openvpn") && !node.has("peers")) {
         require(node.getString("server").isNotBlank())
         if (type == "mieru" && node.has("port-range")) {
@@ -76,5 +79,8 @@ private fun checkedNode(node: JSONObject): JSONObject {
     val blocked = setOf("name", "interface-name", "routing-mark", "dialer-proxy", "proxy-providers", "external-controller",
         "listeners", "mixed-port", "socks-port", "allow-lan", "bind-address", "tun", "rules", "dns-listen", "proxy-groups", "providers", "proxies", "config-path", "state-dir")
     require(!node.has("plugin") && !node.has("dialer-proxy"))
-    return JSONObject().apply { for (key in node.keys()) if (key !in blocked) put(key, node.get(key)) }
+    return JSONObject().apply {
+        for (key in node.keys()) if (key !in blocked) put(key, node.get(key))
+        if (type == "mieru") put("transport", node.getString("transport").uppercase())
+    }
 }

@@ -39,6 +39,8 @@ internal fun FolderPopup(folder: ChatFolder, origin: IntOffset, width: Int, unre
                          dismiss: () -> Unit, select: (FolderAction) -> Unit) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val view = androidx.compose.ui.platform.LocalView.current
+    val frame = android.graphics.Rect().also { view.getWindowVisibleDisplayFrame(it) }
     val actions = FolderAction.entries.filter { folder.id != 0 || it == FolderAction.REORDER || it == FolderAction.UNREAD }
     var closing by remember { mutableStateOf(false) }
     var choice by remember { mutableStateOf<FolderAction?>(null) }
@@ -52,8 +54,8 @@ internal fun FolderPopup(folder: ChatFolder, origin: IntOffset, width: Int, unre
             .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .36f))
             .clickable(remember { MutableInteractionSource() }, indication = null) { closing = true }) {
             val density = androidx.compose.ui.platform.LocalDensity.current
-            val x = with(density) { origin.x.toDp() }
-            val y = with(density) { origin.y.toDp() }
+            val x = with(density) { (origin.x - frame.left).toDp() }
+            val y = with(density) { (origin.y - frame.top).toDp() }
             val tab = with(density) { width.toDp() }.coerceAtMost(maxWidth)
             val menu = 184.dp.coerceAtMost(maxWidth - 16.dp)
             val top = (y + 46.dp).coerceIn(0.dp, (maxHeight - 112.dp).coerceAtLeast(0.dp))

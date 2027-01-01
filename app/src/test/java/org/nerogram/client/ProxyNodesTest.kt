@@ -78,6 +78,18 @@ class ProxyNodesTest {
         assertThrows(IllegalArgumentException::class.java) { parseNodeLinks("mierus://a:b@example.org?port=500-1&protocol=UDP") }
     }
 
+    @Test fun additionalShareLinksAndSensitiveFields() {
+        val ssr = encoded("example.org:443:origin:aes-128-ctr:plain:" + encoded("demo"))
+        val links = parseNodeLinks("ssr://$ssr\ntuic://id:demo@example.org:443\nanytls://demo@example.org:443\nhysteria://example.org:443?auth=demo")
+        assertEquals(listOf("ssr", "tuic", "anytls", "hysteria"), links.map { it.outbound!!.getString("type") })
+        assertThrows(IllegalArgumentException::class.java) {
+            parseNodes("""{"type":"ssh","server":"example.org","port":22,"private-key":"/tmp/key"}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseNodes("""{"type":"zerotier","planet":"/tmp/local"}""")
+        }
+    }
+
     @Test fun yamlAndSavedProfiles() {
         val yaml = """mixed-port: 7890
 proxies:

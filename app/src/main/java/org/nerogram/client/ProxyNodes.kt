@@ -42,6 +42,17 @@ private fun linkNodes(line: String): List<ProxyNode> {
 private fun fromLink(line: String): ProxyNode {
     val name = decode(line.substringAfter('#', "")).take(80)
     var link = line.substringBefore('#')
+    if (link.startsWith("ssr://")) {
+        val body = base64(link.drop(6))
+        val parts = body.substringBefore("/?").split(':')
+        require(parts.size == 6)
+        val params = body.substringAfter("/?", "").split('&').associate { it.substringBefore('=') to it.substringAfter('=', "") }
+        val node = obj("type" to "ssr", "server" to parts[0], "port" to parts[1].toInt(), "protocol" to parts[2],
+            "cipher" to parts[3], "obfs" to parts[4], "password" to base64(parts[5]))
+        params["obfsparam"]?.let { node.put("obfs-param", base64(it)) }
+        params["protoparam"]?.let { node.put("protocol-param", base64(it)) }
+        return ProxyNode((params["remarks"]?.let(::base64) ?: name).ifBlank { "ssr · "+parts[0] }.take(80), mihomoNode(node))
+    }
     if (link.startsWith("ss://") && '@' !in link) link = "ss://" + base64(link.drop(5).trimEnd('/'))
     if (link.startsWith("vmess://") && '@' !in link) {
         val v = JSONObject(base64(link.drop(8)))
@@ -83,10 +94,24 @@ private fun fromLink(line: String): ProxyNode {
             settings.put("method", pair.substringBefore(':')).put("password", pair.substringAfter(':'))
             "shadowsocks"
         }
-        "socks", "socks5", "http", "https" -> {
+        "socks", "socks5", "socks5h", "http", "https" -> {
             val pair = if (scheme == "socks" && auth.isNotEmpty() && ':' !in auth) base64(auth) else auth
             settings.put("user", q["user"] ?: pair.substringBefore(':')).put("pass", q["pass"] ?: pair.substringAfter(':', ""))
             if (scheme.startsWith("http")) "http" else "socks"
+        }
+        "tuic", "hysteria" -> {
+            val node = obj("type" to scheme, "server" to host, "port" to port, "sni" to (q["sni"] ?: q["peer"] ?: host))
+            if (scheme == "tuic") {
+                if (':' in auth) node.put("uuid", auth.substringBefore(':')).put("password", auth.substringAfter(':'))
+                else node.put("token", auth)
+                q["congestion_control"]?.let { node.put("congestion-controller", it) }
+                q["udp_relay_mode"]?.let { node.put("udp-relay-mode", it) }
+            } else {
+                node.put("auth-str", q["auth"] ?: auth).put("up", q["upmbps"]).put("down", q["downmbps"])
+                q["obfsParam"]?.let { node.put("obfs", it) }
+            }
+            q["alpn"]?.let { node.put("alpn", JSONArray(it.split(','))) }
+            return ProxyNode(label, mihomoNode(node))
         }
         "anytls" -> return ProxyNode(label, mihomoNode(obj("type" to scheme, "server" to host, "port" to port,
             "password" to auth, "sni" to (q["sni"] ?: host))))
@@ -125,9 +150,15 @@ private fun validateTree(value: Any, depth: Int = 0) {
     require(depth < 32)
     when (value) {
         is JSONObject -> for (key in value.keys()) {
-            require(!key.endsWith("file", true) && key.lowercase() !in setOf("echconfiglist", "sockopt", "reverse", "certificate", "path-file", "download-settings", "config-path", "state-dir"))
-            if (key.equals("private-key", true)) require(value.optString("type") in setOf("wireguard", "ssh") &&
-                (value.getString(key).startsWith("-----BEGIN ") || Regex("[A-Za-z0-9+/]{43}=").matches(value.getString(key))))
+            require(!key.endsWith("file", true) && key.lowercase() !in setOf("echconfiglist", "sockopt", "reverse", "certificate", "path-file", "download-settings", "config-path", "state-dir", "planet", "ca-path", "key-path", "cert-path", "client-cert", "client-key"))
+            if (key.equals("private-key", true)) {
+                val secret = value.getString(key)
+                require(when (value.optString("type")) {
+                    "wireguard" -> Regex("[A-Za-z0-9+/]{43}=").matches(secret)
+                    "ssh" -> secret.startsWith("-----BEGIN ") && secret.contains("PRIVATE KEY-----")
+                    else -> false
+                })
+            }
             validateTree(value.get(key), depth + 1)
         }
         is JSONArray -> for (i in 0 until value.length()) validateTree(value.get(i), depth + 1)
