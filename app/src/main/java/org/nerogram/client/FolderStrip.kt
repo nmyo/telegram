@@ -1,7 +1,7 @@
 package org.nerogram.client
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Easing
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
@@ -37,7 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private class FolderDrag(val from: Int, val width: Int, val origin: Int, val grab: Float) {
     var viewportLeft = 0f
@@ -56,7 +58,8 @@ private class FolderDrag(val from: Int, val width: Int, val origin: Int, val gra
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled: Boolean,
-                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null, onMenu: ((ChatFolder) -> Unit)? = null) {
+                         onSelect: (Int) -> Unit, onMove: ((Int, Int) -> Unit)? = null, onMenu: ((ChatFolder) -> Unit)? = null,
+                         swipePosition: () -> Float? = { null }) {
     val colors = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val scroll = rememberScrollState()
@@ -69,29 +72,35 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
     val contentWidth = starts.last() + inset
     var viewport by remember { mutableIntStateOf(0) }
     var drag by remember(folders) { mutableStateOf<FolderDrag?>(null) }
-    val left = remember { Animatable(0f) }
-    val right = remember { Animatable(0f) }
-    var previous by remember { mutableIntStateOf(-1) }
-    val ready = viewport > 0 && widths.all { it > 0 }
-    LaunchedEffect(selected, folders, starts, viewport, motionEnabled) {
-        val index = folders.indexOfFirst { it.id == selected }
-        if (!ready || index < 0) return@LaunchedEffect
-        val a = starts[index]
-        val b = starts[index + 1]
-        val center = ((a + b - viewport) / 2).coerceIn(0, (contentWidth - viewport).coerceAtLeast(0))
-        val animate = motionEnabled && previous != -1 && previous != selected
-        previous = selected
-        launch {
-            if (animate) {
-                val spec = tween<Float>(260, easing = Easing { t -> t * (2f - t) })
-                launch { left.animateTo(a.toFloat(), spec) }
-                right.animateTo(b.toFloat(), spec)
-            } else {
-                left.snapTo(a.toFloat())
-                right.snapTo(b.toFloat())
-            }
+    val selectedIndex = folders.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+    val position = remember(folders) { Animatable(selectedIndex.toFloat()) }
+    val preview by rememberUpdatedState(swipePosition)
+    val target by rememberUpdatedState(selectedIndex)
+    val ready = viewport > 0 && widths.isNotEmpty() && widths.all { it > 0 }
+    fun edgeAt(offset: Int): Float {
+        val value = position.value.coerceIn(0f, folders.lastIndex.toFloat())
+        val i = value.toInt()
+        val next = (i + 1).coerceAtMost(folders.lastIndex)
+        return starts[i + offset] + (starts[next + offset] - starts[i + offset]) * (value - i)
+    }
+    LaunchedEffect(folders, starts, viewport, motionEnabled) {
+        if (!ready) return@LaunchedEffect
+        fun center() {
+            val x = ((edgeAt(0) + edgeAt(1) - viewport) / 2f).roundToInt()
+                .coerceIn(0, (contentWidth - viewport).coerceAtLeast(0))
+            scroll.dispatchRawDelta((x - scroll.value).toFloat())
         }
-        if (motionEnabled) scroll.animateScrollTo(center) else scroll.scrollTo(center)
+        var initial = true
+        snapshotFlow { target to preview() }.collectLatest { (index, swipe) ->
+            val goal = if (motionEnabled && swipe != null) swipe else index.toFloat()
+            if (initial || !motionEnabled || swipe != null) {
+                position.snapTo(goal)
+                center()
+            } else {
+                position.animateTo(goal, tween(245)) { center() }
+            }
+            initial = false
+        }
     }
 
     LaunchedEffect(drag, starts, viewport) {
@@ -159,13 +168,13 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
                 }
             }
         }) {
-        key(folders) { FolderTabs(folders, selected, motionEnabled, drag, widths, onSelect,
+        key(folders) { FolderTabs(folders, selected, motionEnabled, drag, widths, onSelect, position,
             Modifier.horizontalScroll(scroll).selectableGroup().drawBehind {
             val pad = 13.dp.toPx()
             val line = 3.dp.toPx()
-            val width = right.value - left.value - 2 * pad
+            val width = edgeAt(1) - edgeAt(0) - 2 * pad
             if (drag == null && width > 0f) drawRoundRect(colors.primary,
-                Offset(left.value + pad, size.height - line), Size(width, line), CornerRadius(2.dp.toPx()))
+                Offset(edgeAt(0) + pad, size.height - line), Size(width, line), CornerRadius(2.dp.toPx()))
             }.padding(horizontal = 6.dp))
         }
     }
@@ -173,7 +182,8 @@ internal fun FolderStrip(folders: List<ChatFolder>, selected: Int, motionEnabled
 
 @Composable
 private fun FolderTabs(folders: List<ChatFolder>, selected: Int, motionEnabled: Boolean,
-                       drag: FolderDrag?, widths: MutableList<Int>, onSelect: (Int) -> Unit, modifier: Modifier) {
+                       drag: FolderDrag?, widths: MutableList<Int>, onSelect: (Int) -> Unit,
+                       position: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, modifier: Modifier) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Row(modifier) {
@@ -204,7 +214,7 @@ private fun FolderTabs(folders: List<ChatFolder>, selected: Int, motionEnabled: 
                     .selectable(chosen, role = Role.Tab) { onSelect(folder.id) }
                     .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                     Text(if (folder.id == 0) context.ui("全部") else folder.title,
-                        color = if (chosen) colors.primary else colors.onSurfaceVariant,
+                        color = lerp(colors.onSurfaceVariant, colors.primary, (1f - abs(position.value - index)).coerceIn(0f, 1f)),
                         fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }

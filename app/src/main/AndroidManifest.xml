@@ -20,6 +20,8 @@
         android:theme="@style/Theme.Nerogram">
         <service android:name=".TransferService" android:exported="false"
             android:foregroundServiceType="dataSync|mediaPlayback" />
+        <activity android:name=".BrowserActivity" android:exported="false" android:windowSoftInputMode="adjustResize"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
         <activity android:name=".PlaybackActivity" android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
             android:supportsPictureInPicture="true" android:launchMode="singleTop"

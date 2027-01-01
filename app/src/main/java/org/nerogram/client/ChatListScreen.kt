@@ -51,6 +51,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
     val data = if (search) state.results else state.chats
     val colors = MaterialTheme.colorScheme
     val folder = state.folder
+    var swipePosition by remember(state.account, folders, folder, search, motionEnabled) { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
     val list = key(folder) { rememberLazyListState() }
     if (!search) {
@@ -97,7 +98,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         FolderStrip(folders, folder, motionEnabled, onSelect = { id ->
                             if (id == folder) scope.launch { list.scrollToItem(0) }
                             else client.selectFolder(id)
-                        }, onMenu = onFolderMenu, onMove = { from, to ->
+                        }, swipePosition = { swipePosition }, onMenu = onFolderMenu, onMove = { from, to ->
                             val now = client.state.value
                             if (now.account == account && now.panel == Panel.CHATS && now.selected == null) {
                                 val moved = folders.toMutableList().apply { add(to, removeAt(from)) }
@@ -112,14 +113,20 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
             }
         }) { padding ->
         val swipeMode = context.getSharedPreferences("appearance", 0).getInt("chatSwipe", 0)
-        val swipe = if (search || swipeMode != 0 || folders.size < 2) Modifier else Modifier.pointerInput(folders, folder) {
+        val swipe = if (search || swipeMode != 0 || folders.size < 2) Modifier else Modifier.pointerInput(state.account, folders, folder, motionEnabled) {
             var distance = 0f
-            detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                val index = folders.indexOfFirst { it.id == folder }
-                if (index >= 0 && kotlin.math.abs(distance) >= minOf(72.dp.toPx(), size.width * 0.17f)) {
-                    folders.getOrNull(index + if (distance < 0) 1 else -1)?.let { client.selectFolder(it.id) }
-                }
-            }) { change, dx -> change.consume(); distance += dx }
+            val index = folders.indexOfFirst { it.id == folder }
+            if (index < 0) return@pointerInput
+            detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragCancel = { swipePosition = null }, onDragEnd = {
+                val next = folders.getOrNull(index + if (distance < 0) 1 else -1)
+                if (next != null && kotlin.math.abs(distance) >= minOf(72.dp.toPx(), size.width * 0.17f)) {
+                    client.selectFolder(next.id)
+                } else swipePosition = null
+            }) { change, dx ->
+                change.consume()
+                distance += dx
+                if (motionEnabled) swipePosition = folderSwipePosition(index, folders.size, distance, size.width)
+            }
         }
         val page = remember(folder) { FolderPage(folder, list, data) }
         SideEffect { page.chats = data }

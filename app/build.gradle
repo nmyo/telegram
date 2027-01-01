@@ -36,8 +36,8 @@ android {
         applicationId 'org.personal.telegram.web'
         minSdk 26
         targetSdk 36
-        versionCode 200074
-        versionName '2.0.74'
+        versionCode 200075
+        versionName '2.0.75'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64' }
         buildConfigField 'int', 'API_ID', apiId
         buildConfigField 'String', 'API_HASH', '"' + apiHash + '"'

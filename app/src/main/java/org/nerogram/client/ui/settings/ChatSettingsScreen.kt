@@ -39,7 +39,7 @@ internal fun ChatSettingsRoute(viewModel: ChatSettingsViewModel, onRecreate: () 
         onTheme = { viewModel.setTheme(it); onRecreate() },
         onMessageSize = { viewModel.setMessageSize(it); onRecreate() },
         onPalette = { viewModel.setPalette(it); onRecreate() },
-        onDynamicColors = { viewModel.setDynamicColors(it); onRecreate() },
+        onDynamicColors = viewModel::setDynamicColors,
         onRadius = { viewModel.setRadius(it); onRecreate() },
         onDensity = { viewModel.setDensity(it); onRecreate() },
         onPreviews = viewModel::setPreviews,
@@ -89,8 +89,8 @@ internal fun ChatSettingsScreen(
             item {
                 SettingsSection(ui("外观")) {
                     Box(Modifier.fillMaxWidth().padding(12.dp).background(chatBackdrop(backdrop), MaterialTheme.shapes.medium).padding(16.dp), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
-                        Text(ui("聊天预览"), Modifier.background(colors.primaryContainer, androidx.compose.foundation.shape.RoundedCornerShape(listOf(16,8,24)[state.radius].dp)).padding(12.dp),
-                            color = colors.onPrimaryContainer, fontSize = (14 + state.messageSizeIndex * 2).sp)
+                        Text(ui("聊天预览"), Modifier.background(colors.sentBubble(backdrop), androidx.compose.foundation.shape.RoundedCornerShape(listOf(17,6,24)[state.radius].dp)).padding(12.dp),
+                            color = colors.onSecondaryContainer, fontSize = (14 + state.messageSizeIndex * 2).sp)
                     }
                     ChoiceRow(R.drawable.ic_menu_gallery, ui("聊天背景"), backgrounds[backdrop]) {
                         dialog = ChoiceDialog(ui("聊天背景"), backgrounds, backdrop) { backdrop = it; prefs.edit().putInt("backdrop", it).apply() }
@@ -116,16 +116,20 @@ internal fun ChatSettingsScreen(
                     ChoiceRow(
                         icon = R.drawable.ic_menu_gallery,
                         title = ui("发出消息配色"),
-                        value = paletteLabels.getOrElse(state.palette) { paletteLabels.first() },
+                        value = if (Build.VERSION.SDK_INT >= 31 && state.dynamicColors) ui("跟随系统壁纸")
+                            else paletteLabels.getOrElse(state.palette) { paletteLabels.first() },
                         onClick = {
-                            dialog = ChoiceDialog(ui("发出消息配色"), paletteLabels, state.palette, onPalette)
+                            dialog = ChoiceDialog(ui("发出消息配色"), paletteLabels, state.palette) { choice ->
+                                if (Build.VERSION.SDK_INT >= 31) onDynamicColors(false)
+                                onPalette(choice)
+                            }
                         }
                     )
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         SettingsDivider()
                         ToggleRow(
                             icon = R.drawable.ic_menu_gallery,
-                            title = ui("动态取色"),
+                            title = ui("莫奈取色"),
                             checked = state.dynamicColors,
                             onCheckedChange = onDynamicColors
                         )

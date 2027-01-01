@@ -11,11 +11,11 @@ private fun insertUnreadDivider(rows: List<List<Message>>, anchor: Long, unreadC
     if (rows.isEmpty() || unreadCount <= 0 && anchor <= 0) return rows
     var index = -1
     if (anchor > 0) {
-        index = rows.indexOfFirst { group -> group.any { !it.outgoing && it.sponsored == null && it.id > anchor } }
+        index = rows.indexOfFirst { group -> group.any { !it.transportOutgoing && it.sponsored == null && it.id > anchor } }
     } else if (unreadCount > 0) {
         var remaining = unreadCount
         for (i in rows.indices.reversed()) {
-            val incoming = rows[i].count { !it.outgoing && it.sponsored == null }
+            val incoming = rows[i].count { !it.transportOutgoing && it.sponsored == null }
             if (incoming > 0) {
                 remaining -= incoming
                 if (remaining <= 0) { index = i; break }

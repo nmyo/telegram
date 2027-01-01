@@ -124,7 +124,7 @@ internal class MessageActions(
             }
         }
         val personal = chat.kind == ChatKind.PRIVATE || chat.kind == ChatKind.SECRET
-        if (chat.canReport && !message.outgoing && message.id > 0) {
+        if (chat.canReport && !message.transportOutgoing && message.id > 0) {
             actions[ui("举报")] = { session.reportChatFlow(listOf(message.id)) }
         }
         val label = ui(if (personal) "仅为我删除" else "删除")

@@ -416,6 +416,11 @@ class MainActivity : ComponentActivity() {
                 confirm(ui("退出 %s？").format(device.name.ifBlank { ui("未知设备") }),
                     ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
             }, power = { (application as NeroApp).notices.refreshPower() }, recreate = ::recreate,
+            monet = {
+                val settingsState by chatSettingsViewModel.state.collectAsStateWithLifecycle()
+                org.nerogram.client.ui.settings.ToggleRow(R.drawable.ic_menu_gallery, ui("莫奈取色"),
+                    settingsState.dynamicColors, chatSettingsViewModel::setDynamicColors)
+            },
             chat = { ChatSettingsRoute(chatSettingsViewModel) { recreate() } },
             storage = { DataStorageRoute(dataStorageViewModel, client, settings) { dialog = proxySettings(client, account) } })
     }
@@ -587,7 +592,7 @@ class MainActivity : ComponentActivity() {
         canSend(id) && pick == null && (!command || copying == null)
 
     internal fun protectedMedia(id: Long, message: Message) {
-        if (message.shareable || message.selfDestruct && message.outgoing || message.attachment == null) return
+        if (message.shareable || message.selfDestruct && message.transportOutgoing || message.attachment == null) return
         if (message.attachment.kind !in listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.AUDIO, MediaKind.VOICE)) {
             Toast.makeText(this, ui("不支持安全预览此文件"), Toast.LENGTH_SHORT).show()
             return
@@ -707,7 +712,7 @@ class MainActivity : ComponentActivity() {
                         else if (!file.downloading) client.download(file.fileId)
                     } else viewMedia(this, client, chat.id, message)
                 }, onWeb = bot::openUrl,
-                onBot = { close(); bot.openBotApp(chat.id, it.userId, it.menuUrl, it.name.ifBlank { chat.title }) },
+                onBot = { close(); bot.openBotApp(chat.id, it.userId, it.menuUrl) },
                 onMenu = { close(); actions.chatMenu(chat.id, jump) })
         }
     }
@@ -744,7 +749,7 @@ class MainActivity : ComponentActivity() {
             val state = client.state.value
             val bot = state.bot?.takeIf { state.auth == Auth.READY && state.selected?.id == id }
             if (bot != null && (bot.menuUrl.isNotBlank() || bot.hasMainWebApp))
-                this@MainActivity.bot.openBotApp(id, bot.userId, bot.menuUrl, bot.name)
+                this@MainActivity.bot.openBotApp(id, bot.userId, bot.menuUrl)
             else chooseCommand()
         }
         fun submitMessage() {

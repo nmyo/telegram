@@ -2,8 +2,6 @@ package org.nerogram.client
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,14 +73,8 @@ internal class BotActions(val host: MainActivity, val client: Client, val show: 
     }
 
     fun openUrl(url: String) {
-        launchUrl(url)
+        host.openWebLink(url)
     }
-
-    private fun launchUrl(url: String, title: String = ""): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-        if (title.isNotBlank()) intent.putExtra(Intent.EXTRA_TITLE, title)
-        host.startActivity(intent)
-    }.onFailure { notice(host.ui("无法打开链接")) }.isSuccess
 
     fun pressButton(chatId: Long, message: Message, button: MessageButton) {
         when (button.kind) {
@@ -127,7 +119,7 @@ internal class BotActions(val host: MainActivity, val client: Client, val show: 
                     ?: selected?.id?.takeIf { selected.kind == ChatKind.PRIVATE }
                     ?: message.senderId.takeIf { it > 0 }
                 if (button.value.isNotBlank() || bot != null && bot > 0) {
-                    openBotApp(chatId, bot ?: 0L, button.value, selected?.title.orEmpty())
+                    openBotApp(chatId, bot ?: 0L, button.value)
                 } else notice(host.ui("无法打开此按钮"))
             }
             ButtonKind.COPY -> {
@@ -161,7 +153,7 @@ internal class BotActions(val host: MainActivity, val client: Client, val show: 
         }
     }
 
-    fun openBotApp(chatId: Long, botUserId: Long, rawUrl: String, title: String) {
+    fun openBotApp(chatId: Long, botUserId: Long, rawUrl: String) {
         val state = client.state.value
         if (state.auth != Auth.READY || state.selected?.id != chatId) return
         val account = state.account
@@ -198,7 +190,7 @@ internal class BotActions(val host: MainActivity, val client: Client, val show: 
                                 close()
                             } else {
                                 launched = true
-                                if (!launchUrl(url, title.ifBlank { host.ui("机器人页面") })) close()
+                                if (!host.openWebLink(url)) close()
                             }
                         }
                         Lifecycle.Event.ON_DESTROY -> close()

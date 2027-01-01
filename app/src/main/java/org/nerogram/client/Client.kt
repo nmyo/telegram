@@ -61,16 +61,20 @@ data class Message(val id: Long, val text: String, val outgoing: Boolean, val da
     val contentOpened: Boolean = false, val senderId: Long = 0, val viaBotId: Long = 0, val sponsored: SponsoredMessage? = null,
     val unreadDivider: Boolean = false, val forwardChatId: Long = 0, val forwardMessageId: Long = 0,
     val forwardUserId: Long = 0, val edited: Boolean = false,
-    val styles: List<MessageStyle> = emptyList(), val editSource: String? = null, val poll: PollBallot? = null)
+    val styles: List<MessageStyle> = emptyList(), val editSource: String? = null, val poll: PollBallot? = null,
+    // Preserve TDLib direction only for permissions and server unread accounting.
+    val forwardedByMe: Boolean = false)
+
+internal val Message.transportOutgoing: Boolean get() = outgoing || forwardedByMe
 
 internal val Message.alignAsSent: Boolean get() = outgoing && forwardFrom.isBlank()
 
 internal fun Message.sameAlbum(other: Message?) = albumId != 0L && other?.albumId == albumId &&
-    outgoing == other.outgoing
+    alignAsSent == other.alignAsSent && transportOutgoing == other.transportOutgoing
 
 internal fun Message.senderHeading(chat: Chat): String = when {
     chat.kind == ChatKind.CHANNEL && forwardFrom.isNotBlank() -> chat.title
-    outgoing -> ""
+    transportOutgoing -> ""
     else -> sender
 }
 
@@ -94,6 +98,9 @@ internal fun List<Message>.conversationRows(): List<List<Message>> {
 }
 
 // Cross a neighbour's midpoint with the leading edge, even for unequal tab widths.
+internal fun folderSwipePosition(index: Int, count: Int, distance: Float, width: Int): Float =
+    (index - (distance / width.coerceAtLeast(1)).coerceIn(-1f, 1f)).coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
+
 internal inline fun folderDropIndex(from: Int, left: Float, width: Int, count: Int, center: (Int) -> Float): Int {
     var target = from
     while (target > 0 && left < center(target - 1)) target--

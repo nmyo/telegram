@@ -8,15 +8,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionTest {
+    @Test fun folderPreviewFollowsFingerAndStopsAtAdjacentTab() {
+        assertEquals(1.25f, folderSwipePosition(1, 4, -100f, 400), .001f)
+        assertEquals(.75f, folderSwipePosition(1, 4, 100f, 400), .001f)
+        assertEquals(2f, folderSwipePosition(1, 4, -900f, 400), .001f)
+        assertEquals(0f, folderSwipePosition(0, 4, 90f, 400), .001f)
+        assertEquals(3f, folderSwipePosition(3, 4, -90f, 400), .001f)
+    }
+
     @Test fun forwardedBubblesStayLeftWithoutChangingSendOwnership() {
         val timeline = Timeline()
         val own = msg(1).put("is_outgoing", true)
         assertTrue(timeline.message(own).alignAsSent)
         assertFalse(timeline.message(msg(2)).alignAsSent)
-        for (origin in listOf(td("messageOriginChannel", "chat_id" to -1001),
+        for (origin in listOf(td("messageOriginChannel", "chat_id" to -1001), td("messageOriginChat", "chat_id" to -1002),
             td("messageOriginHiddenUser", "sender_name" to "Alice"), td("messageOriginUser", "sender_user_id" to 12))) {
             val forwarded = timeline.message(own.put("forward_info", td("messageForwardInfo", "origin" to origin)))
-            assertTrue(forwarded.outgoing)
+            assertFalse(forwarded.outgoing)
+            assertTrue(forwarded.transportOutgoing)
+            assertFalse(forwarded.editableText)
+            assertNull(forwarded.editSource)
             assertFalse(forwarded.alignAsSent)
         }
     }

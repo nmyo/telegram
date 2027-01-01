@@ -120,7 +120,7 @@ internal class Timeline {
     }
 
     private fun JSONObject.sentOutgoing() = optJSONObject("last_message")?.let {
-        it.optBoolean("is_outgoing") && it.optJSONObject("sending_state") == null
+        it.optBoolean("is_outgoing") && it.optJSONObject("sending_state") == null && forwardOrigin(it) == null
     } == true
 
     private fun JSONObject.mainPosition(): JSONObject? {
@@ -193,10 +193,11 @@ internal class Timeline {
         val content = raw.getJSONObject("content")
         val text = content.body()
         val origin = forwardOrigin(raw)
-        return Message(raw.getLong("id"), text, raw.optBoolean("is_outgoing"),
-            raw.optInt("date"), name.orEmpty(), status,
+        val outgoing = raw.optBoolean("is_outgoing") && origin == null
+        return Message(raw.getLong("id"), text, outgoing,
+            raw.optInt("date"), name.orEmpty(), if (origin == null) status else "",
             content.attachment(!shareable || selfDestruct), shareable,
-            raw.optBoolean("is_outgoing") && content.type == "messageText",
+            outgoing && content.type == "messageText",
             raw.optJSONObject("reply_to")?.optLong("message_id") ?: 0,
             if (sender?.type == "messageSenderUser") users[sender.optLong("user_id")]?.username.orEmpty() else "",
             if (secret) emptyList() else content.messageLinks(text),
@@ -210,7 +211,7 @@ internal class Timeline {
             raw.optLong("via_bot_user_id"), null, false,
             origin?.chatId ?: 0L, origin?.messageId ?: 0L, origin?.userId ?: 0L,
             raw.optInt("edit_date") > 0, content.messageStyles(text),
-            if (raw.optBoolean("is_outgoing")) content.editSource() else null, content.ballot())
+            if (outgoing) content.editSource() else null, content.ballot(), forwardedByMe = origin != null && raw.optBoolean("is_outgoing"))
     }
 
     private data class ForwardOrigin(val label: String, val chatId: Long = 0L,

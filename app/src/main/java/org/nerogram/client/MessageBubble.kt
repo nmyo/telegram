@@ -54,7 +54,7 @@ private class BubbleScope(
         if (messages.any { it.edited }) activity.ui("已编辑") else "",
         if (timestamps) DateFormat.format("HH:mm", Date(messages.last().date * 1000L)).toString() else "",
         messages.map { it.status }.filter { it.isNotBlank() }.distinct().joinToString(" ").ifEmpty {
-            chat.receipt(messages.maxOf { it.id }, messages.last().outgoing)
+            chat.receipt(messages.maxOf { it.id }, messages.all { it.alignAsSent })
         }
     ).filter { it.isNotBlank() }.joinToString("  ")
 
@@ -106,7 +106,14 @@ internal fun MessageBubble(
         context.loadThumbnails(), client.state.value.account, kind, chat, selection, toggle)
     val clear = group.size == 1 && first.bubbleContent().isBareAttachment() &&
         (first.attachment?.kind == MediaKind.STICKER || first.attachment?.roundVideo == true)
-    val background = when { clear -> Color.Transparent; alignEnd -> colors.secondaryContainer; else -> colors.surface }
+    val background = when {
+        clear -> Color.Transparent
+        alignEnd -> {
+            val backdrop = prefs.getInt("backdrop", 0)
+            remember(colors, backdrop) { colors.sentBubble(backdrop) }
+        }
+        else -> colors.surface
+    }
     val width = LocalConfiguration.current.screenWidthDp - 60
     Row(Modifier.fillMaxWidth().background(actionColor(if (active) colors.primary.copy(alpha = .14f) else Color.Transparent)),
         verticalAlignment = Alignment.Bottom) {

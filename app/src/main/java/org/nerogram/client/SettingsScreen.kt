@@ -38,7 +38,7 @@ private val categories = listOf(
 
 @Composable
 private fun SettingsHome(client: Client, state: Screen, pictures: Pictures, account: AccountInfo?, language: String,
-    open: (String) -> Unit, photo: () -> Unit) {
+    open: (String) -> Unit, photo: () -> Unit, monet: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val me = state.profile
@@ -78,6 +78,10 @@ private fun SettingsHome(client: Client, state: Screen, pictures: Pictures, acco
                                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(painterResource(R.drawable.ic_settings_next), null, Modifier.size(18.dp), colors.onSurfaceVariant)
+                        }
+                        if (category.title == "聊天设置" && android.os.Build.VERSION.SDK_INT >= 31) {
+                            HorizontalDivider(Modifier.padding(start = 64.dp), color = colors.outlineVariant.copy(alpha = .55f))
+                            monet()
                         }
                         if (index < group.lastIndex) HorizontalDivider(Modifier.padding(start = 64.dp), color = colors.outlineVariant.copy(alpha = .55f))
                     }
@@ -119,7 +123,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
     accounts: List<AccountInfo>, folderList: List<ChatFolder>, settings: AccountSettings,
     back: () -> Unit, open: (String) -> Unit, photo: () -> Unit, username: () -> Unit,
     switch: (Int, String) -> Unit, logout: () -> Unit, move: (List<ChatFolder>) -> Unit, terminate: (Device) -> Unit,
-    power: (Boolean) -> Unit, recreate: () -> Unit, chat: @Composable () -> Unit, storage: @Composable () -> Unit) {
+    power: (Boolean) -> Unit, recreate: () -> Unit, monet: @Composable () -> Unit, chat: @Composable () -> Unit, storage: @Composable () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val english = ctx.ui("设置") == "Settings"
@@ -151,7 +155,7 @@ internal fun SettingsScreen(client: Client, pictures: Pictures, page: String?, p
             holder.SaveableStateProvider(section) {
                 when (section) {
                     "设置" -> SettingsHome(client, state, pictures, accounts.find { it.slot == state.account },
-                        if (english) "English" else "简体中文", open, photo)
+                        if (english) "English" else "简体中文", open, photo, monet)
                     "聊天设置" -> chat()
                     "数据与存储" -> storage()
                     "省电" -> PowerOptions(prefs, power)

@@ -13,6 +13,10 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -148,8 +152,15 @@ fun NeroTheme(
         2 -> true
         else -> isSystemInDarkTheme()
     }
-    val dynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        appearance.getBoolean("dynamicColors", true)
+    var monet by remember(appearance) { mutableStateOf(appearance.getBoolean("dynamicColors", true)) }
+    DisposableEffect(appearance) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "dynamicColors") monet = prefs.getBoolean(key, true)
+        }
+        appearance.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { appearance.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val dynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && monet
     val colors = when {
         dynamicColor -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         else -> brandScheme(dark, palette ?: appearance.getInt("palette", 0))

@@ -1,8 +1,6 @@
 package org.nerogram.client
 
-import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -47,8 +45,7 @@ internal fun SponsorLink(client: Client, url: String, clear: () -> Unit) {
     fun launch() {
         clear()
         if (target == null) return
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addCategory(Intent.CATEGORY_BROWSABLE)) }
-            .onFailure { Toast.makeText(context, context.ui("无法打开链接"), Toast.LENGTH_SHORT).show() }
+        context.openWebLink(target)
     }
     val host = target?.let { Uri.parse(it).host?.lowercase() }
     if (host == null) {

@@ -1,8 +1,5 @@
 package org.nerogram.client
 
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -274,10 +271,7 @@ internal fun MessageText(m: Message, style: TextStyle, modifier: Modifier = Modi
     var pending by remember(m.id, text, links) { mutableStateOf<MessageLink?>(null) }
     fun open(link: MessageLink) {
         if (m.sponsored != null || link.isCommand || link.isTag || link.userId > 0 || publicHandle.matches(link.url)) return mention(link)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addCategory(Intent.CATEGORY_BROWSABLE)
-        runCatching { context.startActivity(intent) }.onFailure {
-            Toast.makeText(context, context.ui("无法打开链接"), Toast.LENGTH_SHORT).show()
-        }
+        context.openWebLink(link.url)
     }
     val activate by rememberUpdatedState<(MessageLink) -> Unit>({ if (it in spoilers) revealed = true else if (it.hidden) pending = it else open(it) })
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }

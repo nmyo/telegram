@@ -8,6 +8,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,13 +37,33 @@ internal fun SettingsSlider(value: Float, onValueChange: (Float) -> Unit, steps:
 }
 
 @Composable
-internal fun chatBackdrop(index: Int) = MaterialTheme.colorScheme.run {
+internal fun chatBackdrop(index: Int) = MaterialTheme.colorScheme.chatBackground(index)
+
+internal fun ColorScheme.chatBackground(index: Int) = run {
     when (index) {
-        1 -> primaryContainer.copy(alpha = .35f)
-        2 -> tertiaryContainer.copy(alpha = .35f)
+        1 -> primaryContainer.copy(alpha = .35f).compositeOver(surface)
+        2 -> tertiaryContainer.copy(alpha = .35f).compositeOver(surface)
         3 -> surfaceContainerHighest
         else -> surfaceContainerLow
     }
+}
+
+internal fun colorContrast(first: Color, second: Color): Float {
+    val a = first.luminance() + .05f
+    val b = second.luminance() + .05f
+    return maxOf(a, b) / minOf(a, b)
+}
+
+internal fun ColorScheme.sentBubble(index: Int): Color {
+    val background = chatBackground(index)
+    val tint = if (background.luminance() > .45f) Color.Black else Color.White
+    // Retain the chosen hue and adjust only as far as needed for legibility.
+    for (step in 0..20) {
+        val candidate = tint.copy(alpha = step * .025f).compositeOver(secondaryContainer)
+        if (colorContrast(candidate, background) >= 1.35f && colorContrast(candidate, onSecondaryContainer) >= 4.5f)
+            return candidate
+    }
+    return secondaryContainer
 }
 
 @Composable
