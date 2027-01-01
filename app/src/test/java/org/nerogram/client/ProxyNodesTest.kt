@@ -62,6 +62,22 @@ class ProxyNodesTest {
         }
     }
 
+    @Test fun mieruSubscriptionAndMultiPortLinks() {
+        val nodes = parseNodes("""proxies:
+  - {type: vless, server: example.org, port: 443, uuid: test}
+  - {type: mieru, server: example.org, port-range: 1000-2000, username: user, password: demo, transport: UDP, multiplexing: MULTIPLEXING_LOW}
+  - {type: snell, server: example.org, port: 8443, psk: demo, version: 4}
+  - {type: direct, name: skip}""")
+        assertEquals(3, nodes.size)
+        assertEquals("1000-2000", nodes[1].outbound!!.getString("port-range"))
+        assertEquals("demo", nodes[2].outbound!!.getString("psk"))
+        val links = parseNodeLinks("mierus://test:p%3Aq@example.org?port=443&protocol=TCP&port=9000-9100&protocol=UDP")
+        assertEquals(2, links.size)
+        assertEquals("p:q", links[0].outbound!!.getString("password"))
+        assertEquals("UDP", links[1].outbound!!.getString("transport"))
+        assertThrows(IllegalArgumentException::class.java) { parseNodeLinks("mierus://a:b@example.org?port=500-1&protocol=UDP") }
+    }
+
     @Test fun yamlAndSavedProfiles() {
         val yaml = """mixed-port: 7890
 proxies:

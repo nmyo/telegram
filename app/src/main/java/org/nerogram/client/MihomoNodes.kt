@@ -60,13 +60,21 @@ internal fun mihomoNode(source: JSONObject): JSONObject {
 }
 
 private fun checkedNode(node: JSONObject): JSONObject {
-    require(node.getString("type") in setOf("ss", "socks5", "http", "vless", "vmess", "trojan", "hysteria2", "tuic"))
-    require(node.getString("server").isNotBlank() && node.getInt("port") in 1..65535)
+    val type = node.getString("type")
+    require(type in setOf("ss", "ssr", "socks5", "http", "vmess", "vless", "snell", "trojan", "hysteria", "hysteria2",
+        "wireguard", "tuic", "shadowquic", "gost-relay", "ssh", "mieru", "anytls", "sudoku", "masque", "trusttunnel",
+        "naive", "openvpn", "tailscale", "zerotier", "easytier"))
+    if (type == "mieru") require(node.getString("transport").uppercase() in setOf("TCP", "UDP"))
+    if (type !in setOf("tailscale", "zerotier", "easytier", "openvpn") && !node.has("peers")) {
+        require(node.getString("server").isNotBlank())
+        if (type == "mieru" && node.has("port-range")) {
+            val range = node.getString("port-range").split('-').map(String::toInt)
+            require(range.size == 2 && range[0] in 1..65535 && range[1] in range[0]..65535)
+        } else if (!node.has("ports")) require(node.getInt("port") in 1..65535)
+    }
     // Never import providers, local key paths, plugins, dialers, listeners or controllers.
-    val allowed = setOf("type", "server", "port", "uuid", "cipher", "alterId", "username", "password", "flow",
-        "encryption", "tls", "sni", "servername", "alpn", "network", "client-fingerprint", "reality-opts", "ws-opts",
-        "grpc-opts", "xhttp-opts", "h2-opts", "http-opts", "obfs", "obfs-password", "udp", "packet-encoding",
-        "skip-cert-verify", "token", "congestion-controller", "udp-relay-mode", "fingerprint")
+    val blocked = setOf("name", "interface-name", "routing-mark", "dialer-proxy", "proxy-providers", "external-controller",
+        "listeners", "mixed-port", "socks-port", "allow-lan", "bind-address", "tun", "rules", "dns-listen", "proxy-groups", "providers", "proxies", "config-path", "state-dir")
     require(!node.has("plugin") && !node.has("dialer-proxy"))
-    return JSONObject().apply { for (key in allowed) if (node.has(key)) put(key, node.get(key)) }
+    return JSONObject().apply { for (key in node.keys()) if (key !in blocked) put(key, node.get(key)) }
 }

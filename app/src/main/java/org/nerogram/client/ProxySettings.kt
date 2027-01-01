@@ -123,10 +123,15 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         val list = try {
             withContext(Dispatchers.IO) { if (remote) subscription(address) else parseNodeLinks(input) }
         } catch (e: CancellationException) { throw e }
+        catch (_: LinkageError) {
+            status = ui("导入失败，请检查订阅或节点格式")
+            return false
+        }
         catch (_: Exception) {
             status = ui("导入失败，请检查订阅或节点格式")
             return false
         }
+        expanded = false
         index = list.indexOfFirst { it.label == previous }.coerceAtLeast(0)
         nodes = list
         if (remote) {
@@ -217,10 +222,10 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                             ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Uri) { url = it; status = "" }
                             TextButton({ importNodes(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
                             ProxyField(ui("节点链接"), input, editable, KeyboardType.Password) { input = it }
-                            Text("VLESS · REALITY · SS · SOCKS · HTTP · MTProxy", style = MaterialTheme.typography.bodySmall)
+                            Text("Mihomo · Mieru · VLESS · SS · MTProxy", style = MaterialTheme.typography.bodySmall)
                             TextButton({ importNodes(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
                             if (nodes.isNotEmpty()) Column {
-                                val node = nodes[index]
+                                val node = nodes.getOrNull(index) ?: nodes.first()
                                 OutlinedButton({ expanded = !expanded }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
                                     Text("${index + 1}/${nodes.size} · ${node.label} ▾", maxLines = 2)
                                 }

@@ -19,6 +19,26 @@ private fun decode(value: String) = URLDecoder.decode(value.replace("+", "%2B"),
 private fun base64(value: String) = String(Base64.getDecoder().decode(value.filterNot(Char::isWhitespace)
     .replace('-', '+').replace('_', '/')), Charsets.UTF_8)
 
+private fun linkNodes(line: String): List<ProxyNode> {
+    if (!line.startsWith("mierus://") && !line.startsWith("mieru://")) return listOf(fromLink(line))
+    val uri = URI(line)
+    val host = requireNotNull(uri.host).removeSurrounding("[", "]")
+    val auth = requireNotNull(uri.rawUserInfo)
+    require(':' in auth)
+    val query = uri.rawQuery.orEmpty().split('&').groupBy({ it.substringBefore('=') }, { decode(it.substringAfter('=', "")) })
+    val ports = query["port"] ?: listOf(uri.port.toString())
+    val protocols = query["protocol"] ?: listOf(query["transport"]?.first() ?: "TCP")
+    require(ports.size == protocols.size && ports.size <= 1000)
+    val name = uri.fragment.orEmpty().ifBlank { query["profile"]?.first() ?: host }
+    return ports.zip(protocols).map { (port, protocol) ->
+        val node = obj("type" to "mieru", "server" to host, "username" to decode(auth.substringBefore(':')),
+            "password" to decode(auth.substringAfter(':')), "transport" to protocol.uppercase(), "udp" to true)
+        if ('-' in port) node.put("port-range", port) else node.put("port", port.toInt())
+        for (key in listOf("multiplexing", "handshake-mode", "traffic-pattern")) query[key]?.first()?.let { node.put(key, it) }
+        ProxyNode("$name:$port/$protocol".take(80), mihomoNode(node))
+    }
+}
+
 private fun fromLink(line: String): ProxyNode {
     val name = decode(line.substringAfter('#', "")).take(80)
     var link = line.substringBefore('#')
@@ -68,6 +88,8 @@ private fun fromLink(line: String): ProxyNode {
             settings.put("user", q["user"] ?: pair.substringBefore(':')).put("pass", q["pass"] ?: pair.substringAfter(':', ""))
             if (scheme.startsWith("http")) "http" else "socks"
         }
+        "anytls" -> return ProxyNode(label, mihomoNode(obj("type" to scheme, "server" to host, "port" to port,
+            "password" to auth, "sni" to (q["sni"] ?: host))))
         "trojan" -> { settings.put("password", auth); "trojan" }
         "hy2", "hysteria2" -> { settings.put("version", 2); "hysteria" }
         else -> error("Unknown link")
@@ -103,7 +125,9 @@ private fun validateTree(value: Any, depth: Int = 0) {
     require(depth < 32)
     when (value) {
         is JSONObject -> for (key in value.keys()) {
-            require(!key.endsWith("file", true) && key.lowercase() !in setOf("echconfiglist", "sockopt", "reverse", "certificate", "private-key", "path-file", "download-settings"))
+            require(!key.endsWith("file", true) && key.lowercase() !in setOf("echconfiglist", "sockopt", "reverse", "certificate", "path-file", "download-settings", "config-path", "state-dir"))
+            if (key.equals("private-key", true)) require(value.optString("type") in setOf("wireguard", "ssh") &&
+                (value.getString(key).startsWith("-----BEGIN ") || Regex("[A-Za-z0-9+/]{43}=").matches(value.getString(key))))
             validateTree(value.get(key), depth + 1)
         }
         is JSONArray -> for (i in 0 until value.length()) validateTree(value.get(i), depth + 1)
@@ -113,10 +137,10 @@ private fun validateTree(value: Any, depth: Int = 0) {
 // Manual input accepts share links only. Structured profiles belong to HTTPS subscriptions.
 internal fun parseNodeLinks(source: String): List<ProxyNode> {
     require(source.length in 1..1048576)
-    val nodes = source.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(1001).map {
+    val nodes = source.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(1001).flatMap {
         require(Regex("[a-z0-9]+://\\S+").matches(it))
-        fromLink(it)
-    }.toList()
+        linkNodes(it)
+    }.take(1001).toList()
     require(nodes.size in 1..1000)
     return nodes
 }
@@ -154,7 +178,7 @@ internal fun parseNodes(source: String): List<ProxyNode> {
                 }
             }
         }
-    } else text.lineSequence().mapNotNull { runCatching { fromLink(it.trim()) }.getOrNull() }.take(1001).toList()
+    } else text.lineSequence().flatMap { runCatching { linkNodes(it.trim()) }.getOrDefault(emptyList()) }.take(1001).toList()
     require(nodes.size in 1..1000)
     return nodes
 }
