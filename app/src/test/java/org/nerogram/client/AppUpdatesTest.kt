@@ -94,6 +94,24 @@ class AppUpdatesTest {
         return kotlinx.coroutines.runBlocking { latestRelease(http) }
     }
 
+    @Test fun proxyRecoversWhenBothGithubHostsInitiallyReset() {
+        val attempts = mutableListOf<String>()
+        val http = updateTransport(proxies(socks5("127.0.0.1", "23456", "", "")!!)).newBuilder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                attempts.add(request.url.host)
+                if (attempts.size <= 2) throw java.net.SocketException("reset")
+                okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .message("fixture").code(200).body(okhttp3.ResponseBody.create(null, release(url).toString())).build()
+            }.build()
+        assertEquals(url, kotlinx.coroutines.runBlocking { latestRelease(http) }.download)
+        assertEquals(listOf("api.github.com", "github.com", "api.github.com"), attempts)
+    }
+
+    @Test fun rateLimitedApiAcceptsOfficialRelativeRedirect() {
+        assertEquals(url, checkFallback(429, "/nmyo/telegram/releases/tag/$tag").download)
+    }
+
     @Test fun transientApi404UsesOfficialReleasePage() {
         assertEquals(url, checkFallback(404).download)
     }
