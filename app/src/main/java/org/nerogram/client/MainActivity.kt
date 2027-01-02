@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import org.nerogram.client.ui.MainMemory
@@ -423,11 +422,6 @@ class MainActivity : ComponentActivity() {
                 confirm(ui("退出 %s？").format(device.name.ifBlank { ui("未知设备") }),
                     ui("该设备需要重新登录。不会退出当前设备。"), ui("注销")) { client.terminate(device) }
             }, power = { (application as NeroApp).notices.refreshPower() }, recreate = ::recreate,
-            monet = {
-                val settingsState by chatSettingsViewModel.state.collectAsStateWithLifecycle()
-                org.nerogram.client.ui.settings.ToggleRow(R.drawable.ic_menu_gallery, ui("莫奈取色"),
-                    settingsState.dynamicColors, chatSettingsViewModel::setDynamicColors)
-            },
             chat = { ChatSettingsRoute(chatSettingsViewModel) { recreate() } },
             storage = { DataStorageRoute(dataStorageViewModel, client, settings) { proxyPage = true } })
     }
