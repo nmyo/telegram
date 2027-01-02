@@ -48,6 +48,8 @@ private class UpdateSockets(val server: String, val proxyPort: Int, val user: By
             val host = target.hostString.toByteArray()
             require(host.size in 1..255 && user.size <= 255 && password.size <= 255)
             super.connect(InetSocketAddress(server, proxyPort), timeout)
+            val readTimeout = soTimeout
+            soTimeout = if (readTimeout > 0) readTimeout else timeout.coerceAtLeast(1000)
             val input = DataInputStream(getInputStream())
             val output = DataOutputStream(getOutputStream())
             val method = if (user.isEmpty() && password.isEmpty()) 0 else 2
@@ -69,6 +71,7 @@ private class UpdateSockets(val server: String, val proxyPort: Int, val user: By
                 else -> throw IOException()
             }
             input.readFully(ByteArray(length + 2))
+            soTimeout = readTimeout
         }
     }
     override fun createSocket(host: String, port: Int): Socket = throw IOException()

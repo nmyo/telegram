@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private var page by mutableStateOf<Page?>(null)
     private var rendered by mutableStateOf<Screen?>(null)
     private var dialog by mutableStateOf<Popup?>(null)
+    private var proxyPage by mutableStateOf(false)
     internal var menuAnchor: androidx.compose.ui.unit.IntOffset? = null
         private set
 
@@ -218,6 +219,11 @@ class MainActivity : ComponentActivity() {
             if (current.auth == Auth.READY && current.chat == null && current.panel != Panel.SEARCH && settingsPath == null)
                 MainNavigation(current.panel, client, pictures, state.account, state.ownAvatar?.small ?: 0, state.notificationCount)
         }
+        if (proxyPage) Surface(Modifier.fillMaxSize().pageEntrance(current.account)) {
+            Box(Modifier.safeDrawingPadding()) {
+                ProxyScreen(client, current.account) { hideKeyboard(); proxyPage = false }
+            }
+        }
         buttonMenu?.let { menu -> ActionButtons(menu) { buttonMenu = null } }
         profile?.let { content ->
             BackHandler { profile = null }
@@ -302,6 +308,7 @@ class MainActivity : ComponentActivity() {
             memory = MainMemory(s.account)
         }
         if (page != key) {
+            proxyPage = false
             portrait = null
             profile = null
             cancelPick()
@@ -341,7 +348,7 @@ class MainActivity : ComponentActivity() {
         }
         val back = auth.canEditPhone || returnAccount() != null
         LoginScreen(client, account, auth, title, prompt, if (back) ::goBack else null) {
-            dialog = proxySettings(client, account)
+            proxyPage = true
         }
     }
 
@@ -422,7 +429,7 @@ class MainActivity : ComponentActivity() {
                     settingsState.dynamicColors, chatSettingsViewModel::setDynamicColors)
             },
             chat = { ChatSettingsRoute(chatSettingsViewModel) { recreate() } },
-            storage = { DataStorageRoute(dataStorageViewModel, client, settings) { dialog = proxySettings(client, account) } })
+            storage = { DataStorageRoute(dataStorageViewModel, client, settings) { proxyPage = true } })
     }
 
     private fun Screen.orderedFolders() = this@MainActivity.orderedFolders(this)
@@ -440,7 +447,7 @@ class MainActivity : ComponentActivity() {
     private fun Chats(state: Screen, searching: Boolean) {
         val folders = remember(state.folders, folderRevision) { state.orderedFolders() }
         ChatListScreen(client, pictures, memory, state.query.takeIf { searching }, compact, folders, motionEnabled(),
-            proxy = { dialog = proxySettings(client, state.account) },
+            proxy = { proxyPage = true },
             onFolderMenu = { folder, action ->
                 val now = client.state.value
                 if (now.account == state.account && now.panel == Panel.CHATS && now.selected == null && now.orderedFolders() == folders) {

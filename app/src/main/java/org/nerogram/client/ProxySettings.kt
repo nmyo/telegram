@@ -1,6 +1,12 @@
 package org.nerogram.client
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import org.nerogram.client.ui.settings.SettingsSection
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -50,13 +56,9 @@ internal fun proxySave(id: Int, proxy: JSONObject, enabled: Boolean): JSONObject
         "comment" to "NeroGram").apply { if (id != 0) put("proxy_id", id) }
 
 // Native SOCKS5 stays in TDLib; imported profiles are encrypted separately by Mihomo.
-internal fun Activity.proxySettings(client: Client, account: Int): Popup = { dismiss ->
-    key(client, account) { ProxyDialog(client, account, dismiss) }
-}
-
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Unit) {
+internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val mihomo = (application as NeroApp).mihomo
     var imported by remember { mutableStateOf(false) }
@@ -65,7 +67,6 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
     var input by remember { mutableStateOf("") }
     var nodes by remember { mutableStateOf(emptyList<ProxyNode>()) }
     var index by remember { mutableIntStateOf(0) }
-    var expanded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var editable by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
@@ -119,7 +120,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
     suspend fun refresh(remote: Boolean): Boolean {
         status = ui("正在导入…")
         val address = url.trim()
-        val previous = nodes.getOrNull(index)?.label
+        val previous = nodes.getOrNull(index)
         val list = try {
             withContext(Dispatchers.IO) { if (remote) subscription(address) else parseNodeLinks(input) }
         } catch (e: CancellationException) { throw e }
@@ -131,8 +132,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
             status = ui("导入失败，请检查订阅或节点格式")
             return false
         }
-        expanded = false
-        index = list.indexOfFirst { it.label == previous }.coerceAtLeast(0)
+        index = list.indexOfFirst { it.label == previous?.label && it.protocol == previous.protocol }.coerceAtLeast(0)
         nodes = list
         if (remote) {
             loadedUrl = address
@@ -186,7 +186,7 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                             process = null
                         }
                         dismiss()
-                        Toast.makeText(this@ProxyDialog, ui("已保存"), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@ProxyScreen, ui("已保存"), Toast.LENGTH_SHORT).show()
                     } else status = ui("保存失败，请检查代理配置")
                 }
             } catch (e: CancellationException) { throw e }
@@ -195,10 +195,14 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
         }
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!saving) dismiss() },
-        title = { Text(ui("代理设置")) },
-        text = {
+    BackHandler { if (!saving) dismiss() }
+    val selected = nodes.getOrNull(index)
+    val protocol = if (imported) selected?.protocol else "SOCKS5"
+    Column(Modifier.fillMaxSize().imePadding()) {
+        TopAppBar(title = { Text(ui("代理设置")) }, navigationIcon = {
+            IconButton(dismiss, enabled = !saving) { Icon(painterResource(R.drawable.ic_menu_revert), ui("返回")) }
+        }, actions = { TextButton({ submit(false) }, enabled = editable) { Text(ui("保存")) } })
+        Box(Modifier.weight(1f)) {
             CompositionLocalProvider(LocalSaveableStateRegistry provides null, LocalAutofillManager provides null) {
                 InterceptPlatformTextInput(interceptor = { request, next ->
                     next.startInputMethod(object : PlatformTextInputMethodRequest by request {
@@ -208,52 +212,75 @@ private fun Activity.ProxyDialog(client: Client, account: Int, dismiss: () -> Un
                             }
                     })
                 }) {
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth().toggleable(enabled, enabled = editable, role = Role.Switch,
-                            onValueChange = { enabled = it }), verticalAlignment = Alignment.CenterVertically) {
-                            Text(ui("启用代理"), Modifier.weight(1f))
-                            Switch(enabled, onCheckedChange = null, enabled = editable)
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SettingsSection {
+                            Row(Modifier.fillMaxWidth().toggleable(enabled, enabled = editable, role = Role.Switch,
+                                onValueChange = { enabled = it }).padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(ui("启用代理"), style = MaterialTheme.typography.titleMedium)
+                                    Text(if (protocol == null) ui("请先导入节点") else ui("协议类型") + " · " + protocol,
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Switch(enabled, onCheckedChange = null, enabled = editable)
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!imported, { imported = false; status = "" }, { Text("SOCKS5") }, enabled = editable)
-                            FilterChip(imported, { imported = true; status = "" }, { Text("Mihomo / MTProxy") }, enabled = editable)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            listOf("手动配置", "订阅或链接").forEachIndexed { i, title ->
+                                SegmentedButton(selected = imported == (i == 1), enabled = editable,
+                                    onClick = { imported = i == 1; status = "" },
+                                    shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(ui(title)) }
+                            }
                         }
                         if (imported) {
-                            ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Uri) { url = it; status = "" }
-                            TextButton({ importNodes(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
-                            ProxyField(ui("节点链接"), input, editable, KeyboardType.Password) { input = it }
-                            Text("Mihomo · Mieru · VLESS · SS · MTProxy", style = MaterialTheme.typography.bodySmall)
-                            TextButton({ importNodes(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
-                            if (nodes.isNotEmpty()) Column {
-                                val node = nodes.getOrNull(index) ?: nodes.first()
-                                OutlinedButton({ expanded = !expanded }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
-                                    Text("${index + 1}/${nodes.size} · ${node.label} ▾", maxLines = 2)
-                                }
-                                if (expanded) androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                            if (nodes.isNotEmpty()) SettingsSection(ui("代理节点") + " · " + nodes.size) {
+                                val scroll = androidx.compose.foundation.lazy.rememberLazyListState(index.coerceIn(nodes.indices))
+                                LaunchedEffect(nodes, index) { if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index) }
+                                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 280.dp).selectableGroup(), state = scroll) {
                                     items(nodes.size) { i ->
-                                        FilledTonalButton({ index = i; expanded = false; status = "" }, Modifier.fillMaxWidth(), enabled = editable) {
-                                            Text("${i + 1} · ${nodes[i].label}", maxLines = 2)
+                                        val node = nodes[i]
+                                        Row(Modifier.fillMaxWidth().selectable(i == index, enabled = editable, role = Role.RadioButton) {
+                                            index = i; status = ""
+                                        }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            RadioButton(i == index, onClick = null, enabled = editable)
+                                            Text(node.label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+                                                Text(node.protocol, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        } else {
-                        ProxyField(ui("服务器"), host, editable, KeyboardType.Uri) { host = it }
-                        ProxyField(ui("端口"), port, editable, KeyboardType.Number) { port = it }
-                        ProxyField(ui("用户名（可选）"), user, editable, KeyboardType.Text) { user = it }
-                        ProxyField(ui("密码（可选）"), password, editable, KeyboardType.Password) { password = it }
+                            SettingsSection(ui("订阅与导入")) {
+                                Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.End) {
+                                    ProxyField(ui("订阅地址（HTTPS）"), url, editable, KeyboardType.Uri) { url = it; status = "" }
+                                    TextButton({ importNodes(true) }, enabled = editable && url.isNotBlank()) { Text(ui("更新订阅")) }
+                                    ProxyField(ui("节点链接"), input, editable, KeyboardType.Password) { input = it }
+                                    TextButton({ importNodes(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
+                                }
+                            }
+                        } else SettingsSection("SOCKS5") {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ProxyField(ui("服务器"), host, editable, KeyboardType.Uri) { host = it }
+                                ProxyField(ui("端口"), port, editable, KeyboardType.Number) { port = it }
+                                ProxyField(ui("用户名（可选）"), user, editable, KeyboardType.Text) { user = it }
+                                ProxyField(ui("密码（可选）"), password, editable, KeyboardType.Password) { password = it }
+                            }
                         }
-                        Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = { submit(true) }, enabled = editable) { Text(ui("测试连接")) }
-            TextButton(onClick = dismiss, enabled = !saving) { Text(ui("取消")) }
-        },
-        confirmButton = { TextButton(onClick = { submit(false) }, enabled = editable) { Text(ui("保存")) } }
-    )
+        }
+        if (!editable && status.isNotBlank() && saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(status.ifEmpty { if (imported) selected?.label.orEmpty() else "SOCKS5" },
+                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            FilledTonalButton({ submit(true) }, enabled = editable) { Text(ui("测试连接")) }
+        }
+    }
 }
 
 @Composable

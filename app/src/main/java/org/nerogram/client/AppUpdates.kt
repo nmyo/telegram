@@ -40,24 +40,41 @@ internal fun parseRelease(json: JSONObject): Release {
     return Release(tag.removePrefix("nerogram-v"), url)
 }
 
+private class TemporaryResponse(code: Int) : java.io.IOException("HTTP $code")
+
+private suspend fun <T> retryUpdate(block: suspend () -> T): T {
+    try { return block() }
+    catch (e: java.io.IOException) {
+        if (e is javax.net.ssl.SSLException || e is java.net.ProtocolException) throw e
+        delay(650)
+        return block()
+    }
+}
+
 internal suspend fun latestRelease(http: OkHttpClient) = withContext(Dispatchers.IO) {
+    val bounded = http.newBuilder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
+    retryUpdate { checkRelease(bounded) }
+}
+
+private suspend fun checkRelease(http: OkHttpClient): Release {
     val request = Request.Builder().url("https://api.github.com/repos/nmyo/telegram/releases/latest")
         .header("Accept", "application/vnd.github+json").header("User-Agent", "NeroGram/${BuildConfig.VERSION_NAME}").build()
     try {
         http.newCall(request).execute().use { response ->
-            if (response.code == 200) return@withContext parseRelease(JSONObject(response.body!!.string()))
-            if (response.code !in listOf(403, 404, 429) && response.code !in 500..599)
+            if (response.code == 200) return parseRelease(JSONObject(response.body!!.string()))
+            if (response.code !in listOf(403, 404, 408, 429) && response.code !in 500..599)
                 error("HTTP "+response.code)
         }
     } catch (e: java.io.IOException) {
         if (e is javax.net.ssl.SSLException) throw e
-        ensureActive()
+        currentCoroutineContext().ensureActive()
     }
     // The API can return a transient 404 or time out even when the release page works.
     val fallback = http.newBuilder().followRedirects(false).build()
-    fallback.newCall(Request.Builder().url("$RELEASES/latest").build()).execute().use { response ->
-        check(response.code in 301..303)
-        val location = requireNotNull(response.header("Location"))
+    return fallback.newCall(Request.Builder().url("$RELEASES/latest").build()).execute().use { response ->
+        if (response.code == 408 || response.code in 500..599) throw TemporaryResponse(response.code)
+        check(response.code in 301..303 || response.code == 307 || response.code == 308)
+        val location = requireNotNull(response.request.url.resolve(requireNotNull(response.header("Location")))).toString()
         require(location.startsWith("$RELEASES/tag/"))
         val tag = location.removePrefix("$RELEASES/tag/")
         require(tag.matches(Regex("nerogram-v[0-9]{1,9}([.][0-9]{1,9}){2}")))
@@ -71,11 +88,14 @@ internal fun expectedDigest(line: String, name: String): String {
     return parts[0].lowercase()
 }
 
-private fun <T> OkHttpClient.fetch(url: String, read: (ResponseBody) -> T): T {
+private suspend fun <T> OkHttpClient.fetch(url: String, read: (ResponseBody) -> T): T {
     val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
-    return newCall(request).execute().use { response ->
-        check(response.code == 200 && response.request.url.isHttps)
-        read(requireNotNull(response.body))
+    return retryUpdate {
+        newCall(request).execute().use { response ->
+            if (response.code == 408 || response.code in 500..599) throw TemporaryResponse(response.code)
+            check(response.code == 200 && response.request.url.isHttps)
+            read(requireNotNull(response.body))
+        }
     }
 }
 
@@ -89,8 +109,8 @@ private suspend fun downloadApk(http: OkHttpClient, ctx: android.content.Context
         val dir = ctx.cacheDir.resolve("updates").apply { mkdirs() }
         val target = dir.resolve(name)
         val partial = dir.resolve("download.part.apk")
-        val digest = MessageDigest.getInstance("SHA-256")
-        http.fetch(release.download) { connection ->
+        val digest = http.fetch(release.download) { connection ->
+            val attempt = MessageDigest.getInstance("SHA-256")
             val size = connection.contentLength()
             require(size in 1..256L * 1024 * 1024)
             partial.outputStream().use { out ->
@@ -104,12 +124,13 @@ private suspend fun downloadApk(http: OkHttpClient, ctx: android.content.Context
                         total += n
                         check(total <= size)
                         out.write(buffer, 0, n)
-                        digest.update(buffer, 0, n)
+                        attempt.update(buffer, 0, n)
                         progress((total * 100 / size).toInt())
                     }
-                    check(total == size)
+                    if (total != size) throw java.io.EOFException()
                 }
             }
+            attempt
         }
         check(digest.digest().joinToString("") { "%02x".format(it) } == expected)
         ensureActive()
@@ -162,7 +183,8 @@ private fun UpdatePanel(client: Client, account: Int) {
             route = when (proxy?.getJSONObject("type")?.type) {
                 null -> ctx.ui("系统网络（未启用内置代理）")
                 "proxyTypeMtproto" -> "MTProxy"
-                "proxyTypeSocks5" -> if ((ctx.applicationContext as NeroApp).mihomo.ownsBridge(account, proxy)) "Mihomo" else "SOCKS5"
+                "proxyTypeSocks5" -> (ctx.applicationContext as NeroApp).mihomo.bridgeProtocol(account, proxy)
+                    ?.let { "Mihomo · $it" } ?: "SOCKS5"
                 else -> ctx.ui("其他代理（不支持）")
             }
         }
