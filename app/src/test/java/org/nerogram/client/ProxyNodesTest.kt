@@ -21,6 +21,26 @@ class ProxyNodesTest {
         assertEquals("demo:pass", nodes.last().outbound!!.getString("password"))
     }
 
+    @Test fun manualNativeProxiesUseOnlyTheirOwnCredentials() {
+        val secret = "ab".repeat(16)
+        val mt = manualNode(ManualProtocol.MT_PROXY, " example.org ", "443", "ignored", "ignored", secret)!!
+        assertEquals("MTProxy", mt.protocol)
+        val type = mt.native!!.getJSONObject("type")
+        assertEquals("proxyTypeMtproto", type.type)
+        assertEquals(secret, type.getString("secret"))
+        assertFalse(type.has("password"))
+        assertNull(manualNode(ManualProtocol.MT_PROXY, "example.org", "443", "", "", " "))
+        val http = manualNode(ManualProtocol.HTTP, "example.org", "8080", "user", "demo", secret)!!
+        assertEquals("HTTP", http.protocol)
+        val auth = http.native!!.getJSONObject("type")
+        assertEquals("proxyTypeHttp", auth.type)
+        assertFalse(auth.getBoolean("http_only"))
+        assertFalse(auth.has("secret"))
+        assertEquals("user", auth.getString("username"))
+        assertEquals("demo", auth.getString("password"))
+        assertNull(manualNode(ManualProtocol.HTTP, "example.org", "65536", "", ""))
+    }
+
     @Test fun nativeTelegramProxyDoesNotGoThroughMihomo() {
         for (prefix in listOf("tg://proxy", "https://t.me/proxy")) {
             val node = parseNodes("$prefix?server=example.org&port=443&secret=${"ab".repeat(16)}").single()

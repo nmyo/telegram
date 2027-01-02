@@ -60,13 +60,6 @@ internal class Mihomo(private val context: Context) {
     }
     private var active: Process? = null
     private var current = 0
-    private var bridgePort: Int? = null
-
-    private var activeProtocol: String? = null
-
-    @Synchronized fun bridgeProtocol(account: Int, proxy: JSONObject): String? =
-        activeProtocol?.takeIf { current == account && active?.isAlive == true &&
-            proxy.optString("server") == "127.0.0.1" && bridgePort == proxy.optInt("port") }
 
     fun load(account: Int): ProxyProfile {
         val data = prefs.getString("slot$account", null) ?: return ProxyProfile()
@@ -86,15 +79,11 @@ internal class Mihomo(private val context: Context) {
         check(prefs.edit().putString("slot$account", Base64.getEncoder().encodeToString(data)).commit())
         active?.destroy()
         active = process
-        bridgePort = profile.bridge?.optInt("port")
-        activeProtocol = profile.nodes.getOrNull(profile.index)?.protocol
     }
 
     @Synchronized fun switch(account: Int, logout: Boolean = false) {
         active?.destroy()
         active = null
-        bridgePort = null
-        activeProtocol = null
         if (logout) prefs.edit().remove("slot$current").apply()
         current = account
         if (account == 0) return
@@ -103,8 +92,6 @@ internal class Mihomo(private val context: Context) {
             val profile = load(account)
             val bridge = profile.bridge ?: return
             active = start(profile.nodes[profile.index].outbound!!, bridge)
-            bridgePort = bridge.getInt("port")
-            activeProtocol = profile.nodes[profile.index].protocol
         }
     }
 

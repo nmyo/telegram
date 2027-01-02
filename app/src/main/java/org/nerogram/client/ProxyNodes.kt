@@ -13,7 +13,7 @@ import java.util.Base64
 internal fun obj(vararg fields: Pair<String, Any>) = JSONObject().apply { fields.forEach { put(it.first, it.second) } }
 internal class ProxyNode(val label: String, val outbound: JSONObject? = null, val native: JSONObject? = null) {
     val protocol: String get() = when (val type = outbound?.optString("type")) {
-        null -> if (native?.optJSONObject("type")?.type == "proxyTypeMtproto") "MTProxy" else "SOCKS5"
+        null -> ManualProtocol.entries.firstOrNull { it.tdType == native?.optJSONObject("type")?.type }?.label ?: "SOCKS5"
         "mieru" -> "Mieru"
         "ss" -> "Shadowsocks"
         "vmess" -> "VMess"

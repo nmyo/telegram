@@ -15,7 +15,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
-import org.drinkless.tdlib.JsonClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
@@ -141,17 +140,6 @@ private suspend fun downloadApk(http: OkHttpClient, ctx: android.content.Context
     }
 }
 
-internal fun parseTdVersion(cmake: String): String = requireNotNull(
-    Regex("""(?m)^project\(TDLib\s+VERSION\s+(\d+\.\d+\.\d+)\s""").find(cmake)
-).groupValues[1]
-
-private suspend fun upstreamTdVersion(http: OkHttpClient) = withContext(Dispatchers.IO) {
-    try {
-        http.fetch("https://raw.githubusercontent.com/tdlib/td/master/CMakeLists.txt") { parseTdVersion(it.string()) }
-    } catch (e: CancellationException) { throw e }
-    catch (_: Exception) { null }
-}
-
 @Composable
 internal fun CheckUpdates(client: Client, account: Int) = key(account) { UpdatePanel(client, account) }
 
@@ -166,39 +154,13 @@ private fun UpdatePanel(client: Client, account: Int) {
     var progress by remember { mutableIntStateOf(0) }
     var apk by remember { mutableStateOf<File?>(null) }
     var problem by remember { mutableStateOf("") }
-    val core = remember {
-        val response = JsonClient.execute(td("getOption", "name" to "version").toString())
-        response?.let { JSONObject(it).optString("value") }.orEmpty().ifBlank { "—" }
-    }
-    val revision = remember {
-        val response = JsonClient.execute(td("getOption", "name" to "commit_hash").toString())
-        response?.let { JSONObject(it).optString("value") }?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
-    }
-    var upstream by remember { mutableStateOf<String?>(null) }
     val current = BuildConfig.VERSION_NAME
-    var route by remember { mutableStateOf("") }
-    suspend fun transport(): OkHttpClient {
-        route = ""
-        return updateTransport(client, account) { proxy ->
-            route = when (proxy?.getJSONObject("type")?.type) {
-                null -> ctx.ui("系统网络（未启用内置代理）")
-                "proxyTypeMtproto" -> "MTProxy"
-                "proxyTypeSocks5" -> (ctx.applicationContext as NeroApp).mihomo.bridgeProtocol(account, proxy)
-                    ?.let { "Mihomo · $it" } ?: "SOCKS5"
-                else -> ctx.ui("其他代理（不支持）")
-            }
-        }
-    }
     OutlinedButton({
         busy = true
         scope.launch {
             problem = ""
-            upstream = null
             try {
-                val http = transport()
-                val latestCore = async { upstreamTdVersion(http) }
-                result = latestRelease(http)
-                upstream = latestCore.await()
+                result = latestRelease(updateTransport(client, account))
             } catch (_: TelegramOnlyProxy) {
                 problem = "MTProxy 不支持 GitHub，请切换至 Mihomo 或 SOCKS5 后重试。"
                 failed = true
@@ -211,7 +173,7 @@ private fun UpdatePanel(client: Client, account: Int) {
             finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) {
-        Text(ctx.ui(if (busy) "正在检查更新…" else "检查更新") + " · v$current · TDLib $core")
+        Text(ctx.ui(if (busy) "正在检查更新…" else "检查更新") + " · v$current")
     }
     if (!busy && (failed || result != null)) {
         val update = result?.takeIf { it.newerThan(current) }
@@ -229,13 +191,9 @@ private fun UpdatePanel(client: Client, account: Int) {
                 problem.isNotEmpty() -> ctx.ui(problem)
                 download != null -> ctx.ui("正在下载更新…") + " $progress%"
                 failed -> ctx.ui("无法从 GitHub 获取版本信息，请稍后重试。")
-                else -> ctx.ui("当前版本") + "：$current\nGitHub：${result?.version}"
-            } + "\n\nTDLib · " + ctx.ui("当前版本") + "：$core\n" +
-                (revision?.let { "Git: $it\n" } ?: "") +
-                ctx.ui("官方最新版本") + "：" + (upstream ?: ctx.ui("获取失败")) +
-                "\n" + ctx.ui("核心随应用一起更新") +
-                (if (route.isEmpty()) "" else "\n" + ctx.ui("更新线路") + "：$route") +
-                (if (apk == null) "" else "\n" + ctx.ui("已核对摘要、包名、版本和签名"))) },
+                update == null -> ctx.ui("当前版本") + "：v$current"
+                else -> ctx.ui("当前版本") + "：v$current\n" + ctx.ui("最新版本") + "：v${update.version}"
+            }) },
             confirmButton = {
                 if (update != null && download == null) TextButton({
                     problem = ""
@@ -244,7 +202,7 @@ private fun UpdatePanel(client: Client, account: Int) {
                         progress = 0
                         download = scope.launch {
                             try {
-                                val http = transport().newBuilder()
+                                val http = updateTransport(client, account).newBuilder()
                                     .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
                                 apk = downloadApk(http, ctx, update) { progress = it }
                             } catch (_: TelegramOnlyProxy) {

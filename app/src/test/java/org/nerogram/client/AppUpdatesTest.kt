@@ -27,12 +27,10 @@ class AppUpdatesTest {
         assertFalse(AutoMedia(2, voice = false).accepts(voice))
     }
 
-    @Test fun reportedRouteUsesEnabledEntryOnly() {
+    @Test fun updateChecksUseOnlyTheEnabledProxy() {
         val socks = socks5("127.0.0.1", "23456", "", "")!!
-        val routes = mutableListOf<JSONObject?>()
-        updateTransport(proxies(socks, false)) { routes.add(it) }
-        updateTransport(proxies(socks)) { routes.add(it) }
-        assertEquals(listOf(null, socks), routes)
+        assertNull(updateTransport(proxies(socks, false)).proxy)
+        assertNotSame(javax.net.SocketFactory.getDefault(), updateTransport(proxies(socks)).socketFactory)
     }
 
     private val tag = "nerogram-v2.0.45"
@@ -48,6 +46,21 @@ class AppUpdatesTest {
         assertThrows(TelegramOnlyProxy::class.java) { updateTransport(proxies(mt)) }
         assertThrows(IllegalArgumentException::class.java) { updateTransport(td("error")) }
         assertNull(updateTransport(proxies(mt, false)).proxy)
+    }
+
+    @Test fun httpProxyAuthStaysOnTheConnectTunnel() {
+        val proxy = manualNode(ManualProtocol.HTTP, "127.0.0.1", "8080", "user", "demo")!!.native!!
+        val client = updateTransport(proxies(proxy))
+        assertEquals(java.net.Proxy.Type.HTTP, client.proxy!!.type())
+        fun challenge(request: okhttp3.Request) = okhttp3.Response.Builder().request(request)
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(407).message("Proxy Authentication Required").build()
+        val request = okhttp3.Request.Builder().url(url).build()
+        val auth = client.proxyAuthenticator
+        assertNull(auth.authenticate(null, challenge(request)))
+        val tunnel = request.newBuilder().method("CONNECT", null).build()
+        val retry = auth.authenticate(null, challenge(tunnel))!!
+        assertEquals(okhttp3.Credentials.basic("user", "demo"), retry.header("Proxy-Authorization"))
+        assertNull(auth.authenticate(null, challenge(retry)))
     }
 
     @Test fun updateHttpsAuthenticatesAndSendsHostnameThroughLoopback() {
@@ -125,9 +138,16 @@ class AppUpdatesTest {
         assertThrows(IllegalArgumentException::class.java) { checkFallback(429, "https://example.org/$tag") }
     }
 
-    @Test fun readsOnlyTheOfficialProjectVersion() {
-        assertEquals("1.8.73", parseTdVersion("cmake_minimum_required(VERSION 3.10)\nproject(TDLib VERSION 1.8.73 LANGUAGES CXX C)"))
-        assertTrue(runCatching { parseTdVersion("project(Other VERSION 1.8.73 LANGUAGES C)") }.isFailure)
+    @Test fun successfulCheckOnlyRequestsTheAppRelease() {
+        val requests = mutableListOf<String>()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests.add(request.url.toString())
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .message("fixture").code(200).body(okhttp3.ResponseBody.create(null, release(url).toString())).build()
+        }.build()
+        assertEquals(url, kotlinx.coroutines.runBlocking { latestRelease(http) }.download)
+        assertEquals(listOf("https://api.github.com/repos/nmyo/telegram/releases/latest"), requests)
     }
 
     @Test fun checksumIsBoundToTheExactAsset() {

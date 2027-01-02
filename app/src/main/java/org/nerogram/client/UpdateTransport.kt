@@ -15,23 +15,35 @@ import javax.net.SocketFactory
 
 internal class TelegramOnlyProxy : IOException()
 
-internal suspend fun updateTransport(client: Client, account: Int, route: (JSONObject?) -> Unit): OkHttpClient {
+internal suspend fun updateTransport(client: Client, account: Int): OkHttpClient {
     val reply = CompletableDeferred<JSONObject>()
     client.proxy(account, td("getProxies")) { reply.complete(it) }
-    return updateTransport(withTimeoutOrNull(8000) { reply.await() } ?: throw IOException(), route)
+    return updateTransport(withTimeoutOrNull(8000) { reply.await() } ?: throw IOException())
 }
 
-internal fun updateTransport(reply: JSONObject, route: (JSONObject?) -> Unit = {}): OkHttpClient {
+internal fun updateTransport(reply: JSONObject): OkHttpClient {
     require(reply.type == "addedProxies")
     val entries = reply.getJSONArray("proxies")
     val enabled = (0 until entries.length()).map { entries.getJSONObject(it) }.filter { it.getBoolean("is_enabled") }
     val builder = OkHttpClient.Builder().followSslRedirects(false).connectTimeout(8, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-    if (enabled.isEmpty()) return builder.build().also { route(null) }
+    if (enabled.isEmpty()) return builder.build()
     val proxy = enabled.single().getJSONObject("proxy")
-    route(proxy)
     val type = proxy.getJSONObject("type")
     if (type.type == "proxyTypeMtproto") throw TelegramOnlyProxy()
+    if (type.type == "proxyTypeHttp") {
+        require(!type.optBoolean("http_only"))
+        val address = InetSocketAddress.createUnresolved(proxy.getString("server"), proxy.getInt("port"))
+        builder.proxy(Proxy(Proxy.Type.HTTP, address))
+        val user = type.optString("username")
+        val password = type.optString("password")
+        if (user.isNotEmpty() || password.isNotEmpty()) builder.proxyAuthenticator { _, response ->
+            val request = response.request
+            if (request.method != "CONNECT" || request.header("Proxy-Authorization") != null) null
+            else request.newBuilder().header("Proxy-Authorization", okhttp3.Credentials.basic(user, password, Charsets.UTF_8)).build()
+        }
+        return builder.build()
+    }
     require(type.type == "proxyTypeSocks5")
     // Keep the original hostname for TLS and send it to SOCKS, never to the device resolver.
     return builder.proxy(Proxy.NO_PROXY).dns(object : Dns {

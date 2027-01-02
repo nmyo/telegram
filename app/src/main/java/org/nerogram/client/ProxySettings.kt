@@ -39,13 +39,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-internal fun socks5(host: String, port: String, user: String, password: String): JSONObject? {
+internal enum class ManualProtocol(val label: String, val tdType: String) {
+    SOCKS5("SOCKS5", "proxyTypeSocks5"), HTTP("HTTP", "proxyTypeHttp"),
+    MT_PROXY("MTProxy", "proxyTypeMtproto")
+}
+
+internal fun socks5(host: String, port: String, user: String, password: String) =
+    manualNode(ManualProtocol.SOCKS5, host, port, user, password)?.native
+
+internal fun manualNode(protocol: ManualProtocol, host: String, port: String, user: String, password: String,
+                        secret: String = ""): ProxyNode? {
     val server = host.trim()
-    val number = port.trim().toIntOrNull() ?: return null
-    if (number !in 1..65535 || server.isEmpty() || server.any { it.isWhitespace() || it in "/@?#" } ||
-        user.toByteArray().size > 255 || password.toByteArray().size > 255) return null
-    return td("proxy", "server" to server, "port" to number,
-        "type" to td("proxyTypeSocks5", "username" to user, "password" to password))
+    if (server.isEmpty() || server.any { it.isWhitespace() || it in "/@?#" }) return null
+    val number = port.trim().toIntOrNull()
+    if (number == null || number !in 1..65535) return null
+    val type = if (protocol == ManualProtocol.MT_PROXY) {
+        if (secret.isBlank()) return null
+        td(protocol.tdType, "secret" to secret.trim())
+    } else {
+        if (user.toByteArray().size > 255 || password.toByteArray().size > 255) return null
+        td(protocol.tdType, "username" to user, "password" to password).apply {
+            if (protocol == ManualProtocol.HTTP) put("http_only", false)
+        }
+    }
+    return ProxyNode(protocol.label, native = td("proxy", "server" to server, "port" to number, "type" to type))
 }
 
 internal fun needsSubscriptionRefresh(url: String, loadedUrl: String, empty: Boolean): Boolean =
@@ -55,7 +72,7 @@ internal fun proxySave(id: Int, proxy: JSONObject, enabled: Boolean): JSONObject
     td(if (id == 0) "addProxy" else "editProxy", "proxy" to proxy, "enable" to enabled,
         "comment" to "NeroGram").apply { if (id != 0) put("proxy_id", id) }
 
-// Native SOCKS5 stays in TDLib; imported profiles are encrypted separately by Mihomo.
+// Native proxies stay in TDLib; Mihomo profiles are encrypted separately.
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> Unit) {
@@ -71,6 +88,8 @@ internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> U
     var editable by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(false) }
     var id by remember { mutableIntStateOf(0) }
+    var manual by remember { mutableStateOf(ManualProtocol.SOCKS5) }
+    var secret by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
@@ -110,7 +129,8 @@ internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> U
         if (imported) return@LaunchedEffect
         val proxy = saved.optJSONObject("proxy") ?: return@LaunchedEffect
         val type = proxy.optJSONObject("type") ?: return@LaunchedEffect
-        if (type.type != "proxyTypeSocks5") return@LaunchedEffect
+        manual = ManualProtocol.entries.firstOrNull { it.tdType == type.type } ?: return@LaunchedEffect
+        secret = type.optString("secret")
         host = proxy.optString("server")
         port = proxy.optString("port")
         user = type.optString("username")
@@ -161,9 +181,9 @@ internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> U
             var process: Process? = null
             try {
                 if (imported && needsSubscriptionRefresh(url, loadedUrl, nodes.isEmpty()) && !refresh(true)) return@launch
-                val node = if (imported) nodes.getOrNull(index) else null
+                val node = if (imported) nodes.getOrNull(index) else manualNode(manual, host, port, user, password, secret)
                 val outbound = node?.outbound
-                val direct = if (imported) node?.native else socks5(host, port, user, password)
+                val direct = node?.native
                 if (direct == null && outbound == null && (test || enabled || !imported)) {
                     status = ui(if (imported) "请先导入节点" else "请检查服务器、端口（1–65535）和认证信息")
                     return@launch
@@ -197,7 +217,7 @@ internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> U
 
     BackHandler { if (!saving) dismiss() }
     val selected = nodes.getOrNull(index)
-    val protocol = if (imported) selected?.protocol else "SOCKS5"
+    val protocol = if (imported) selected?.protocol else manual.label
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(title = { Text(ui("代理设置")) }, navigationIcon = {
             IconButton(dismiss, enabled = !saving) { Icon(painterResource(R.drawable.ic_menu_revert), ui("返回")) }
@@ -261,12 +281,28 @@ internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> U
                                     TextButton({ importNodes(false) }, enabled = editable && input.isNotBlank()) { Text(ui("导入节点")) }
                                 }
                             }
-                        } else SettingsSection("SOCKS5") {
+                        } else SettingsSection(ui("协议类型")) {
                             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ProxyField(ui("服务器"), host, editable, KeyboardType.Uri) { host = it }
-                                ProxyField(ui("端口"), port, editable, KeyboardType.Number) { port = it }
-                                ProxyField(ui("用户名（可选）"), user, editable, KeyboardType.Text) { user = it }
-                                ProxyField(ui("密码（可选）"), password, editable, KeyboardType.Password) { password = it }
+                                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                    ManualProtocol.entries.forEachIndexed { i, option ->
+                                        SegmentedButton(selected = manual == option, enabled = editable,
+                                            onClick = {
+                                                if (manual != option) {
+                                                    manual = option
+                                                    user = ""; password = ""; secret = ""; status = ""
+                                                }
+                                            }, shape = SegmentedButtonDefaults.itemShape(i, ManualProtocol.entries.size),
+                                            icon = {}) { Text(option.label) }
+                                    }
+                                }
+                                ProxyField(ui("服务器"), host, editable, KeyboardType.Uri) { host = it; status = "" }
+                                ProxyField(ui("端口"), port, editable, KeyboardType.Number) { port = it; status = "" }
+                                if (manual == ManualProtocol.MT_PROXY) {
+                                    ProxyField(ui("密钥"), secret, editable, KeyboardType.Password) { secret = it; status = "" }
+                                } else {
+                                    ProxyField(ui("用户名（可选）"), user, editable, KeyboardType.Text) { user = it; status = "" }
+                                    ProxyField(ui("密码（可选）"), password, editable, KeyboardType.Password) { password = it; status = "" }
+                                }
                             }
                         }
                     }
@@ -276,7 +312,7 @@ internal fun Activity.ProxyScreen(client: Client, account: Int, dismiss: () -> U
         if (!editable && status.isNotBlank() && saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(status.ifEmpty { if (imported) selected?.label.orEmpty() else "SOCKS5" },
+            Text(status.ifEmpty { if (imported) selected?.label.orEmpty() else manual.label },
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 3, overflow = TextOverflow.Ellipsis)
             FilledTonalButton({ submit(true) }, enabled = editable) { Text(ui("测试连接")) }
         }
