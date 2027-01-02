@@ -60,12 +60,13 @@ class NeroApp : Application() {
         }
         client = TdClient(prefs, notices, network, transfers, filesDir, mihomo) { account ->
             val suffix = if (account == 1) "" else "-$account"
+            val credentials = telegramCredentials(BuildConfig.APP_KEY, BuildConfig.APP_IV, BuildConfig.APP_DATA)
             td("setTdlibParameters",
                 "database_directory" to noBackupFilesDir.resolve("td$suffix").absolutePath,
                 "files_directory" to filesDir.resolve("media$suffix").absolutePath,
                 "use_file_database" to true, "use_chat_info_database" to true,
                 "use_message_database" to true, "use_secret_chats" to true,
-                "api_id" to BuildConfig.API_ID, "api_hash" to BuildConfig.API_HASH,
+                "api_id" to credentials.id, "api_hash" to credentials.hash,
                 "system_language_code" to Locale.getDefault().language.ifBlank { "en" },
                 "device_model" to "Nerogram", "system_version" to Build.VERSION.RELEASE,
                 "application_version" to BuildConfig.VERSION_NAME)
