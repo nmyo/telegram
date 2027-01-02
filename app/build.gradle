@@ -32,7 +32,7 @@ def sealTelegramApp = { String id, String hash ->
     cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
     def data = cipher.doFinal((id + ':' + hash).getBytes('UTF-8'))
     def encode = { bytes -> '"' + java.util.Base64.encoder.encodeToString(bytes) + '"' }
-    [key: encode(key.encoded), iv: encode(cipher.iv), data: encode(data)]
+    [key: encode(key.encoded), iv: encode(cipher.getIV()), data: encode(data)]
 }
 def telegramApp = apiId == '0' ? [key: '""', iv: '""', data: '""'] : sealTelegramApp(apiId, apiHash)
 
