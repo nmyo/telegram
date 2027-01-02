@@ -263,6 +263,7 @@ private class TdClient(private val prefs: android.content.SharedPreferences, pri
     override fun download(fileId: Int) { actions.add { download(fileId) } }
     override fun dismissError() { actions.add { dismissError() } }
     override fun showPanel(panel: Panel) { actions.add { showPanel(panel) } }
+    override fun moreSearchMessages() { actions.add { moreSearchMessages() } }
     override fun search(query: String) { actions.add { search(query) } }
     override fun loadShared(account: Int, conversation: Long, chatId: Long, index: SharedIndex, done: (Boolean) -> Unit) {
         actions.add { loadShared(account, conversation, chatId, index, done) }

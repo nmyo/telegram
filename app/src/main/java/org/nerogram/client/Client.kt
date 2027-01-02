@@ -163,6 +163,8 @@ enum class Connection(val title: String?) {
 data class ForwardDraft(val account: Int, val source: Long, val title: String, val items: List<Message>,
     val copy: Boolean = false, val removeCaption: Boolean = false)
 
+data class SearchHit(val chat: Chat, val message: Message)
+
 data class Screen(
     val forwarding: ForwardDraft? = null,
     val selfId: Long = 0,
@@ -216,6 +218,9 @@ data class Screen(
     val people: List<Person> = emptyList(),
     val results: List<Chat> = emptyList(),
     val personalResults: Int = 0,
+    val messageResults: List<SearchHit> = emptyList(),
+    val messageOffset: String = "",
+    val searchingMessages: Boolean = false,
     val profile: Person? = null,
     val ownAvatar: Portrait? = null,
     val memberCount: Int = 0, val onlineCount: Int = 0,
@@ -268,6 +273,7 @@ interface Client {
     fun dismissError()
     fun showPanel(panel: Panel)
     fun search(query: String)
+    fun moreSearchMessages()
     fun loadShared(account: Int, conversation: Long, chatId: Long, index: SharedIndex, done: (Boolean) -> Unit)
     fun searchChatMessages(chatId: Long, query: String, fromMessageId: Long, done: (List<Message>, Long) -> Unit)
     fun openForward(chatId: Long, messageId: Long, userId: Long)

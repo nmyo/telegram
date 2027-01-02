@@ -220,7 +220,7 @@ internal fun Context.pinKind(kind: MediaKind) = ui(when (kind) {
     MediaKind.STICKER -> "贴纸"
 })
 
-private fun Context.resultPreview(message: Message, pinned: Boolean): String {
+internal fun Context.resultPreview(message: Message, pinned: Boolean): String {
     message.firstCaptionLine()?.let { return it }
     val media = message.attachment ?: return ui("消息")
     if (!pinned) return media.name.ifBlank { ui("媒体") }
@@ -230,7 +230,7 @@ private fun Context.resultPreview(message: Message, pinned: Boolean): String {
     }
 }
 
-private fun Context.resultMeta(message: Message, pinned: Boolean, preview: String) = buildList {
+internal fun Context.resultMeta(message: Message, pinned: Boolean, preview: String) = buildList {
     if (pinned) message.attachment?.let { media ->
         add(pinKind(media.kind))
         if (media.kind == MediaKind.DOCUMENT && media.name.isNotBlank() && media.name != preview) add(media.name)

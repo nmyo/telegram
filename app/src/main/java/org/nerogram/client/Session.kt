@@ -623,7 +623,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         if (screen.auth != Auth.READY) return
         closeConversation()
         val peer = if (chat.kind == ChatKind.PRIVATE) store.person(privatePeerId(chat)) else null
-        screen = screen.copy(selected = chat, searching = false, conversationId = generation, jumpTarget = 0,
+        screen = screen.copy(selected = chat, searching = false, searchingMessages = false, conversationId = generation, jumpTarget = 0,
             typing = emptyMap(), sponsoredMessages = emptyList(), sponsoredMessagesBetween = 0, sponsoredAtLatest = true,
             unreadAnchor = if (chat.unread > 0) chat.lastReadInbox else 0,
             unreadCount = if (chat.unread > 0) chat.unread else 0,
@@ -1036,6 +1036,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         closeConversation()
         val page = generation
         screen = screen.copy(panel = panel, query = "", results = emptyList(), people = emptyList(),
+            messageResults = emptyList(), messageOffset = "", searchingMessages = false, sponsoredChats = emptyList(),
             devices = null, inactiveDays = 0, loadingDevices = false, savingProfile = false, profile = null,
             firstName = "", lastName = "", bioLoaded = false,
             searching = panel == Panel.SETTINGS || panel == Panel.PROFILE)
@@ -1276,6 +1277,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
         }
         val page = ++generation
         screen = screen.copy(query = query, searching = term.isNotEmpty(), results = emptyList(),
+            messageResults = emptyList(), messageOffset = "", searchingMessages = false,
             sponsoredChats = emptyList(), personalResults = 0, error = null)
         if (term.isEmpty()) return
         // TDLib supplies updateNewChat before referring to a previously unknown chat ID.
@@ -1311,6 +1313,7 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                 }
             }
         }
+        searchMessages(term, "")
         val requests = listOf(td("searchChats", "query" to term, "type_filter" to JSONObject.NULL, "limit" to 50),
             td("searchChatsOnServer", "query" to term, "type_filter" to JSONObject.NULL, "limit" to 50),
             td("searchPublicChats", "query" to term, "type_filter" to JSONObject.NULL))
@@ -1327,6 +1330,34 @@ internal class Session(private val parameters: () -> JSONObject, private val wri
                     personalResults = (groups[0] + groups[1]).distinctBy { it.id }.size,
                     error = if (remaining == 0 && successes == 0) response.errorMessage() else null)
             }
+        }
+    }
+
+    fun moreSearchMessages() {
+        if (screen.panel != Panel.SEARCH || screen.selected != null || screen.searchingMessages || screen.messageOffset.isEmpty()) return
+        searchMessages(screen.query.trim(), screen.messageOffset)
+    }
+
+    private fun searchMessages(term: String, offset: String) {
+        val page = generation
+        screen = screen.copy(searchingMessages = true)
+        request(td("searchMessages", "chat_list" to JSONObject.NULL, "query" to term, "offset" to offset,
+            "limit" to 50, "filter" to JSONObject.NULL, "chat_type_filter" to JSONObject.NULL,
+            "min_date" to 0, "max_date" to 0)) { result ->
+            if (page != generation) return@request
+            val rows = result.optJSONArray("messages")
+            if (rows == null) {
+                screen = screen.copy(searchingMessages = false, error = result.errorMessage())
+                return@request
+            }
+            val hits = (0 until rows.length()).mapNotNull { index ->
+                val raw = rows.getJSONObject(index)
+                val chat = store.chat(raw.optLong("chat_id")) ?: return@mapNotNull null
+                SearchHit(chat, store.message(raw, chat.kind == ChatKind.SECRET))
+            }
+            screen = screen.copy(searchingMessages = false,
+                messageResults = (screen.messageResults + hits).distinctBy { it.chat.id to it.message.id },
+                messageOffset = result.optString("next_offset").takeUnless { it == offset }.orEmpty())
         }
     }
 

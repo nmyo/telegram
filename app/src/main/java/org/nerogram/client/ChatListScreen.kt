@@ -54,7 +54,9 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
     val folder = state.folder
     var swipePosition by remember(state.account, folders, folder, search, motionEnabled) { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
-    val list = key(folder) { rememberLazyListState() }
+    val list = if (search) memory.searchScroll(query.orEmpty().trim()) else key(folder) { rememberLazyListState() }
+    val loading = if (search) state.searching || state.searchingMessages else state.busy
+    val hits = if (search) state.messageResults else emptyList()
     if (!search) {
         LaunchedEffect(list, data.isNotEmpty()) {
             if (data.isNotEmpty()) memory.listAnchor?.let { (id, offset) ->
@@ -113,7 +115,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         })
                     }
                 }
-                if ((if (search) state.searching else state.busy) && data.isNotEmpty() && motionEnabled)
+                if (loading && (data.isNotEmpty() || hits.isNotEmpty()) && motionEnabled)
                     LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 MiniAudio(client, (context.applicationContext as NeroApp).transfers.player, state.account)
             }
@@ -134,7 +136,7 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                 if (motionEnabled) swipePosition = folderSwipePosition(index, folders.size, distance, size.width)
             }
         }
-        val page = remember(folder) { FolderPage(folder, list, data) }
+        val page = remember(folder, list) { FolderPage(folder, list, data) }
         SideEffect { page.chats = data }
         AnimatedContent(page, modifier = Modifier.padding(padding).fillMaxSize().then(swipe), transitionSpec = {
             val forward = folders.indexOfFirst { it.id == targetState.id } > folders.indexOfFirst { it.id == initialState.id }
@@ -159,17 +161,17 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                         }.combinedClickable(onLongClick = { report(ad.uniqueId) },
                             onClick = { client.openSponsoredChat(ad.uniqueId, ad.chatId) }))
                 }
-                if (chats.isEmpty()) item {
+                if (chats.isEmpty() && hits.isEmpty()) item {
                     val label = when {
-                        search && state.query.isBlank() -> "输入名称或用户名，搜索本地和公开聊天"
-                        search && state.searching -> "正在搜索…"
-                        search -> "没有找到相关聊天"
+                        search && state.query.isBlank() -> "输入名称、用户名或消息关键词"
+                        search && loading -> "正在搜索…"
+                        search -> "没有找到相关聊天或消息"
                         state.busy -> "正在获取会话…"
                         else -> "暂无消息，点右下角开始聊天"
                     }
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (if (search) state.searching else state.busy) LoadingWheel()
+                            if (loading) LoadingWheel()
                             Text(context.ui(label), color = colors.onSurfaceVariant)
                         }
                     }
@@ -188,6 +190,30 @@ internal fun ChatListScreen(client: Client, pictures: Pictures, memory: MainMemo
                             }
                             client.open(chat)
                         })
+                }
+                if (hits.isNotEmpty()) item(key = "messageHeader") {
+                    Text(context.ui("匹配的消息"), Modifier.padding(16.dp, 8.dp),
+                        style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                }
+                items(hits, key = { "message:${it.chat.id}:${it.message.id}" }) { hit ->
+                    val preview = context.resultPreview(hit.message, false)
+                    ListItem(
+                        headlineContent = { Text(hit.chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = {
+                            Column {
+                                Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(context.resultMeta(hit.message, false, preview), style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            client.openForward(hit.chat.id, hit.message.id, 0L)
+                        })
+                }
+                if (search && state.messageOffset.isNotEmpty()) item(key = "moreMessages") {
+                    TextButton(client::moreSearchMessages, Modifier.fillMaxWidth(), enabled = !state.searchingMessages) {
+                        Text(context.ui(if (state.searchingMessages) "正在搜索…" else "加载更多"))
+                    }
                 }
             }
         }
@@ -209,7 +235,7 @@ private fun ChatSearchField(client: Client, initial: String) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     var term by remember { mutableStateOf(initial) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (initial.isBlank()) focus.requestFocus() }
     LaunchedEffect(term) {
         if (term.isNotBlank()) delay(300)
         if (client.state.value.query != term) client.search(term)
@@ -217,7 +243,7 @@ private fun ChatSearchField(client: Client, initial: String) {
     Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(client::back) { Icon(painterResource(R.drawable.ic_menu_revert), context.ui("返回")) }
         OutlinedTextField(term, { term = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
-            shape = CircleShape, placeholder = { Text(context.ui("搜索本地和公开聊天")) },
+            shape = CircleShape, placeholder = { Text(context.ui("搜索聊天和消息")) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
     }

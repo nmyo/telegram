@@ -1776,6 +1776,36 @@ class SessionTest {
         assertEquals("CA", countries.forCode("1", "CA")?.iso)
     }
 
+    @Test fun messageSearchJumpsToExactChatAndPreservesPagesOnBack() {
+        auth("Ready"); chat(1, "10"); chat(2, "5"); client.showPanel(Panel.SEARCH)
+        fun request() = wire.last { it.type == "searchMessages" }
+        fun page(next: String, vararg rows: JSONObject) = td("foundMessages",
+            "messages" to JSONArray(rows.toList()), "next_offset" to next)
+        client.search("old")
+        val stale = request()
+        client.search("needle")
+        reply(request(), page("next", msg(7), msg(7, 2)))
+        reply(stale, page("", msg(99)))
+        client.moreSearchMessages()
+        assertEquals("next", request().getString("offset"))
+        reply(request(), page("", msg(7, 2), msg(6)))
+        val hits = client.screen.messageResults
+        assertEquals(listOf(1L to 7L, 2L to 7L, 1L to 6L), hits.map { it.chat.id to it.message.id })
+        client.openForward(hits[1].chat.id, hits[1].message.id, 0L)
+        val history = wire.last { it.type == "getChatHistory" }
+        assertEquals(2L, history.getLong("chat_id"))
+        assertEquals(7L, history.getLong("from_message_id"))
+        reply(history, td("messages", "messages" to JSONArray().put(msg(7, 2))))
+        assertEquals(7L, client.screen.jumpTarget)
+        client.back()
+        assertNull(client.screen.selected)
+        assertEquals(Panel.SEARCH, client.screen.panel)
+        assertEquals("needle", client.screen.query)
+        assertEquals(hits, client.screen.messageResults)
+        client.back()
+        assertTrue(client.screen.messageResults.isEmpty())
+    }
+
     @Test fun searchMergesInPriorityOrderAndRejectsStaleResults() {
         auth("Ready"); chat(1, "10"); chat(2, "0"); chat(3, "0")
         client.showPanel(Panel.SEARCH)
@@ -1877,7 +1907,7 @@ class SessionTest {
         assertEquals(count, wire.size)
         assertTrue(client.screen.searching)
         client.search("test next")
-        assertEquals(count + 4, wire.size)
+        assertEquals(count + 5, wire.size)
     }
 
     @Test fun devicesProtectCurrentSessionAndKeep64BitIds() {
